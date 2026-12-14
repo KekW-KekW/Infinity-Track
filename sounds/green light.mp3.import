@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://dqldydfxpvgei"
+path="res://.godot/imported/green light.mp3-8a8a9e0166fa51a5e272f958fa8a4a5d.mp3str"
+
+[deps]
+
+source_file="res://sounds/green light.mp3"
+dest_files=["res://.godot/imported/green light.mp3-8a8a9e0166fa51a5e272f958fa8a4a5d.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

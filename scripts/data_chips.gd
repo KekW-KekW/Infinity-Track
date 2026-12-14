@@ -1,0 +1,126 @@
+extends RefCounted
+## Global "DATA CHIPS" currency, shared by every car (preload this script, like player_health.gd). State is static,
+## so the balance survives car transitions; health_hud.gd resets it when a new run starts (after YOU DIED).
+## Enemy scripts call:  DataChips.note_hit(self) when taking damage, DataChips.on_enemy_defeated(self) on death.
+## Read:   DataChips.balance      Spend: DataChips.spend(n)      Reset: DataChips.reset()
+## Tunables are exported on health_hud.gd, which pushes them in here.
+
+const PICKUP_SCRIPT_PATH := "res://scripts/data_chip_pickup.gd" # loaded at runtime: the pickup preloads this file, so a preload here would be circular
+const POTION_SCRIPT_PATH := "res://scripts/potion_pickup.gd"
+const META_FIRST_HIT := &"_chip_first_hit_msec"
+const CheatState := preload("res://scripts/cheats.gd")
+
+
+static var balance: int = 0
+## Chips picked up off the floor during the current run (feeds the keep-on-death rule).
+static var run_picked_up: int = 0
+## Fraction (0-1) of the chips picked up this run that you keep when you die (rounded down).
+static var keep_on_death_fraction: float = 0.9
+## Kills at or under this many seconds (first damage -> 0 HP) drop 2-3 chips; slower kills drop 1-2.
+static var fast_kill_threshold: float = 3.0
+static var min_data_chips_drop: int = 1
+static var max_data_chips_drop: int = 3
+## Chips start flying toward Space Nomad inside this radius (metres).
+static var chip_magnet_radius: float = 4.5
+## Chance (0-1) that any enemy kill, bosses included, also drops a health potion that heals half of max HP.
+## Set from health_hud.gd's potion_drop_chance export. Bosses and other kills that skip on_enemy_defeated are rolled by
+## the PotionDropWatcher autoload (potion_drop_watcher.gd) when they emit `defeated`.
+static var potion_drop_chance: float = 0.25
+const META_POTION_ROLLED := &"_potion_rolled"
+
+## Called by chip pickups only (not casino/treasure payouts).
+static func note_picked_up(amount: int) -> void:
+	run_picked_up += amount
+
+static func add(amount: int) -> void:
+	balance = maxi(balance + amount, 0)
+
+static func spend(amount: int) -> bool:
+	if amount > balance:
+		return false
+	balance -= amount
+	return true
+
+static func reset() -> void:
+	balance = 0
+	run_picked_up = 0
+
+## Death: keep keep_on_death_fraction of this run's picked-up chips (rounded down, never more than you hold); the rest are lost.
+static func reset_on_death() -> void:
+	var keep := mini(int(floor(run_picked_up * keep_on_death_fraction)), balance)
+	balance = maxi(keep, 0)
+	run_picked_up = 0
+
+## Call whenever an enemy takes damage; the first call starts its kill timer.
+static func note_hit(enemy: Node) -> void:
+	if enemy != null and not enemy.has_meta(META_FIRST_HIT):
+		enemy.set_meta(META_FIRST_HIT, Time.get_ticks_msec())
+
+## How many chips a kill of `seconds` drops (random, weighted by speed, clamped to min/max).
+static func roll_drop(seconds: float) -> int:
+	var n: int
+	if seconds <= fast_kill_threshold:
+		n = 3 if randf() < 0.65 else 2
+	else:
+		# Slower kills lean toward 1; very slow ones (>= 2x threshold) are 1 most of the time.
+		var slow := clampf((seconds - fast_kill_threshold) / maxf(fast_kill_threshold, 0.01), 0.0, 1.0)
+		n = 2 if randf() < lerpf(0.5, 0.15, slow) else 1
+	return clampi(n, mini(min_data_chips_drop, max_data_chips_drop), maxi(max_data_chips_drop, min_data_chips_drop))
+
+## Call once when an enemy reaches 0 HP: spawns the chip pickups at its position.
+static func on_enemy_defeated(enemy: Node3D) -> void:
+	if enemy == null or not is_instance_valid(enemy) or not enemy.is_inside_tree():
+		return
+	if enemy.has_meta(&"_chips_dropped"):
+		# Custom chip code already ran for this enemy and rolls its own potion (_maybe_drop_potion / roll_potion_for).
+		enemy.set_meta(META_POTION_ROLLED, true)
+		return
+	enemy.set_meta(&"_chips_dropped", true)
+	enemy.set_meta(META_POTION_ROLLED, true)
+	var start := int(enemy.get_meta(META_FIRST_HIT, Time.get_ticks_msec()))
+	var seconds := float(Time.get_ticks_msec() - start) / 1000.0
+	var count := roll_drop(seconds)
+	var origin := enemy.global_position
+	if enemy.has_method("get_hit_center"):
+		origin = enemy.call("get_hit_center")
+	var parent: Node = enemy.get_tree().current_scene
+	if parent == null:
+		parent = enemy.get_parent()
+	for i in count:
+		var chip := Node3D.new()
+		chip.set_script(load(PICKUP_SCRIPT_PATH))
+		chip.set("magnet_radius", chip_magnet_radius)
+		chip.set("is_magenta", i % 2 == 1)
+		parent.add_child(chip)
+		var ang := randf() * TAU
+		chip.global_position = origin + Vector3(cos(ang) * 0.25, 0.1, sin(ang) * 0.25)
+		chip.set("burst_velocity", Vector3(cos(ang) * randf_range(1.2, 2.4), randf_range(2.2, 3.6), sin(ang) * randf_range(1.2, 2.4)))
+	_maybe_drop_potion(parent, origin)
+
+## Rolls the potion drop once for `enemy` (later calls do nothing). For kills that don't go through on_enemy_defeated,
+## e.g. bosses (called by potion_drop_watcher.gd on their `defeated` signal).
+static func roll_potion_for(enemy: Node3D) -> void:
+	if enemy == null or not is_instance_valid(enemy) or not enemy.is_inside_tree():
+		return
+	if enemy.has_meta(META_POTION_ROLLED):
+		return
+	enemy.set_meta(META_POTION_ROLLED, true)
+	var origin := enemy.global_position + Vector3(0.0, 0.8, 0.0)
+	if enemy.has_method("get_hit_center"):
+		origin = enemy.call("get_hit_center")
+	var parent: Node = enemy.get_tree().current_scene
+	if parent == null:
+		parent = enemy.get_parent()
+	_maybe_drop_potion(parent, origin)
+
+## The LUCKY cheat (cheats.gd) makes every roll a drop.
+static func _maybe_drop_potion(parent: Node, origin: Vector3) -> void:
+	if not CheatState.cheat_lucky and randf() >= potion_drop_chance:
+		return
+	var potion := Node3D.new()
+	potion.set_script(load(POTION_SCRIPT_PATH))
+	potion.set("magnet_radius", chip_magnet_radius)
+	parent.add_child(potion)
+	var ang := randf() * TAU
+	potion.global_position = origin + Vector3(cos(ang) * 0.3, 0.1, sin(ang) * 0.3)
+	potion.set("burst_velocity", Vector3(cos(ang) * randf_range(0.8, 1.6), randf_range(2.6, 3.6), sin(ang) * randf_range(0.8, 1.6)))

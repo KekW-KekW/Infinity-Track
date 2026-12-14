@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://cx6ntkfvmrjat"
+path="res://.godot/imported/train title intro.mp3-2bbdd938b965c3aec4bcd71d529cc70a.mp3str"
+
+[deps]
+
+source_file="res://songs/train title intro.mp3"
+dest_files=["res://.godot/imported/train title intro.mp3-2bbdd938b965c3aec4bcd71d529cc70a.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

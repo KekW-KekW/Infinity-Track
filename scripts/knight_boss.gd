@@ -1,0 +1,1372 @@
+extends Node3D
+## The Black Knight: boss of the Black Knight Hall (knight_car_1). He waits seated on his throne exactly as in the reference picture
+## (left forearm along the armrest, right hand closed round the grip of his greatsword, which stands upright beside the throne with
+## its point on the dais), then rises once Space Nomad comes close or strikes him, walks down the steps and fights.
+##   Look     : the Mixamo knight with the greatsword clip set (the same body and clips the Lord of Snow uses) under a black-plate
+##              overlay with pulsing violet veins (knight_armor.gdshader), iron spikes on helm and shoulders, burning violet eyes, a
+##              torn crimson cape, drifting dark wisps, and a long red hair-plume that is simulated every frame as spring chains: it
+##              trails his movement, whips round on lunges and stirs in the hall's draughts.
+##   Attacks  : GREATSWORD OVERHEAD CLEAVE (narrow, long, heavy: sidestep or roll), DARK SHADOW SWEEP (wide swing that sends a
+##              shadow wave across the floor: jump it or roll through), LUNGING PURSUIT STRIKE (he leaps down a marked lane at
+##              the player: get out of the lane). Each one marks the floor while it winds up and leaves him open afterwards.
+## The car owns damage numbers, the boss bar and rewards; this script only reports through its signals. run_manager.gd and
+## enemy_health_bars.gd know this script by its file name.
+
+signal defeated(enemy: Node3D)
+signal hit_player(source: Node3D, damage_fraction: float)
+signal hp_changed(hp: float, max_hp: float)
+signal attack_started(attack_name: String)
+signal shake(strength: float)
+## He has noticed the player and is getting up (the car starts the music and shows the bar).
+signal engaged
+## He has reached the floor and the fight is on.
+signal awakened
+
+enum State { DORMANT, WAKING, RISING, DESCEND, ROAR, PACE, WINDUP, STRIKE, RECOVER, DEAD }
+enum Atk { CLEAVE, SWEEP, LUNGE }
+
+const MixamoModel := preload("res://scripts/mixamo_model.gd")
+const Pose := preload("res://scripts/mixamo_pose.gd")
+const Mats := preload("res://scripts/broken_car_materials.gd")
+const Kit := preload("res://scripts/lost_city_meshes.gd")
+const CLIPS_PATH := "res://assets/enemies/lord_of_snow/lord_of_snow_clips.res"
+const DIR := "res://assets/knight_hall/"
+const CLOTH_SHADER := "res://assets/frost_throne/banner.gdshader"
+const VIOLET := Color(1.5, 0.45, 2.8)
+## Sword in the gripping hand (hand-bone space, model units / degrees): the same grip the greatsword clips were tuned with.
+const GRIP_OFFSET := Vector3(0.0, 0.08, 0.02)
+const GRIP_ROT := Vector3(0.0, 0.0, 90.0)
+const HAIR_STRANDS := 12
+const HAIR_POINTS := 16
+## The plume is simulated in fixed steps of this many seconds.
+const HAIR_STEP := 1.0 / 60.0
+## Pull of the rest-curve spring (1/s^2 per unit of red_hair_flow_stiffness weight).
+const HAIR_SPRING := 1800.0
+const CLIP_OF := [&"cleave", &"sweep", &"slam"]
+const ATTACK_NAMES := ["GREATSWORD OVERHEAD CLEAVE", "DARK SHADOW SWEEP", "LUNGING PURSUIT STRIKE"]
+
+# ---------------------------------------------------------------- set by the car before add_child
+var player: Node3D
+var enemy_element: String = "Earth"
+var max_hp: float = 60.0
+var hp: float = 60.0
+var alive: bool = true
+## True until he has come down from the throne; blade hits before that only wake him.
+var dormant: bool = true
+## Standing height in metres.
+var model_scale: float = 3.4
+var move_speed: float = 3.0
+## Seconds of wind-up before a blow lands, at attack_speed 1.
+var charge_time: float = 1.3
+## Multiplies how fast his attacks come (wind-ups shorten, pauses between attacks shorten).
+var attack_speed: float = 1.0
+var recover_time: float = 1.1
+var melee_radius: float = 4.6
+var cleave_half_angle_deg: float = 34.0
+var sweep_half_angle_deg: float = 140.0
+var lunge_max: float = 11.0
+var lunge_half_width: float = 1.7
+## Hair-plume springs: how strongly the locks hold their swept-back shape (0 = limp, 1 = stiff), how quickly swinging dies down
+## (0 = swings for ever, 1 = dead), and how much of his movement the locks lag behind (0 = glued to the helm, 1 = full inertia,
+## above 1 = exaggerated whip).
+var hair_stiffness: float = 0.35
+var hair_damping: float = 0.12
+var hair_movement_influence: float = 1.0
+var bounds: Rect2 = Rect2(-10.0, -10.0, 20.0, 28.0)
+var obstacles: Array = []
+var obstacle_rects: Array[Rect2] = []
+var descend_to: Vector3 = Vector3.ZERO
+## Where the sword's point rests on the dais while he sits (parent space).
+var sword_plant: Vector3 = Vector3.ZERO
+
+var state: int = State.DORMANT
+var hit_radius: float = 1.0
+var _t: float = 0.0
+var _time: float = 0.0
+var _atk: int = Atk.CLEAVE
+var _atk_count: int = 0
+var _atk_speed: float = 1.0
+var _lock_dir: Vector3 = Vector3.BACK
+var _leap_from: Vector3
+var _leap_vec: Vector3
+var _pace_time: float = 1.0
+var _rise_from: Vector3
+var _floor_y: float = 0.0
+
+var _lib: AnimationLibrary
+var _anim: AnimationPlayer
+var _skel: Skeleton3D
+var _holder: Node3D
+var _k: float = 1.0 # metres per model unit
+var _armor: ShaderMaterial
+var _sword: Node3D
+var _sword_len: float = 2.0
+var _sword_gripped: bool = false
+var _hand: Node3D
+var _head: Node3D
+var _chest: Node3D
+var _eye_mat: StandardMaterial3D
+var _eye_light: OmniLight3D
+var _glow: OmniLight3D
+var _wisps: CPUParticles3D
+var _embers: CPUParticles3D
+var _mark: MeshInstance3D
+var _mark_mat: ShaderMaterial
+var _waves: Array = []
+var _flash_tween: Tween
+var _voice: AudioStreamPlayer3D
+var _rig: Pose.Rig
+var _seat_weight: float = 1.0
+var _hand_bone: int = -1
+# hair
+var _hair_mi: MeshInstance3D
+var _hair_mesh: ImmediateMesh
+var _hair_mat: ShaderMaterial
+var _hair_pts: Array[PackedVector3Array] = []
+var _hair_prev: Array[PackedVector3Array] = []
+var _hair_rest: Array[PackedVector3Array] = [] # head space
+var _hair_seg: PackedFloat32Array = PackedFloat32Array()
+var _hair_root_prev: Vector3
+var _hair_ready: bool = false
+var _hair_clock: float = 0.0
+static var _snd: Dictionary = {}
+
+func _ready() -> void:
+	add_to_group("blade_target")
+	hit_radius = 0.3 * model_scale
+	# Body collision (enemy_body.gd): a solid, unpushable body; anything else in the hall slides round him.
+	preload("res://scripts/enemy_body.gd").register(self, {"pinned": true, "radius": 0.27 * model_scale, "height": model_scale})
+	hp = max_hp
+	_build_model()
+	_mark_mat = ShaderMaterial.new()
+	_mark_mat.shader = load(DIR + "knight_mark.gdshader")
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2.0, 2.0)
+	_mark = MeshInstance3D.new()
+	_mark.mesh = pm
+	_mark.material_override = _mark_mat
+	_mark.top_level = true
+	_mark.visible = false
+	_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_mark)
+	_glow = OmniLight3D.new()
+	_glow.light_color = Color(0.62, 0.3, 1.0)
+	_glow.light_energy = 0.35
+	_glow.omni_range = 2.0 + model_scale * 1.4
+	_glow.position = Vector3(0.0, model_scale * 0.6, 0.5)
+	add_child(_glow)
+	_voice = AudioStreamPlayer3D.new()
+	_voice.unit_size = 18.0
+	_voice.max_distance = 90.0
+	add_child(_voice)
+	_make_sounds()
+	_build_wisps()
+	_floor_y = descend_to.y
+	_enter_dormant()
+	hp_changed.emit(hp, max_hp)
+
+# ---------------------------------------------------------------- model
+
+func _build_model() -> void:
+	_lib = load(CLIPS_PATH) as AnimationLibrary if ResourceLoader.exists(CLIPS_PATH) else null
+	var model_path := String(_lib.get_meta("model", "")) if _lib != null else ""
+	if model_path == "" or not ResourceLoader.exists(model_path):
+		push_warning("knight_boss: greatsword clip set missing (%s); using a stand-in body" % CLIPS_PATH)
+		_lib = null
+		_build_stand_in()
+	else:
+		var inst := (load(model_path) as PackedScene).instantiate() as Node3D
+		_k = model_scale / maxf(float(_lib.get_meta("height", 1.8)), 0.01)
+		_holder = MixamoModel.fit(inst, model_scale)
+		add_child(_holder)
+		for old in inst.find_children("*", "AnimationPlayer", true, false):
+			old.free()
+		_anim = AnimationPlayer.new()
+		inst.add_child(_anim)
+		_anim.add_animation_library(&"", _lib)
+		_anim.playback_default_blend_time = 0.25
+		_skel = MixamoModel.skeleton_of(inst)
+		_armor = ShaderMaterial.new()
+		_armor.shader = load(DIR + "knight_armor.gdshader")
+		_armor.set_shader_parameter("grime", Mats.tex("grime"))
+		for mi: MeshInstance3D in inst.find_children("*", "MeshInstance3D", true, false):
+			mi.material_overlay = _armor
+		_head = _attach("Head")
+		_hand = _attach("RightHand")
+		_chest = _attach("Spine2")
+		_hand_bone = MixamoModel.bone(_skel, "RightHand")
+	_build_helm()
+	_build_shoulders()
+	_build_cape()
+	_build_sword()
+	_build_hair()
+
+## Used only if the clip set cannot be loaded: a dark armoured figure so the fight still works.
+func _build_stand_in() -> void:
+	_k = model_scale / 1.8
+	_holder = Node3D.new()
+	add_child(_holder)
+	_armor = ShaderMaterial.new()
+	_armor.shader = load(DIR + "knight_armor.gdshader")
+	var body := MeshInstance3D.new()
+	var cap := CapsuleMesh.new()
+	cap.radius = 0.2 * model_scale
+	cap.height = 0.82 * model_scale
+	body.mesh = cap
+	body.position.y = 0.41 * model_scale
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.05, 0.05, 0.06)
+	dark.metallic = 0.8
+	dark.roughness = 0.4
+	body.material_override = dark
+	body.material_overlay = _armor
+	_holder.add_child(body)
+	var helm := MeshInstance3D.new()
+	var sp := SphereMesh.new()
+	sp.radius = 0.09 * model_scale
+	sp.height = 0.2 * model_scale
+	helm.mesh = sp
+	helm.material_override = dark
+	helm.position.y = 0.9 * model_scale
+	_holder.add_child(helm)
+	for row: Array in [["_head", Vector3(0.0, 0.84, 0.0)], ["_hand", Vector3(-0.25, 0.5, 0.15)], ["_chest", Vector3(0.0, 0.68, 0.0)]]:
+		var n := Node3D.new()
+		n.position = (row[1] as Vector3) * model_scale
+		_holder.add_child(n)
+		var content := Node3D.new()
+		content.name = "content"
+		n.add_child(content)
+		set(String(row[0]), n)
+
+## A bone attachment whose child `content` is in world metres, facing the bone's own axes (Y up the bone, Z forward).
+func _attach(bone_short: String) -> BoneAttachment3D:
+	var b := MixamoModel.bone(_skel, bone_short)
+	var at := BoneAttachment3D.new()
+	at.bone_name = _skel.get_bone_name(b)
+	_skel.add_child(at)
+	var content := Node3D.new()
+	content.name = "content"
+	at.add_child(content)
+	content.scale = Vector3.ONE / maxf(_world_scale(), 0.0001)
+	return at
+
+func _world_scale() -> float:
+	if _skel == null:
+		return 1.0
+	var xf := MixamoModel.relative(_skel, _holder)
+	return _holder.scale.y * xf.basis.get_scale().y
+
+func _content(at: Node3D) -> Node3D:
+	return at.get_node("content") as Node3D
+
+func _mesh_node(parent: Node3D, mesh: Mesh, xf: Transform3D = Transform3D.IDENTITY) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.transform = xf
+	parent.add_child(mi)
+	return mi
+
+func _steel(col: Color, rough: float = 0.36) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = col
+	m.metallic = 0.85
+	m.roughness = rough
+	return m
+
+## Bright worn steel for the greatsword's blade: less mirror-like than the plate, so it stays steel-grey in the dark hall.
+func _blade_steel() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(0.6, 0.61, 0.67)
+	m.metallic = 0.72
+	m.roughness = 0.3
+	m.metallic_specular = 0.7
+	return m
+
+static func _aim(dir: Vector3, at: Vector3) -> Transform3D:
+	var d := dir.normalized()
+	var b := Basis(Quaternion(Vector3.UP, d)) if absf(d.dot(Vector3.UP)) < 0.9999 else (Basis.IDENTITY if d.y > 0.0 else Basis(Vector3.RIGHT, PI))
+	return Transform3D(b, at)
+
+func _spike(m: Kit, at: Vector3, dir: Vector3, r: float, h: float) -> void:
+	m.push(_aim(dir, at))
+	m.lathe(PackedVector2Array([Vector2(r, 0.0), Vector2(r * 0.8, h * 0.3), Vector2(r * 0.42, h * 0.7), Vector2(0.0, h)]), 6)
+	m.pop()
+
+## Burning violet eyes in the visor, two swept-back horn spikes, a ridge of small spikes and the socket the plume grows from.
+func _build_helm() -> void:
+	var c := _content(_head)
+	_eye_mat = StandardMaterial3D.new()
+	_eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_eye_mat.albedo_color = VIOLET * 0.6
+	var s := SphereMesh.new()
+	s.radius = 0.02 * _k
+	s.height = 0.022 * _k
+	for x: float in [-0.034, 0.034]:
+		var e := _mesh_node(c, s, Transform3D(Basis.from_scale(Vector3(1.5, 0.75, 1.0)), Vector3(x * _k, 0.1 * _k, 0.105 * _k)))
+		e.material_override = _eye_mat
+		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_eye_light = OmniLight3D.new()
+	_eye_light.light_color = Color(0.7, 0.3, 1.0)
+	_eye_light.light_energy = 0.5
+	_eye_light.omni_range = 0.9 * _k
+	_eye_light.position = Vector3(0.0, 0.1 * _k, 0.2 * _k)
+	c.add_child(_eye_light)
+	var m := Kit.new(31)
+	m.use("steel", Color(0.5, 0.5, 0.56))
+	for sx: float in [-1.0, 1.0]:
+		# Horn: three tapering sections curving up and back.
+		var base := Vector3(sx * 0.1, 0.15, -0.01) * _k
+		var d0 := Vector3(sx * 0.85, 0.5, -0.1).normalized()
+		var d1 := Vector3(sx * 0.45, 0.85, -0.3).normalized()
+		var d2 := Vector3(sx * 0.1, 0.9, -0.45).normalized()
+		var p1 := base + d0 * 0.07 * _k
+		var p2 := p1 + d1 * 0.08 * _k
+		m.tube(PackedVector3Array([base, p1, p2, p2 + d2 * 0.1 * _k]), 0.03 * _k, 0.002 * _k, 6)
+		_spike(m, Vector3(sx * 0.085, 0.2, 0.03) * _k, Vector3(sx * 0.5, 1.0, 0.15), 0.014 * _k, 0.07 * _k)
+		_spike(m, Vector3(sx * 0.1, 0.06, 0.06) * _k, Vector3(sx * 1.0, -0.1, 0.5), 0.012 * _k, 0.05 * _k)
+	# Crest ridge front to back, and the plume socket at the crown.
+	for i in 5:
+		var z := lerpf(0.09, -0.07, float(i) / 4.0)
+		_spike(m, Vector3(0.0, 0.215 - absf(z) * 0.5, z) * _k, Vector3(0.0, 1.0, -0.35 - float(i) * 0.12), 0.013 * _k, (0.05 + 0.012 * i) * _k)
+	m.cyl(Vector3(0.0, 0.205, -0.045) * _k, 0.034 * _k, 0.035 * _k, 8, 0.026 * _k)
+	_mesh_node(c, m.commit("main", {"steel": _steel(Color(0.12, 0.11, 0.14))}))
+
+## Spiked pauldron crests over both shoulders and a spiked gorget.
+func _build_shoulders() -> void:
+	var m := Kit.new(41)
+	m.use("steel", Color(0.5, 0.5, 0.56))
+	for sx: float in [-1.0, 1.0]:
+		var sh := Vector3(sx * 0.19, 0.11, -0.01) * _k
+		for i in 4:
+			var a := lerpf(-0.9, 0.9, float(i) / 3.0)
+			var dir := Vector3(sx * (0.55 + 0.25 * cos(a)), 0.85, sin(a) * 0.5)
+			var at := sh + Vector3(sx * 0.02 * cos(a), 0.035 * cos(a * 0.7), 0.06 * sin(a)) * _k
+			_spike(m, at, dir, 0.022 * _k, (0.11 + 0.05 * cos(a)) * _k)
+		# Layered plate under the spikes.
+		m.push(_aim(Vector3(sx * 0.6, 0.8, 0.0), sh - Vector3(0.0, 0.02, 0.0) * _k))
+		m.lathe(PackedVector2Array([Vector2(0.105 * _k, 0.0), Vector2(0.1 * _k, 0.018 * _k), Vector2(0.07 * _k, 0.05 * _k), Vector2(0.0, 0.066 * _k)]), 10, true)
+		m.pop()
+	for i in 6:
+		var a := TAU * float(i) / 6.0 + 0.5
+		_spike(m, Vector3(sin(a) * 0.075, 0.165, cos(a) * 0.07 - 0.01) * _k, Vector3(sin(a) * 0.9, 0.55, cos(a) * 0.9), 0.011 * _k, 0.045 * _k)
+	_mesh_node(_content(_chest), m.commit("main", {"steel": _steel(Color(0.1, 0.095, 0.12))}))
+
+## Torn crimson cape from the shoulders to the calves.
+func _build_cape() -> void:
+	var c := Kit.new(6)
+	c.use("cloth")
+	var nu := 10
+	var nv := 12
+	var pts := PackedVector3Array()
+	var w := 0.44 * _k
+	var length := 1.08 * _k
+	var y0 := 0.13 * _k
+	var rnd := RandomNumberGenerator.new()
+	rnd.seed = 19
+	var tatter := PackedFloat32Array()
+	for i in nu + 1:
+		tatter.append(rnd.randf_range(0.0, 0.14) + (0.1 if i % 3 == 1 else 0.0))
+	for i in nu + 1:
+		var u := float(i) / nu
+		for j in nv + 1:
+			var v := float(j) / nv
+			var x := (u - 0.5) * lerpf(w, w * 1.4, v)
+			var curl := -cos((u - 0.5) * PI) * lerpf(0.13, 0.06, v) * _k
+			var folds := sin(u * TAU * 2.5 + 0.6) * 0.03 * _k * smoothstep(0.1, 0.8, v)
+			var hang := v * length * (1.0 - tatter[i] * smoothstep(0.55, 1.0, v))
+			pts.append(Vector3(x, y0 + 0.05 * _k - hang, -0.1 * _k - v * 0.15 * _k + curl + folds))
+	c.patch(pts, nu, nv, Vector2.ONE, true)
+	var cloth := ShaderMaterial.new()
+	cloth.shader = load(CLOTH_SHADER)
+	cloth.set_shader_parameter("grime", Mats.tex("grime"))
+	cloth.set_shader_parameter("cloth", Color(0.34, 0.025, 0.04))
+	cloth.set_shader_parameter("trim", Color(0.12, 0.02, 0.05))
+	cloth.set_shader_parameter("sway", 0.45)
+	cloth.set_shader_parameter("seed", 7.0)
+	cloth.set_shader_parameter("crest_on", false)
+	_mesh_node(_content(_chest), c.commit("main", {"cloth": cloth}))
+
+## Greatsword: a broad, fullered blade of dull steel with faint violet runes in the fuller, a spiked crossguard, a wrapped
+## two-handed grip and a spiked pommel. Local +Y runs from the grip (origin) up the blade to the point.
+func _build_sword() -> void:
+	var u := _k
+	var blade_l := 1.12 * u
+	var m := Kit.new(9)
+	# Blade outline in the XY plane (x across, y along), extruded thin along Z.
+	m.use("blade", Color(0.78, 0.78, 0.84))
+	var hw := 0.066 * u
+	var blade := PackedVector2Array([
+		Vector2(-hw * 0.6, 0.13 * u), Vector2(-hw * 1.2, 0.19 * u), Vector2(-hw, 0.28 * u), Vector2(-hw * 0.94, blade_l * 0.78),
+		Vector2(-hw * 0.62, blade_l * 0.93), Vector2(0.0, blade_l + 0.13 * u),
+		Vector2(hw * 0.62, blade_l * 0.93), Vector2(hw * 0.94, blade_l * 0.78), Vector2(hw, 0.28 * u), Vector2(hw * 1.2, 0.19 * u), Vector2(hw * 0.6, 0.13 * u),
+	])
+	m.prism(blade, -0.012 * u, 0.012 * u, 0.009 * u)
+	# Fuller: a dark channel down both faces, with a few runes cut into it.
+	m.use("blade", Color(0.46, 0.46, 0.52))
+	m.box(Vector3(0.0, 0.2 * u + blade_l * 0.34, 0.0), Vector3(0.022 * u, blade_l * 0.66, 0.0265 * u))
+	m.use("edge")
+	for i in 6:
+		var ry := (0.3 + 0.105 * i) * u
+		m.box(Vector3(0.0, ry, 0.0), Vector3(0.012 * u, 0.03 * u, 0.028 * u))
+		if i % 2 == 0:
+			m.box(Vector3(0.0, ry + 0.02 * u, 0.0), Vector3(0.024 * u, 0.006 * u, 0.028 * u))
+	# Crossguard with swept spikes, ricasso collar.
+	m.use("steel", Color(0.42, 0.4, 0.46))
+	m.box(Vector3(0.0, 0.12 * u, 0.0), Vector3(0.36 * u, 0.042 * u, 0.055 * u), 0.008 * u)
+	for sx: float in [-1.0, 1.0]:
+		_spike(m, Vector3(sx * 0.18 * u, 0.12 * u, 0.0), Vector3(sx * 1.0, 0.7, 0.0), 0.024 * u, 0.13 * u)
+		_spike(m, Vector3(sx * 0.1 * u, 0.135 * u, 0.0), Vector3(sx * 0.35, 1.0, 0.0), 0.016 * u, 0.085 * u)
+		_spike(m, Vector3(sx * 0.15 * u, 0.105 * u, 0.0), Vector3(sx * 0.8, -0.7, 0.0), 0.015 * u, 0.06 * u)
+	m.cyl(Vector3(0.0, 0.085 * u, 0.0), 0.034 * u, 0.04 * u, 8, 0.03 * u)
+	# Grip (two hands long) and pommel.
+	m.use("leather", Color(0.2, 0.05, 0.06))
+	for i in 9:
+		m.cyl(Vector3(0.0, (-0.2 + 0.032 * i) * u, 0.0), 0.024 * u, 0.03 * u, 8, 0.022 * u)
+	m.use("steel", Color(0.42, 0.4, 0.46))
+	m.cyl(Vector3(0.0, -0.26 * u, 0.0), 0.04 * u, 0.06 * u, 8, 0.03 * u, 0.008 * u)
+	_spike(m, Vector3(0.0, -0.26 * u, 0.0), Vector3(0.0, -1.0, 0.0), 0.028 * u, 0.09 * u)
+	var edge := StandardMaterial3D.new()
+	edge.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	edge.albedo_color = VIOLET * 0.4
+	var leather := StandardMaterial3D.new()
+	leather.vertex_color_use_as_albedo = true
+	leather.roughness = 0.8
+	_sword = Node3D.new()
+	_sword.name = "Greatsword"
+	_mesh_node(_sword, m.commit("main", {"blade": _blade_steel(), "steel": _steel(Color(0.16, 0.15, 0.18), 0.32), "edge": edge, "leather": leather}))
+	var gl := OmniLight3D.new()
+	gl.light_color = Color(0.65, 0.3, 1.0)
+	gl.light_energy = 0.12
+	gl.omni_range = 0.8 * u
+	gl.position = Vector3(0.0, blade_l * 0.5, 0.0)
+	_sword.add_child(gl)
+	_sword_len = blade_l + 0.13 * u
+	add_child(_sword)
+	_sword.top_level = true
+
+func _grip_sword(blend: float) -> void:
+	_sword_gripped = true
+	var hand := _content(_hand)
+	if _sword.get_parent() != hand:
+		_sword.reparent(hand, true)
+		_sword.top_level = false
+	var target := Transform3D(Basis.from_euler(GRIP_ROT * PI / 180.0), GRIP_OFFSET * _k)
+	if blend <= 0.0:
+		_sword.transform = target
+		return
+	var tw := create_tween()
+	tw.tween_property(_sword, "transform", target, blend).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+# ---------------------------------------------------------------- throne pose
+
+## Character-space directions (+Y up, +Z ahead, +X his left) laid over the seated clip frame: left forearm resting along the
+## armrest with the hand hanging over its end, helm level. The right arm is solved every time towards the sword (below).
+func _seat_dirs() -> Dictionary:
+	return {
+		"LeftArm": Vector3(0.42, -0.9, -0.06),
+		"LeftForeArm": Vector3(0.04, -0.06, 1.0),
+		"LeftHand": Vector3(0.0, -0.5, 0.86),
+		"Head": Vector3(0.0, 0.96, 0.26),
+	}
+
+## Where the sword's point rests while he sits (world), a hand's breadth into the stone.
+func _plant_point() -> Vector3:
+	var par := get_parent() as Node3D
+	var tip := par.global_transform * sword_plant if par != null else sword_plant
+	return tip + Vector3(0.0, -0.1 * _k, 0.0)
+
+## Lays the seated pose over the paused clip (weight 1 = full pose, 0 = the clip's own frame). His right arm reaches for the
+## grip of the greatsword, which stands upright on its point beside the throne; the sword then follows that hand.
+func _apply_seat(weight: float) -> void:
+	if _rig == null or _skel == null:
+		if not _sword_gripped:
+			_stand_sword(global_transform * (Vector3(-0.3, 0.55, 0.28) * model_scale))
+		return
+	var dirs := _seat_dirs()
+	var g := Pose.apply(_rig, dirs, Vector3.ZERO, weight)
+	var arm := MixamoModel.bone(_skel, "RightArm")
+	var fore := MixamoModel.bone(_skel, "RightForeArm")
+	if arm >= 0 and fore >= 0 and _hand_bone >= 0:
+		var sx := _skel.global_transform
+		var shoulder := sx * g[arm].origin
+		var upper := (sx * g[fore].origin).distance_to(shoulder)
+		var lower := (sx * g[_hand_bone].origin).distance_to(sx * g[fore].origin)
+		# The grip stands straight above the planted point, leaning in towards him only as far as his reach needs.
+		var tip := _plant_point()
+		var grip := tip + Vector3(0.0, _sword_len, 0.0)
+		var wrist := grip - (grip - shoulder).normalized() * 0.07 * _k
+		var to := wrist - shoulder
+		var reach := (upper + lower) * 0.985
+		if to.length() > reach:
+			to = to.normalized() * reach
+		var d := maxf(to.length(), 0.001)
+		var axis := to / d
+		var along := (upper * upper - lower * lower + d * d) / (2.0 * d)
+		var out := sqrt(maxf(upper * upper - along * along, 0.0))
+		var pole := global_transform.basis * Vector3(-0.55, -0.8, -0.2) # elbow hangs down and out
+		pole = pole - axis * pole.dot(axis)
+		pole = pole.normalized() if pole.length() > 0.001 else Vector3.DOWN
+		var elbow := shoulder + axis * along + pole * out
+		var inv := global_transform.basis.orthonormalized().inverse()
+		dirs["RightArm"] = inv * (elbow - shoulder).normalized()
+		dirs["RightForeArm"] = inv * (shoulder + to - elbow).normalized()
+		dirs["RightHand"] = inv * ((shoulder + to - elbow).normalized() + Vector3(0.0, 0.25, 0.0)).normalized()
+		g = Pose.apply(_rig, dirs, Vector3.ZERO, weight)
+		_curl_fingers("Right", weight, 1.0)
+	_curl_fingers("Left", weight, 0.35)
+	if not _sword_gripped and _hand_bone >= 0:
+		var hand_xf := _skel.global_transform * g[_hand_bone]
+		_stand_sword(hand_xf.origin + hand_xf.basis.y.normalized() * 0.07 * _k)
+
+## Closes one hand's fingers (amount 1 = a fist round the grip) over the seated frame. Each joint turns about the axis that, in
+## the rest pose, runs across the palm.
+func _curl_fingers(side: String, weight: float, amount: float) -> void:
+	var across := _rig.to_skel * Vector3(0.0, 0.0, 1.0 if side == "Right" else -1.0)
+	for finger: String in ["Index", "Middle", "Ring", "Pinky"]:
+		for joint in 3:
+			var b := MixamoModel.bone(_skel, "%sHand%s%d" % [side, finger, joint + 1])
+			if b < 0:
+				continue
+			var axis := (_skel.get_bone_global_rest(b).basis.orthonormalized().inverse() * across).normalized()
+			var ang: float = [1.05, 1.3, 0.8][joint] * amount * weight
+			_skel.set_bone_pose_rotation(b, _rig.base_rot[b] * Quaternion(axis, ang))
+
+## Stands the sword with its grip at `grip`, its blade running down to the planted point.
+func _stand_sword(grip: Vector3) -> void:
+	var down := _plant_point() - grip
+	var y := down.normalized() if down.length() > 0.01 else Vector3.DOWN
+	# Flat of the blade towards the hall.
+	var face := global_transform.basis.z.normalized()
+	var x := face.cross(y)
+	x = x.normalized() if x.length() > 0.01 else Vector3.RIGHT
+	_sword.global_transform = Transform3D(Basis(x, y, x.cross(y)), grip)
+
+# ---------------------------------------------------------------- hair
+
+## The red plume: HAIR_STRANDS long locks rooted in the socket on the helm's crown, each a chain of HAIR_POINTS points. Every
+## lock has a rest curve in head space (rising out of the socket, then streaming away to his right and back in a long S, as in
+## the reference picture) that its points are sprung towards; a wave runs down the rest curves like wind down a banner, and
+## gravity, draughts and his own movement do the rest.
+func _build_hair() -> void:
+	var length := 1.65 * _k
+	var rnd := RandomNumberGenerator.new()
+	rnd.seed = 5
+	for s in HAIR_STRANDS:
+		var f := float(s) / float(HAIR_STRANDS - 1)
+		var fan := (f - 0.5) * 2.0
+		var root := Vector3(rnd.randf_range(-0.012, 0.012), 0.232, -0.045 + fan * 0.014) * _k
+		var strand_len := length * rnd.randf_range(0.62, 1.05)
+		var seg := strand_len / float(HAIR_POINTS - 1)
+		var lift := fan * 0.42 + rnd.randf_range(-0.08, 0.08) # locks fan out above and below the main stream
+		var back := rnd.randf_range(0.05, 0.5)
+		var wave := rnd.randf() * TAU
+		var rest := PackedVector3Array()
+		var p := root
+		rest.append(p)
+		for i in range(1, HAIR_POINTS):
+			var t := float(i) / float(HAIR_POINTS - 1)
+			# Angle from straight up, swinging over towards his right: up, over, dipping, then lifting again at the tip.
+			var a := 0.1 + 1.6 * smoothstep(0.05, 0.55, t) + sin(t * PI * 1.5 + wave) * 0.35 * t - lift * (0.3 + 0.9 * t)
+			var d := Vector3(-sin(a), cos(a), -back * (0.5 + t))
+			p += d.normalized() * seg
+			rest.append(p)
+		_hair_rest.append(rest)
+		_hair_seg.append(seg)
+	_hair_mesh = ImmediateMesh.new()
+	_hair_mat = ShaderMaterial.new()
+	_hair_mat.shader = load(DIR + "red_hair.gdshader")
+	_hair_mi = MeshInstance3D.new()
+	_hair_mi.name = "RedPlume"
+	_hair_mi.mesh = _hair_mesh
+	_hair_mi.top_level = true
+	_hair_mi.extra_cull_margin = 6.0
+	add_child(_hair_mi)
+
+## Rest position of point i of lock s in head space at this moment: the rest curve with the banner wave running down it.
+func _hair_target(s: int, i: int) -> Vector3:
+	var t := float(i) / float(HAIR_POINTS - 1)
+	var ph := _time * 2.6 - t * 5.2 + float(s) * 0.9
+	var amp := 0.11 * _k * t * (0.7 + 0.3 * sin(_time * 0.5 + float(s)))
+	return _hair_rest[s][i] + Vector3(0.0, sin(ph) * amp, cos(ph * 0.83 + 1.0) * amp * 0.8)
+
+func _hair_reset() -> void:
+	var hx := _content(_head).global_transform
+	_hair_pts.clear()
+	_hair_prev.clear()
+	for s in HAIR_STRANDS:
+		var pts := PackedVector3Array()
+		for i in HAIR_POINTS:
+			pts.append(hx * _hair_target(s, i))
+		_hair_pts.append(pts)
+		_hair_prev.append(pts.duplicate())
+	_hair_root_prev = hx.origin
+	_hair_ready = true
+
+func _update_hair(delta: float) -> void:
+	if _hair_mi == null or not _hair_mi.visible:
+		return
+	if not _hair_ready:
+		_hair_reset()
+	var hx := _content(_head).global_transform
+	_hair_mi.global_transform = Transform3D.IDENTITY
+	var root_move := hx.origin - _hair_root_prev
+	_hair_root_prev = hx.origin
+	if root_move.length() > 3.0: # teleported (respawn / reset): start again rather than whip across the hall
+		_hair_reset()
+		root_move = Vector3.ZERO
+	# Movement influence below 1 drags the whole plume along with the helm; above 1 throws it back harder than physics would.
+	var follow := clampf(1.0 - hair_movement_influence, -1.0, 1.0)
+	if follow != 0.0:
+		for s in HAIR_STRANDS:
+			var moved := _hair_pts[s]
+			var moved_prev := _hair_prev[s]
+			for i in range(1, HAIR_POINTS):
+				moved[i] += root_move * follow
+				moved_prev[i] += root_move * follow
+			_hair_pts[s] = moved
+			_hair_prev[s] = moved_prev
+	# Fixed 60 Hz steps, so the plume moves the same at any frame rate.
+	_hair_clock = minf(_hair_clock + delta, HAIR_STEP * 6.0)
+	while _hair_clock >= HAIR_STEP:
+		_hair_clock -= HAIR_STEP
+		_hair_step(hx)
+	for s in HAIR_STRANDS:
+		var pinned := _hair_pts[s]
+		pinned[0] = hx * _hair_rest[s][0]
+		_hair_pts[s] = pinned
+	_draw_hair(hx)
+
+## One 1/60 s step of the plume: each point carries its momentum, is pulled by gravity, the hall's draughts and a spring towards
+## its place on the swept-back rest curve (firm at the root, loose at the tips), then is kept off the armour and the floor and
+## at a fixed distance from the point before it.
+func _hair_step(hx: Transform3D) -> void:
+	var h := HAIR_STEP
+	var keep := pow(1.0 - clampf(hair_damping, 0.0, 1.0), h * 60.0 * 0.35)
+	var stiff := clampf(hair_stiffness, 0.0, 1.0)
+	var grav := -3.2
+	var breeze := 2.2
+	if not alive: # he has fallen: the plume goes limp and drops with him instead of holding its shape in the air
+		stiff *= 0.1
+		grav = -11.0
+		breeze = 0.5
+	var chest_c := _content(_chest).global_transform * (Vector3(0.0, 0.02, -0.02) * _k)
+	var chest_r := 0.2 * _k
+	var head_c := hx * (Vector3(0.0, 0.1, 0.0) * _k)
+	var head_r := 0.125 * _k
+	var floor_y := minf(global_position.y, _floor_y) + 0.03
+	# Draughts through the broken windows: a slow gusting wind plus small flutter, different for every lock.
+	var gust := 0.6 + 0.6 * sin(_time * 0.43) * sin(_time * 0.171 + 1.3)
+	for s in HAIR_STRANDS:
+		var pts := _hair_pts[s]
+		var prev := _hair_prev[s]
+		var rest := _hair_rest[s]
+		var seg := _hair_seg[s]
+		pts[0] = hx * rest[0]
+		prev[0] = pts[0]
+		for i in range(1, HAIR_POINTS):
+			var t := float(i) / float(HAIR_POINTS - 1)
+			var p := pts[i]
+			var vel := (p - prev[i]) * keep
+			var wind := Vector3(sin(_time * 1.3 + s * 1.7 + t * 2.0) * 0.9 - 0.35, sin(_time * 2.1 + s) * 0.25, cos(_time * 0.9 + s * 0.6 + t * 3.0) * 0.8 - 0.5) * gust * (0.4 + t)
+			# Spring towards the swept-back rest curve: firm at the root, loose at the tips.
+			var f := stiff * (0.3 * pow(1.0 - t, 1.4) + 0.07)
+			var acc := Vector3(0.0, grav, 0.0) + wind * breeze + (hx * _hair_target(s, i) - p) * (HAIR_SPRING * f)
+			prev[i] = p
+			p += vel + acc * h * h
+			# Keep it off the helm, the back plate and the floor.
+			var dh := p - head_c
+			if dh.length() < head_r:
+				p = head_c + dh.normalized() * head_r
+			var dc := p - chest_c
+			if dc.length() < chest_r:
+				p = chest_c + dc.normalized() * chest_r
+			if p.y < floor_y:
+				p.y = floor_y
+			# Fixed segment length, measured from the point nearer the root.
+			var d := p - pts[i - 1]
+			var dl := d.length()
+			p = pts[i - 1] + (d / dl if dl > 0.0001 else Vector3.DOWN) * seg
+			pts[i] = p
+		_hair_pts[s] = pts
+		_hair_prev[s] = prev
+
+func _draw_hair(hx: Transform3D) -> void:
+	_hair_mesh.clear_surfaces()
+	_hair_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _hair_mat)
+	var ahead := hx.basis.z.normalized()
+	for s in HAIR_STRANDS:
+		var pts := _hair_pts[s]
+		for layer in 2:
+			var w0 := (0.07 if layer == 0 else 0.05) * _k
+			var twist := 0.0 if layer == 0 else 1.2
+			var prev_l := Vector3.ZERO
+			var prev_r := Vector3.ZERO
+			var prev_n := Vector3.UP
+			for i in HAIR_POINTS:
+				var t := float(i) / float(HAIR_POINTS - 1)
+				var dir := (pts[mini(i + 1, HAIR_POINTS - 1)] - pts[maxi(i - 1, 0)]).normalized()
+				# Broad side towards whoever stands before him; the second layer is turned so the lock has body from the side.
+				var side := dir.cross(ahead)
+				side = side.normalized() if side.length() > 0.05 else dir.cross(Vector3.UP).normalized()
+				if twist != 0.0:
+					side = side.rotated(dir, twist + t * 0.9 + s)
+				var wd := w0 * lerpf(0.45, 1.25, smoothstep(0.0, 0.3, t)) * (1.0 - 0.8 * smoothstep(0.55, 1.0, t))
+				var l := pts[i] - side * wd
+				var r := pts[i] + side * wd
+				var n := side.cross(dir).normalized()
+				if i > 0:
+					var t0 := float(i - 1) / float(HAIR_POINTS - 1)
+					for q: Array in [[prev_l, 0.0, t0, prev_n], [prev_r, 1.0, t0, prev_n], [l, 0.0, t, n], [prev_r, 1.0, t0, prev_n], [r, 1.0, t, n], [l, 0.0, t, n]]:
+						_hair_mesh.surface_set_normal(q[3])
+						_hair_mesh.surface_set_uv(Vector2(float(q[1]), float(q[2])))
+						_hair_mesh.surface_add_vertex(q[0])
+				prev_l = l
+				prev_r = r
+				prev_n = n
+	_hair_mesh.surface_end()
+
+# ---------------------------------------------------------------- wisps
+
+func _soft_dot() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	var tx := GradientTexture2D.new()
+	tx.gradient = g
+	tx.fill = GradientTexture2D.FILL_RADIAL
+	tx.fill_from = Vector2(0.5, 0.5)
+	tx.fill_to = Vector2(1.0, 0.5)
+	tx.width = 48
+	tx.height = 48
+	return tx
+
+## Dark purple smoke curling off his armour and a few violet sparks.
+func _build_wisps() -> void:
+	var dot := _soft_dot()
+	_wisps = CPUParticles3D.new()
+	_wisps.amount = 64
+	_wisps.lifetime = 3.2
+	_wisps.local_coords = false
+	_wisps.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_wisps.emission_box_extents = Vector3(0.3, 0.4, 0.22) * model_scale
+	_wisps.direction = Vector3(0, 1, 0)
+	_wisps.spread = 35.0
+	_wisps.gravity = Vector3(0.15, 0.55, 0.0)
+	_wisps.initial_velocity_min = 0.1
+	_wisps.initial_velocity_max = 0.5
+	_wisps.angle_max = 360.0
+	_wisps.scale_amount_min = 0.5
+	_wisps.scale_amount_max = 1.3
+	var sc := Curve.new()
+	sc.add_point(Vector2(0.0, 0.25))
+	sc.add_point(Vector2(0.4, 1.0))
+	sc.add_point(Vector2(1.0, 0.6))
+	_wisps.scale_amount_curve = sc
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.16, 0.04, 0.26, 0.0))
+	ramp.add_point(0.25, Color(0.2, 0.07, 0.36, 0.26))
+	ramp.set_color(ramp.get_point_count() - 1, Color(0.03, 0.01, 0.05, 0.0))
+	_wisps.color_ramp = ramp
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * 0.3 * model_scale
+	var qm := StandardMaterial3D.new()
+	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.vertex_color_use_as_albedo = true
+	qm.albedo_texture = dot
+	q.material = qm
+	_wisps.mesh = q
+	_wisps.position = Vector3(0.0, model_scale * 0.42, 0.0)
+	_wisps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_wisps)
+	_embers = CPUParticles3D.new()
+	_embers.amount = 18
+	_embers.lifetime = 1.8
+	_embers.local_coords = false
+	_embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_embers.emission_box_extents = Vector3(0.22, 0.4, 0.18) * model_scale
+	_embers.direction = Vector3(0, 1, 0)
+	_embers.spread = 60.0
+	_embers.gravity = Vector3(0, 0.9, 0)
+	_embers.initial_velocity_min = 0.2
+	_embers.initial_velocity_max = 0.9
+	var er := Gradient.new()
+	er.set_color(0, Color(1.6, 0.5, 2.8, 1.0))
+	er.set_color(1, Color(0.8, 0.2, 1.6, 0.0))
+	_embers.color_ramp = er
+	var eq := QuadMesh.new()
+	eq.size = Vector2.ONE * 0.022 * model_scale
+	var em := StandardMaterial3D.new()
+	em.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	em.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	em.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	em.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	em.vertex_color_use_as_albedo = true
+	em.albedo_texture = dot
+	eq.material = em
+	_embers.mesh = eq
+	_embers.position = _wisps.position
+	_embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_embers)
+
+## A puff of shadow where a blow lands or the blade bites.
+func _burst(at: Vector3, big: bool) -> void:
+	var par := get_parent()
+	if par == null:
+		return
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.95
+	p.amount = 34 if big else 14
+	p.lifetime = 0.9 if big else 0.5
+	p.direction = Vector3.UP
+	p.spread = 180.0 if not big else 75.0
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 6.5 if big else 3.5
+	p.gravity = Vector3(0, -4.0, 0)
+	p.damping_min = 2.0
+	p.damping_max = 4.0
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1.5, 0.5, 2.6, 1.0))
+	ramp.set_color(1, Color(0.12, 0.03, 0.22, 0.0))
+	p.color_ramp = ramp
+	p.mesh = _embers.mesh.duplicate()
+	(p.mesh as QuadMesh).size = Vector2.ONE * (0.11 if big else 0.07) * model_scale / 3.4
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	par.add_child(p)
+	p.global_position = at
+	p.emitting = true
+	get_tree().create_timer(p.lifetime + 0.3).timeout.connect(p.queue_free)
+
+# ---------------------------------------------------------------- helpers
+
+func _player_ok() -> bool:
+	return player != null and is_instance_valid(player) and bool(player.get("controls_enabled"))
+
+func _flat_to_player() -> Vector3:
+	if player == null or not is_instance_valid(player):
+		return Vector3.ZERO
+	var p := player.global_position - global_position
+	p.y = 0.0
+	return p
+
+func _facing() -> Vector3:
+	return Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+
+func _face(dir: Vector3, delta: float, speed: float = 5.0) -> void:
+	if dir.length_squared() > 0.0001:
+		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), clampf(speed * delta, 0.0, 1.0))
+
+func _play(clip: StringName, speed: float = 1.0, blend: float = -1.0) -> void:
+	_atk_speed = speed
+	if _anim == null or not _anim.has_animation(clip):
+		return
+	_anim.play(clip, blend)
+	_anim.speed_scale = speed
+
+func _clip(clip: StringName) -> Animation:
+	return _lib.get_animation(clip) if _lib != null and _lib.has_animation(clip) else null
+
+func _clip_len(clip: StringName, fallback: float = 1.6) -> float:
+	var a := _clip(clip)
+	return a.length if a != null else fallback
+
+func _clip_meta(clip: StringName, key: String, fallback: Variant) -> Variant:
+	var a := _clip(clip)
+	return a.get_meta(key, fallback) if a != null else fallback
+
+## Seconds into the clip that is playing (his own clock when there is no clip to ask).
+func _clip_pos(clip: StringName) -> float:
+	if _anim != null and _anim.has_animation(clip) and _anim.current_animation == String(clip):
+		return _anim.current_animation_position if _anim.is_playing() else _clip_len(clip)
+	return _t * _atk_speed
+
+func _now_playing() -> String:
+	return String(_anim.current_animation) if _anim != null else ""
+
+## Metres per second the walk clip covers at normal speed.
+func _walk_rate() -> float:
+	var tr: Array = _clip_meta(&"walk", "travel", [0.0, 1.0, 1.2])
+	return float(tr[2]) * _k / maxf(_clip_len(&"walk", 1.0), 0.1)
+
+func _push_out(p: Vector2, pad: float) -> Vector2:
+	for o: Array in obstacles:
+		var c: Vector2 = o[0]
+		var need := float(o[1]) + pad
+		var d := p - c
+		if d.length() < need:
+			p = c + (d.normalized() if d.length() > 0.01 else Vector2.RIGHT) * need
+	for r: Rect2 in obstacle_rects:
+		var g := r.grow(pad * 0.6)
+		if g.has_point(p):
+			# Out through the nearest side.
+			var dl := p.x - g.position.x
+			var dr := g.end.x - p.x
+			var dt := p.y - g.position.y
+			var db := g.end.y - p.y
+			var m := minf(minf(dl, dr), minf(dt, db))
+			if m == dl:
+				p.x = g.position.x
+			elif m == dr:
+				p.x = g.end.x
+			elif m == dt:
+				p.y = g.position.y
+			else:
+				p.y = g.end.y
+	p.x = clampf(p.x, bounds.position.x, bounds.end.x)
+	p.y = clampf(p.y, bounds.position.y, bounds.end.y)
+	return p
+
+func _keep_in_bounds() -> void:
+	var p := _push_out(Vector2(position.x, position.z), hit_radius * 0.8)
+	position.x = p.x
+	position.z = p.y
+
+func _set_charge(v: float) -> void:
+	_armor.set_shader_parameter("charge", v)
+	_glow.light_energy = 0.35 + v * 2.4
+
+# ---------------------------------------------------------------- throne / wake
+
+func _enter_dormant() -> void:
+	state = State.DORMANT
+	dormant = true
+	_armor.set_shader_parameter("veins", 0.55)
+	_play(&"throne", 1.0, 0.0)
+	if _anim != null and _anim.has_animation(&"throne"):
+		_anim.seek(2.1, true)
+		_anim.pause()
+	if _skel != null:
+		_rig = Pose.make_rig(_skel, _holder, true)
+	_seat_weight = 1.0
+	_apply_seat(1.0)
+
+func is_dormant() -> bool:
+	return dormant
+
+## He notices the player: the veins flare, he closes his hand on the sword and rises.
+func wake() -> void:
+	if state != State.DORMANT or not alive:
+		return
+	state = State.WAKING
+	_t = 0.0
+	_sfx("charge", -3.0)
+	shake.emit(0.3)
+	engaged.emit()
+
+func _update_waking(_delta: float) -> void:
+	# 1.3 s: eyes flare, the head lifts, the resting arm comes off the armrest, then he stands.
+	var u := clampf(_t / 1.3, 0.0, 1.0)
+	_armor.set_shader_parameter("veins", lerpf(0.55, 1.0, u))
+	_armor.set_shader_parameter("charge", sin(u * PI) * 0.8)
+	_eye_mat.albedo_color = (VIOLET * 0.6).lerp(VIOLET * 1.5, u)
+	_eye_light.light_energy = 0.5 + 1.6 * u
+	_glow.light_energy = 0.35 + 1.8 * u
+	_seat_weight = 1.0 - smoothstep(0.35, 1.0, u)
+	_apply_seat(_seat_weight)
+	if _t >= 1.3:
+		_burst(get_hit_center(), true)
+		shake.emit(0.6)
+		_sfx("roar", -2.0)
+		state = State.RISING
+		_t = 0.0
+		_rise_from = position
+		_rig = null
+		_play(&"rise", 0.9, 0.3)
+		_grip_sword(0.4)
+
+func _update_rising(_delta: float) -> void:
+	var tr: Array = _clip_meta(&"rise", "travel", [0.8, 1.9, 0.44])
+	var pos := _clip_pos(&"rise")
+	var u := clampf(inverse_lerp(float(tr[0]), float(tr[1]), pos), 0.0, 1.0)
+	position = _rise_from + _facing() * float(tr[2]) * _k * u
+	if pos >= _clip_len(&"rise", 2.2) - 0.05:
+		state = State.DESCEND
+		_t = 0.0
+		_rise_from = position
+		_play(&"walk", 0.85, 0.3)
+
+## Walks down the dais steps to its foot, then roars.
+func _update_descend(delta: float) -> void:
+	var to := descend_to - _rise_from
+	to.y = 0.0
+	var dist := to.length()
+	var speed := maxf(_walk_rate() * 0.85, 0.6)
+	var u := clampf(_t * speed / maxf(dist, 0.01), 0.0, 1.0)
+	position = _rise_from + to * u
+	position.y = lerpf(_rise_from.y, descend_to.y, smoothstep(0.0, 1.0, u))
+	_face(to, delta, 4.0)
+	if u >= 1.0:
+		state = State.ROAR
+		_t = 0.0
+		dormant = false
+		_play(&"roar", 1.0, 0.3)
+		_sfx("roar", 4.0)
+		shake.emit(1.0)
+		_burst(global_position + Vector3(0.0, 0.5, 0.0), true)
+		_shadow_wave(global_position, melee_radius * 1.6, false)
+		awakened.emit()
+
+# ---------------------------------------------------------------- main loop
+
+func _process(delta: float) -> void:
+	_time += delta
+	_update_waves(delta)
+	if alive:
+		_t += delta
+		match state:
+			State.DORMANT:
+				pass
+			State.WAKING:
+				_update_waking(delta)
+			State.RISING:
+				_update_rising(delta)
+			State.DESCEND:
+				_update_descend(delta)
+			State.ROAR:
+				_face(_flat_to_player(), delta, 2.0)
+				if _t > 0.9 and _t < 1.6:
+					shake.emit(0.25)
+				if _t >= _clip_len(&"roar", 2.4) * 0.92:
+					_enter_pace()
+			State.PACE:
+				_update_pace(delta)
+			State.WINDUP, State.STRIKE:
+				_update_attack(delta)
+			State.RECOVER:
+				_face(_flat_to_player(), delta, 2.0)
+				if _t >= recover_time / maxf(attack_speed, 0.2):
+					_enter_pace()
+	_update_hair(delta)
+
+func _enter_pace() -> void:
+	state = State.PACE
+	_t = 0.0
+	_pace_time = randf_range(0.8, 1.5) / maxf(attack_speed, 0.2)
+	_mark.visible = false
+	_set_charge(0.0)
+	_play(&"idle", 1.0, 0.3)
+
+func _update_pace(delta: float) -> void:
+	var to_p := _flat_to_player()
+	var dist := to_p.length()
+	_face(to_p, delta, 4.0)
+	var want := melee_radius * 0.6
+	if _player_ok() and dist > want:
+		position += to_p.normalized() * move_speed * delta
+		_keep_in_bounds()
+		if _now_playing() != "walk":
+			_play(&"walk", move_speed / maxf(_walk_rate(), 0.1), 0.25)
+	elif _now_playing() != "idle":
+		_play(&"idle", 1.0, 0.3)
+	if not _player_ok() or _t < _pace_time:
+		return
+	if dist <= melee_radius * 0.9:
+		_begin_attack(Atk.LUNGE if _atk_count % 4 == 3 else (Atk.CLEAVE if _atk_count % 2 == 0 else Atk.SWEEP))
+	elif _t > _pace_time + 1.0 or dist > melee_radius * 1.5:
+		_begin_attack(Atk.LUNGE) # too far to swing: he comes after the player
+
+# ---------------------------------------------------------------- attacks
+
+func _begin_attack(a: int) -> void:
+	_atk = a
+	_atk_count += 1
+	state = State.WINDUP
+	_t = 0.0
+	var to_p := _flat_to_player()
+	_lock_dir = to_p.normalized() if to_p.length_squared() > 0.01 else _facing()
+	rotation.y = atan2(_lock_dir.x, _lock_dir.z)
+	var clip: StringName = CLIP_OF[a]
+	var hit_t := float(_clip_meta(clip, "hit", 0.9))
+	# The clip reaches its blow exactly when the wind-up ends.
+	var windup := charge_time * (1.2 if a == Atk.LUNGE else (1.1 if a == Atk.CLEAVE else 1.0)) / maxf(attack_speed, 0.2)
+	_play(clip, clampf(hit_t / maxf(windup, 0.05), 0.15, 2.5), 0.15)
+	_sfx("charge", 0.0)
+	attack_started.emit(ATTACK_NAMES[a])
+	match a:
+		Atk.CLEAVE:
+			_show_wedge(global_position, melee_radius * 1.25, cleave_half_angle_deg)
+		Atk.SWEEP:
+			_show_wedge(global_position, melee_radius, sweep_half_angle_deg)
+		Atk.LUNGE:
+			_leap_from = global_position
+			var reach := clampf(to_p.length() - melee_radius * 0.35, 0.0, lunge_max)
+			var land := _push_out(Vector2(_leap_from.x, _leap_from.z) + Vector2(_lock_dir.x, _lock_dir.z) * reach, hit_radius * 0.8)
+			_leap_vec = Vector3(land.x - _leap_from.x, 0.0, land.y - _leap_from.z)
+			_show_lane(_leap_from, _leap_vec.length() + melee_radius * 0.75)
+
+func _show_wedge(at: Vector3, radius: float, half_deg: float) -> void:
+	_mark_mat.set_shader_parameter("shape", 0)
+	_mark_mat.set_shader_parameter("half_angle", deg_to_rad(half_deg) if half_deg < 179.0 else 4.0)
+	_mark_mat.set_shader_parameter("fill", 0.0)
+	_mark.global_transform = Transform3D(Basis(Vector3.UP, rotation.y).scaled(Vector3(radius, 1.0, radius)), Vector3(at.x, _floor_y + 0.07, at.z))
+	_mark.visible = true
+
+## A lane from his feet along the lunge.
+func _show_lane(from: Vector3, length: float) -> void:
+	_mark_mat.set_shader_parameter("shape", 1)
+	_mark_mat.set_shader_parameter("fill", 0.0)
+	var mid := from + _lock_dir * length * 0.5
+	_mark.global_transform = Transform3D(Basis(Vector3.UP, rotation.y).scaled(Vector3(lunge_half_width, 1.0, length * 0.5)), Vector3(mid.x, _floor_y + 0.07, mid.z))
+	_mark.visible = true
+
+func _update_attack(delta: float) -> void:
+	var clip: StringName = CLIP_OF[_atk]
+	var hit_t := float(_clip_meta(clip, "hit", 0.9))
+	var pos := _clip_pos(clip)
+	if state == State.WINDUP:
+		var u := clampf(pos / maxf(hit_t, 0.01), 0.0, 1.0)
+		_mark_mat.set_shader_parameter("fill", u)
+		_set_charge(u)
+		if _atk != Atk.LUNGE:
+			_face(_lock_dir, delta, 3.0)
+	if _atk == Atk.LUNGE:
+		var tr: Array = _clip_meta(&"slam", "travel", [0.13, 1.67, 4.0])
+		var lu := clampf(inverse_lerp(float(tr[0]), minf(float(tr[1]), hit_t), pos), 0.0, 1.0)
+		var p := _leap_from + _leap_vec * smoothstep(0.0, 1.0, lu)
+		position.x = p.x
+		position.z = p.z
+	if state == State.WINDUP and pos >= hit_t:
+		state = State.STRIKE
+		_t = hit_t # his own clock carries on from the blow when there is no clip
+		_atk_speed = 1.0
+		if _anim != null:
+			_anim.speed_scale = 1.0
+		_mark.visible = false
+		_set_charge(0.0)
+		_strike()
+	elif state == State.STRIKE and pos >= _clip_len(clip) - 0.08:
+		state = State.RECOVER
+		_t = 0.0
+		_play(&"idle", 1.0, 0.35)
+
+func _strike() -> void:
+	_sfx("hit", 0.0)
+	var fwd := _facing()
+	match _atk:
+		Atk.CLEAVE:
+			_swing_fx(melee_radius * 1.25, cleave_half_angle_deg)
+			shake.emit(0.75)
+			_burst(global_position + fwd * melee_radius * 0.9 + Vector3(0.0, 0.3, 0.0), true)
+			if _in_wedge(melee_radius * 1.25, cleave_half_angle_deg, fwd) and _player_height() < 2.6:
+				hit_player.emit(self, 1.25)
+		Atk.SWEEP:
+			_swing_fx(melee_radius, sweep_half_angle_deg)
+			shake.emit(0.45)
+			_shadow_wave(global_position, melee_radius * 2.6, true)
+			# Waist height: a jump clears the blade itself.
+			if _in_wedge(melee_radius, sweep_half_angle_deg, fwd) and _player_height() < 0.9:
+				hit_player.emit(self, 0.9)
+		Atk.LUNGE:
+			shake.emit(0.9)
+			_burst(global_position + fwd * 1.2 + Vector3(0.0, 0.3, 0.0), true)
+			_swing_fx(melee_radius * 0.75, 70.0)
+			if _player_ok() and _in_lane() and _player_height() < 2.2:
+				hit_player.emit(self, 1.1)
+
+func _player_height() -> float:
+	return player.global_position.y - _floor_y if player != null and is_instance_valid(player) else 0.0
+
+func _flat_gap(at: Vector3) -> float:
+	if player == null or not is_instance_valid(player):
+		return INF
+	return Vector2(player.global_position.x - at.x, player.global_position.z - at.z).length()
+
+func _in_wedge(radius: float, half_deg: float, fwd: Vector3) -> bool:
+	if not _player_ok():
+		return false
+	var to := _flat_to_player()
+	var d := to.length()
+	if d > radius + 0.35:
+		return false
+	return d < hit_radius + 0.5 or to.normalized().dot(fwd) >= cos(deg_to_rad(half_deg))
+
+## Inside the marked lunge lane (from where he started to just past where he landed)?
+func _in_lane() -> bool:
+	var rel := player.global_position - _leap_from
+	rel.y = 0.0
+	var along := rel.dot(_lock_dir)
+	var across := absf(rel.dot(Vector3(_lock_dir.z, 0.0, -_lock_dir.x)))
+	return along > -0.5 and along < _leap_vec.length() + melee_radius * 0.75 and across < lunge_half_width
+
+## The marked area flashes and shadow sprays along the arc.
+func _swing_fx(radius: float, half_deg: float) -> void:
+	var mat := _mark_mat.duplicate() as ShaderMaterial
+	mat.set_shader_parameter("shape", 0)
+	mat.set_shader_parameter("half_angle", deg_to_rad(half_deg) if half_deg < 179.0 else 4.0)
+	mat.set_shader_parameter("fill", 1.0)
+	var fan := MeshInstance3D.new()
+	fan.mesh = _mark.mesh
+	fan.material_override = mat
+	fan.top_level = true
+	fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fan)
+	fan.global_transform = Transform3D(Basis(Vector3.UP, rotation.y).scaled(Vector3(radius, 1.0, radius)), Vector3(global_position.x, _floor_y + 0.08, global_position.z))
+	var tw := create_tween()
+	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("fill", v), 1.0, 0.0, 0.45)
+	tw.tween_callback(fan.queue_free)
+	var steps := 4 if half_deg < 90.0 else 8
+	for i in steps:
+		var a := rotation.y + deg_to_rad(lerpf(-half_deg, half_deg, float(i) / float(steps - 1)))
+		_burst(global_position + Vector3(sin(a), 0.0, cos(a)) * radius * 0.7 + Vector3(0.0, 0.4, 0.0), false)
+
+## Ring of shadow racing out over the floor; `harmful` rings hit a grounded player as they pass (jump or roll to clear them).
+func _shadow_wave(at: Vector3, reach: float, harmful: bool) -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = load(DIR + "shadow_ooze.gdshader")
+	mat.set_shader_parameter("mode", 1)
+	mat.set_shader_parameter("seed", randf() * 20.0)
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2.0, 2.0)
+	var ring := MeshInstance3D.new()
+	ring.mesh = pm
+	ring.material_override = mat
+	ring.top_level = true
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring)
+	ring.global_transform = Transform3D(Basis.IDENTITY, Vector3(at.x, _floor_y + 0.1, at.z))
+	_waves.append({"node": ring, "mat": mat, "r": 0.8, "reach": reach, "hit": not harmful})
+
+func _update_waves(delta: float) -> void:
+	for i in range(_waves.size() - 1, -1, -1):
+		var wv: Dictionary = _waves[i]
+		var node: MeshInstance3D = wv["node"]
+		var reach := float(wv["reach"])
+		var r := float(wv["r"]) + 9.0 * delta
+		wv["r"] = r
+		# The shader's band sits at 0.84 of the plane's half-size.
+		node.scale = Vector3(r / 0.84, 1.0, r / 0.84)
+		(wv["mat"] as ShaderMaterial).set_shader_parameter("fade", clampf((reach - r) / 2.5, 0.0, 1.0))
+		if not bool(wv["hit"]) and alive and _player_ok() and absf(_flat_gap(node.global_position) - r) < 0.55:
+			var grounded := player is CharacterBody3D and (player as CharacterBody3D).is_on_floor()
+			if grounded or _player_height() < 0.35:
+				wv["hit"] = true
+				hit_player.emit(self, 0.6)
+		if r >= reach:
+			node.queue_free()
+			_waves.remove_at(i)
+
+# ---------------------------------------------------------------- damage
+
+func get_hit_center() -> Vector3:
+	return global_position + Vector3(0.0, model_scale * (0.36 if state <= State.RISING else 0.5), 0.0)
+
+func take_hit(damage: float) -> void:
+	if not alive:
+		return
+	if dormant:
+		# Seated or still coming down the steps: the blow glances off his dark aura, and it certainly gets his attention.
+		_burst(get_hit_center(), false)
+		_flash()
+		wake()
+		return
+	hp = maxf(hp - damage, 0.0)
+	hp_changed.emit(hp, max_hp)
+	_flash()
+	_burst(get_hit_center(), false)
+	if hp <= 0.0:
+		_die()
+
+func _flash() -> void:
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_tween = create_tween()
+	_flash_tween.tween_method(func(v: float) -> void: _armor.set_shader_parameter("flash", v), 1.0, 0.0, 0.22)
+
+func _die() -> void:
+	alive = false
+	state = State.DEAD
+	remove_from_group("blade_target")
+	_mark.visible = false
+	_set_charge(0.0)
+	for wv: Dictionary in _waves:
+		(wv["node"] as Node).queue_free()
+	_waves.clear()
+	defeated.emit(self)
+	_play(&"death", 1.0, 0.2)
+	_sfx("roar", 0.0)
+	shake.emit(0.6)
+	_drop_sword()
+	_wisps.amount = 90
+	# He falls, and the dark power holding the armour together burns away into shadow.
+	var tw := create_tween()
+	tw.tween_interval(1.5)
+	tw.tween_method(func(v: float) -> void: _armor.set_shader_parameter("dissolve", v), 0.0, 1.0, 2.2)
+	tw.parallel().tween_property(_eye_mat, "albedo_color", Color(0.05, 0.02, 0.08), 1.6)
+	tw.parallel().tween_property(_eye_light, "light_energy", 0.0, 1.6)
+	tw.parallel().tween_property(_glow, "light_energy", 0.0, 2.2)
+	tw.tween_callback(_vanish)
+	tw.tween_interval(2.6)
+	tw.tween_callback(queue_free)
+
+func _vanish() -> void:
+	shake.emit(0.5)
+	_sfx("hit", -2.0)
+	var origin := global_position + Vector3(0.0, 0.6, 0.0)
+	for i in 6:
+		_burst(origin + Vector3(randf_range(-1.2, 1.2), randf_range(0.0, 1.2), randf_range(-1.2, 1.2)), true)
+	_holder.visible = false
+	_hair_mi.visible = false
+	_wisps.emitting = false
+	_embers.emitting = false
+
+## The greatsword slips from his hand and clatters onto the flagstones, where it stays.
+func _drop_sword() -> void:
+	var par := get_parent() as Node3D
+	if _sword == null or par == null:
+		return
+	var from := _sword.global_transform
+	_sword.reparent(par, true)
+	_sword.top_level = false
+	_sword.global_transform = from
+	var side := Vector3(cos(rotation.y), 0.0, -sin(rotation.y)) * -1.0
+	var rest_pos := global_position + side * 1.6 + _facing() * 0.6
+	rest_pos.y = _floor_y + 0.04 * _k
+	var lying := Transform3D(Basis(Vector3.UP, rotation.y + 0.6) * Basis(Vector3.RIGHT, PI * 0.5) * Basis(Vector3.UP, PI * 0.5), rest_pos)
+	var tw := _sword.create_tween()
+	tw.tween_property(_sword, "global_transform", lying, 0.75).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+## Called by the car after a player respawn so nothing is mid-swing.
+func reset_to_idle() -> void:
+	if alive and not dormant:
+		_enter_pace()
+
+# ---------------------------------------------------------------- sound
+
+func _tone(f0: float, f1: float, dur: float, noise: float, grit: float = 0.0) -> AudioStreamWAV:
+	var rate := 22050
+	var n := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var phase := 0.0
+	var lp := 0.0
+	for i in n:
+		var u := float(i) / float(n)
+		phase += TAU * lerpf(f0, f1, u) / rate
+		var env := minf(u * 10.0, 1.0) * pow(1.0 - u, 0.6)
+		lp = lerpf(lp, randf() - 0.5, 0.15)
+		var growl := 1.0 + grit * sin(phase * 0.13) * sin(TAU * 27.0 * i / rate)
+		var v := (sin(phase) * 0.55 * growl + sin(phase * 1.5) * 0.22 + lp * noise) * env
+		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 30000.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	return wav
+
+func _make_sounds() -> void:
+	if not _snd.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	_snd["charge"] = _tone(110.0, 300.0, 0.9, 0.5)
+	_snd["hit"] = _tone(120.0, 34.0, 0.65, 2.4)
+	_snd["roar"] = _tone(78.0, 50.0, 2.4, 1.5, 0.95)
+
+func _sfx(key: String, db: float) -> void:
+	if _voice == null or DisplayServer.get_name() == "headless" or not _snd.has(key):
+		return
+	_voice.stream = _snd[key]
+	_voice.volume_db = db - 6.0
+	_voice.play()

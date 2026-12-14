@@ -1,0 +1,47 @@
+# ---- Godot 4 ----
+# Editor cache and imported-asset cache. Godot rebuilds this on first open.
+.godot/
+.nomedia
+*.translation
+
+# Mono / C# leftovers (not used now, harmless to list)
+.mono/
+data_*/
+mono_crash.*.json
+
+# ---- Exported builds and launchers ----
+*.exe
+*.pck
+*.apk
+*.aab
+*.x86_64
+*.dmg
+*.lnk
+/build/
+/builds/
+/export/
+/exports/
+
+# ---- Not part of the game ----
+# Safety copies made before each rework
+backups/
+# Test and review screenshots
+screenshots/
+# Preview bundles
+preview_bundle.tar.gz
+preview_parts/
+*.tgz
+*.tar.gz
+
+# ---- Local secrets ----
+Local Config/
+*.env
+
+# ---- OS / editor clutter ----
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.tmp
+*~
+.vscode/
+.idea/

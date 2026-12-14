@@ -1,0 +1,719 @@
+extends Node
+## Per-run train car randomization (autoload "RunManager").
+##
+## Every time level_plane_1 (the tutorial car after Character Select) is entered, a fresh car sequence is
+## generated with a new RNG seed. Each car the Space Nomad enters then has its `next_level_scene` export
+## overridden here, so car scripts/scenes need no edits. Order: repeating CAR, CAR, CAR, BOSS, SHOP cycles (see the
+## Car Cycle exports; use_car_car_car_boss_shop_pattern = false brings back the older interval layout). When the sequence is exhausted the last car's
+## next is generated on demand: the run loops (all cars reshuffled each loop) until death at death_age or 0 HP. Entering the hub (death,
+## Main Menu, finished run) clears the run, so the next PLAY re-randomizes.
+## Run state (HP, OVER CHARGE, chips, inventory, notes) lives outside scenes, so it carries over untouched.
+
+const CheatState := preload("res://scripts/cheats.gd")
+const PlayerHealth := preload("res://scripts/player_health.gd")
+const CharacterRoster := preload("res://scripts/character_roster.gd")
+const ItemRarity := preload("res://scripts/item_rarity.gd")
+const HUB_SCENE := "res://scenes/hub.tscn"
+const DoorCutscene := preload("res://scripts/door_cutscene.gd")
+const ItemPickup := preload("res://scripts/item_pickup.gd")
+const RUN_START_SCENE := "res://scenes/level_plane_1.tscn"
+
+## Pool of car scenes the generator draws from. Add any registered car scene here.
+@export var car_pool: Array[String] = [
+	"res://scenes/jungle_car_1.tscn",
+	"res://scenes/ocean_car_1.tscn",
+	"res://scenes/reactor_car_1.tscn",
+	"res://scenes/mirror_car_1.tscn",
+	"res://scenes/treasure_car_1.tscn",
+	"res://scenes/casino_car_1.tscn",
+	"res://scenes/island_car_1.tscn",
+	"res://scenes/ikea_car_1.tscn",
+	"res://scenes/asylum_car_1.tscn",
+	"res://scenes/mario_car_1.tscn",
+	"res://scenes/kart_car_1.tscn",
+	"res://scenes/frost_car_1.tscn",
+	"res://scenes/conductor_car_1.tscn",
+	"res://scenes/knight_car_1.tscn",
+	"res://scenes/lost_city_car_1.tscn",
+	"res://scenes/hivemind_car_1.tscn",
+	"res://scenes/cat_car_1.tscn",
+	"res://scenes/blocky_car_1.tscn",
+	"res://scenes/broken_car_1.tscn",
+	"res://scenes/lava_car_1.tscn",
+	"res://scenes/cryo_car_1.tscn",
+	"res://scenes/gravity_car_1.tscn",
+	"res://scenes/backrooms_car_1.tscn",
+	"res://scenes/doom_car_1.tscn",
+	"res://scenes/red_light_car_1.tscn",
+]
+## Never put the same car twice in a row (when the pool allows it).
+@export var avoid_immediate_repeat: bool = true
+## Within one loop each car appears once (only the shop repeats). True = once every car has been explored, reshuffle them all
+## into a new order and loop again until the player dies. False = see shop_only_after_pool_exhausted.
+@export var loop_after_all_cars: bool = true
+## Only when loop_after_all_cars is false: true = only shop cars keep coming; false = the run ends at the hub.
+@export var shop_only_after_pool_exhausted: bool = false
+
+## --- Age (shown on the HUD above the Data Chips counter; +years_per_car on every car entered, death at death_age) ---
+## Starting age. -1 = use the selected character's profile age (20 for Space Nomad).
+@export var starting_age: int = -1
+@export var years_per_car: int = 1
+@export var death_age: int = 60
+## Fired whenever a full loop of every car has been explored (hook for a future win condition: cycles_completed).
+signal loop_completed(cycles_completed: int)
+signal age_changed(age: int)
+## Future win condition hook: emit/handle here. Winning is currently impossible.
+signal run_won
+## Number of cars in a run after the tutorial (the tutorial car itself is not counted).
+@export var run_length: int = 5
+## Boss car (Surge boss).
+@export var boss_car_scene: String = "res://scenes/reactor_car_1.tscn"
+## Further boss cars (Lord of Snow, Conductor, Knight, Lost City). Boss slots draw from boss_car_scene + these, each at most once per loop.
+@export var extra_boss_scenes: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn"]
+## A boss car appears on every Nth car (3 = 3rd, 6th, ...). 0 = boss is just a normal pool car.
+## Only used when use_car_car_car_boss_shop_pattern (Car Cycle) is off.
+@export var boss_car_interval: int = 3
+## If true the boss lands at a random slot inside each interval window instead of exactly on the Nth car.
+@export var randomize_boss_placement: bool = false
+## Print the generated sequence to the output log.
+@export var debug_log: bool = true
+
+@export_group("Car Cycle")
+## True = after the tutorial car, runs repeat CAR, CAR, CAR, BOSS, SHOP: regular_cars_before_boss random regular cars
+## (car_pool minus the boss cars), one random Boss Car, then the Station Shop (ShopManager.shop_car_scene).
+## False = the older layout: a boss every boss_car_interval-th car and the shop every ShopManager.shop_car_interval-th car.
+@export var use_car_car_car_boss_shop_pattern: bool = true
+## Regular cars at the start of every cycle, before its boss.
+@export var regular_cars_before_boss: int = 3
+## True = the Station Shop car comes right after every boss. False = each cycle is just the cars and the boss.
+@export var shop_after_boss: bool = true
+## Never the same regular car twice in a row, and never the same boss two cycles running (when the pool allows it).
+@export var avoid_repeat_cars: bool = true
+## The Undead Asylum's return visit (floor collapse, Undead Demon) counts as a boss. The first Asylum visit of a run stays a
+## regular car (this scene must be in car_pool); after it the Asylum leaves the regular cars and comes back only in boss slots,
+## as the return visit (asylum_completed). "" = the Asylum stays a regular car all run.
+@export var asylum_return_boss_scene: String = "res://scenes/asylum_car_1.tscn"
+@export_group("")
+
+@export_group("Rarity Item Max-Age Bonus")
+## Rare / Epic / Legendary items carry a max-age bonus of their own (rolled once per item, shown on its tooltip as
+## RARITY MAX AGE). It only counts while the item is worn / wielded: unequip, swap, drop or scrap it and the bonus is gone.
+## Picking an item up adds nothing by itself. False = no item gives this bonus (the Legendary necklace's own MAX AGE still does).
+@export var rarity_item_max_age_enabled: bool = true
+## Years per item, a random whole number min..max (x = min, y = max; make them equal for a fixed bonus).
+@export var rare_item_max_age_bonus: Vector2i = Vector2i(1, 5)
+@export var epic_item_max_age_bonus: Vector2i = Vector2i(6, 10)
+@export var legendary_item_max_age_bonus: Vector2i = Vector2i(20, 100)
+## True = only items in the armor slots and the equipped weapon count. False = items carried in the [I] grid count too.
+@export var apply_max_age_only_when_equipped: bool = true
+@export_group("Boss Car Progression")
+## Added to the enemy HP + damage multiplier for every Boss Car cleared this run.
+@export var boss_enemy_scale_step: float = 0.5
+## Per Boss Car cleared: added to each of the Rare / Epic / Legendary drop probabilities (0.05 = 5 points).
+@export var boss_luck_high_tier_bonus: float = 0.05
+## Per Boss Car cleared: taken from each of the Common / Uncommon drop probabilities (never below 0).
+@export var boss_luck_low_tier_penalty: float = 0.05
+@export_group("")
+
+const BOSS_CAR_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd"]
+## Every boss fight that drops a reward item (the Boss Cars plus the Island car's Pirate Captain).
+const REWARD_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd"]
+
+## Shown when a boss dies. Bosses = the *_boss.gd scripts: the characters with their own large named health bar.
+const BOSS_SLAIN_TEXT := "CONDUCTOR SLAIN"
+
+var boss_cars_cleared: int = 0
+var enemy_stat_multiplier: float = 1.0
+var _notice_layer: CanvasLayer
+
+var sequence: Array[String] = []
+var run_active: bool = false
+var _pos: int = -1
+var _cycle_start: int = 0
+## Car Cycle mode: sequence index where the current round of bosses began (each boss once per round, then reshuffled).
+var _boss_cycle_start: int = 0
+var _last_scene_id: int = 0
+var cycles_completed: int = 0
+var age: int = 0
+var cars_entered: int = 0  # cars entered this run (shown on the room banner)
+## Set by asylum_car_1 once the Undead Asylum has been cleared and left this run; a later visit in the same run is the
+## return visit (empty hall, floor collapse, Undead Demon). Cleared with the rest of the run state.
+var asylum_completed: bool = false
+var _age_layer: CanvasLayer
+var _age_label: Label
+var _rng := RandomNumberGenerator.new()
+
+func _ready() -> void:
+	get_tree().root.child_entered_tree.connect(_on_root_child_entered)
+	get_tree().node_added.connect(_on_node_added)
+
+func _on_root_child_entered(node: Node) -> void:
+	if node == self or node is Window:
+		return
+	_process_scene_change.call_deferred()
+
+func _process_scene_change() -> void:
+	await get_tree().process_frame
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	if scene.get_instance_id() == _last_scene_id:
+		return # Same scene already handled (several nodes entered the root this frame): never count a room twice.
+	_last_scene_id = scene.get_instance_id()
+	var path := scene.scene_file_path
+	var teleported := skip_cutscenes # the car read it in its _ready; consume it now
+	skip_cutscenes = false
+	if path == HUB_SCENE:
+		_end_run()
+	elif path == RUN_START_SCENE:
+		start_new_run()
+		_apply_next(scene, 0) # no door cutscene here: they start once the tutorial car is left
+	elif not run_active and (path in car_pool or path == boss_car_scene or path in extra_boss_scenes):
+		# A car launched on its own (no run yet): start a run so its exit leads to a random car instead of an empty scene.
+		start_new_run()
+		_apply_next(scene, 0)
+	elif run_active:
+		_pos += 1
+		if _pos >= sequence.size() or sequence[_pos] != path:
+			var found := sequence.find(path, maxi(_pos - 1, 0))
+			if found < 0:
+				return # Not part of this run (e.g. a debug scene): leave its routing alone.
+			_pos = found
+		_apply_next(scene, _pos + 1)
+		if _reloading:
+			_reloading = false # TP Room "reload current room": same car again, so no extra year.
+		else:
+			add_age(years_per_car)
+			cars_entered += 1
+		if not teleported:
+			_play_door_cutscene(_pos == 0) # first car of the run = just left the tutorial
+
+## Door-into-the-light transition shown on entering a car (scripts/door_cutscene.gd). Off by default (KekW, 2026-12-13).
+## True = bring the door cutscene back after each car loads.
+@export var play_door_cutscene: bool = false
+func _play_door_cutscene(from_tutorial: bool = false) -> void:
+	if not play_door_cutscene:
+		return # turned off: the 3D loading viewer (SkyrimLoadingViewer) leads straight into the car
+	if DisplayServer.get_name() == "headless":
+		return
+	var cutscene := DoorCutscene.new()
+	cutscene.from_tutorial = from_tutorial
+	get_tree().root.add_child(cutscene)
+
+func _apply_next(scene: Node, idx: int) -> void:
+	# The run never ends on its own: when the queue runs out, generate more cars (death is the only way out).
+	while idx >= sequence.size():
+		var more := generate_sequence(sequence.size())
+		if more.is_empty():
+			break
+		sequence.append_array(more)
+	var nxt := sequence[idx] if idx < sequence.size() else ""
+	if "next_level_scene" in scene:
+		scene.set("next_level_scene", nxt)
+
+## TP Room cheat: jumps straight into `path` ("" = reload the current car: new mobs, drops and mimic roll) (a car scene). The car is slotted in as the next car of the run, so the
+## normal scene-change handling treats it like any entered car and the rest of the sequence continues after it.
+var _reloading: bool = false
+## True while a TP cheat scene change is in flight: no cutscenes play for it.
+var skip_cutscenes: bool = false
+func teleport_to_car(path: String) -> bool:
+	if not run_active or (path != "" and not ResourceLoader.exists(path)):
+		return false
+	var cur := get_tree().current_scene
+	if path == "" and cur != null:
+		path = cur.scene_file_path # reload the current room (fresh mobs, drops, mimic roll)
+		if path == RUN_START_SCENE or path == HUB_SCENE or _pos < 0 or _pos >= sequence.size() or sequence[_pos] != path:
+			return false
+		_pos -= 1 # the scene-change handler adds it back, so the run position stays put
+		_reloading = true
+	else:
+		sequence.insert(clampi(_pos + 1, 0, sequence.size()), path)
+	var pm := get_node_or_null("/root/PauseMenu")
+	if pm != null and pm.has_method("_resume"):
+		pm.call("_resume") # closes the pause menu and unpauses the tree
+	get_tree().paused = false
+	skip_cutscenes = true
+	get_tree().change_scene_to_file(path)
+	return true
+
+func _end_run() -> void:
+	run_active = false
+	_reset_progression()
+	sequence.clear()
+	_pos = -1
+	_cycle_start = 0
+	_boss_cycle_start = 0
+	cycles_completed = 0
+	asylum_completed = false
+	if _age_layer != null:
+		_age_layer.visible = false
+
+## Adds years to the run's age (call from anywhere, e.g. legendary items). Reaching death_age kills the player
+## through the normal YOU DIED flow.
+func add_age(years: int) -> void:
+	if not run_active or PlayerHealth.is_dead:
+		return
+	age += years
+	age_changed.emit(age)
+	_refresh_age_label()
+	if ItemRarity.total("no_old_age") <= 0.0 and age >= max_age():
+		PlayerHealth._health = 0.0
+		PlayerHealth.is_dead = true
+
+func _start_age() -> void:
+	var a := starting_age
+	if a < 0:
+		var prof := CharacterRoster.get_selected_character()
+		a = int(prof.get("age", 20))
+	age = a
+	age_changed.emit(age)
+
+func _ensure_age_label() -> void:
+	if _age_layer != null:
+		return
+	_age_layer = CanvasLayer.new()
+	_age_layer.layer = 19
+	add_child(_age_layer)
+	_age_label = Label.new()
+	_age_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_age_label.offset_left = -330.0
+	_age_label.offset_right = -28.0
+	_age_label.offset_top = 10.0
+	_age_label.offset_bottom = 62.0
+	_age_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_age_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_age_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://fonts/frosty_ui.tres"):
+		_age_label.add_theme_font_override("font", load("res://fonts/frosty_ui.tres"))
+	_age_label.add_theme_font_size_override("font_size", 38)
+	_age_label.add_theme_color_override("font_color", Color.WHITE)
+	_age_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_age_label.add_theme_constant_override("outline_size", 8)
+	_age_layer.add_child(_age_label)
+
+func _refresh_age_label() -> void:
+	_ensure_age_label()
+	_age_label.text = "AGE %d" % age
+	_age_layer.visible = run_active
+
+## Generates a fresh randomized car order (new seed every call) and marks the run active.
+func start_new_run() -> void:
+	if CheatState.reset_cheats_on_new_run:
+		CheatState.reset_cheats()
+	_rng.randomize()
+	_boss_window_slot.clear()
+	_cycle_start = 0
+	_boss_cycle_start = 0
+	cycles_completed = 0
+	cars_entered = 0
+	asylum_completed = false
+	_reset_progression()
+	sequence = []
+	sequence = generate_sequence()
+	run_active = true
+	_start_age()
+	_refresh_age_label()
+	_pos = -1
+	if debug_log:
+		print("[RunManager] seed=%d sequence=%s" % [_rng.seed, str(sequence)])
+
+## `offset` = number of cars already in the run (keeps boss/shop slots on the global car numbering).
+## Each car (boss included) appears at most once per run; only the shop car repeats. When the pool is used up:
+## allow_repeat_cars_in_long_runs -> refill and repeat; else shop_only_after_pool_exhausted -> shop cars forever;
+## else the list ends (the last car's exit then leads to the hub: run complete).
+func generate_sequence(offset: int = 0) -> Array[String]:
+	var pool: Array[String] = []
+	for p in car_pool:
+		if ResourceLoader.exists(p) and not pool.has(p):
+			pool.append(p)
+	var bosses: Array[String] = []
+	for b in [boss_car_scene] + extra_boss_scenes:
+		var bs := str(b)
+		if bs != "" and pool.has(bs) and not bosses.has(bs):
+			bosses.append(bs)
+	var has_boss := not bosses.is_empty()
+	var boss_slots_on := has_boss and boss_car_interval > 0
+	var normal: Array[String] = pool.duplicate()
+	for b in bosses:
+		normal.erase(b)
+	var shop_scene := ""
+	var shop_interval := 0
+	var sm := get_node_or_null("/root/ShopManager")
+	if sm != null:
+		shop_interval = int(sm.get("shop_car_interval"))
+		shop_scene = str(sm.get("shop_car_scene"))
+		if shop_scene == "" or not ResourceLoader.exists(shop_scene):
+			shop_interval = 0
+			shop_scene = ""
+	if use_car_car_car_boss_shop_pattern:
+		normal.erase(shop_scene)
+		return _generate_cycles(offset, normal, bosses, shop_scene)
+	var used: Array[String] = []
+	if offset > 0:
+		used.assign(sequence.slice(mini(_cycle_start, sequence.size())))
+	var length := maxi(run_length, 1)
+	if offset > 0 and boss_car_interval > 0:
+		length = int(ceil(float(length) / boss_car_interval)) * boss_car_interval
+	var out: Array[String] = []
+	var deck: Array[String] = []
+	for i in length:
+		var g := offset + i + 1 # 1-based car number in the run
+		var boss_here := boss_slots_on and (g % boss_car_interval == 0 if not randomize_boss_placement else _random_boss_slot(g))
+		var unused_bosses: Array[String] = []
+		for b in bosses:
+			if not used.has(b):
+				unused_bosses.append(b)
+		if boss_here and not unused_bosses.is_empty():
+			var boss_pick := unused_bosses[_rng.randi_range(0, unused_bosses.size() - 1)]
+			out.append(boss_pick)
+			used.append(boss_pick)
+			continue
+		if shop_interval > 0 and g % shop_interval == 0:
+			out.append(shop_scene)
+			continue
+		# Next unused normal car (boss slot with the boss already used just becomes a normal car).
+		deck = []
+		for c in normal:
+			if not used.has(c):
+				deck.append(c)
+		if deck.is_empty() and has_boss and not boss_here and not unused_bosses.is_empty():
+			deck.append(unused_bosses[0]) # Pool leftovers: never strand a boss.
+		if deck.is_empty():
+			if loop_after_all_cars and not normal.is_empty():
+				# Every car explored: start a fresh loop with a new shuffled order.
+				used.clear()
+				_cycle_start = offset + out.size()
+				cycles_completed += 1
+				loop_completed.emit(cycles_completed)
+				deck = normal.duplicate()
+			elif shop_only_after_pool_exhausted and shop_interval > 0:
+				out.append(shop_scene)
+				continue
+			else:
+				break # Pool exhausted: the sequence ends here.
+		_shuffle(deck)
+		var prev := out[-1] if not out.is_empty() else (sequence[offset - 1] if offset > 0 and offset <= sequence.size() else "")
+		var pick := 0
+		if avoid_immediate_repeat and deck[0] == prev and deck.size() > 1:
+			pick = 1
+		out.append(deck[pick])
+		used.append(deck[pick])
+	return out
+
+## Car Cycle mode: whole CAR x regular_cars_before_boss, BOSS, SHOP cycles appended after `offset` cars.
+## Regular cars: each once per loop of car_pool (loop_after_all_cars rules as before), picked at random.
+## Bosses: only the boss cars still listed in car_pool; each once per round, then reshuffled. A missing part
+## (no regular cars / no enabled boss / no shop scene or shop_after_boss off) just drops that slot from the cycle.
+func _generate_cycles(offset: int, normal: Array[String], bosses: Array[String], shop_scene: String) -> Array[String]:
+	var out: Array[String] = []
+	# Asylum return as a boss (asylum_return_boss_scene): its first visit is a regular car, every later visit fills a boss slot.
+	var asylum := asylum_return_boss_scene if asylum_return_boss_scene != "" and normal.has(asylum_return_boss_scene) else ""
+	var asylum_seen := false # the Asylum's first visit is already in the run: from here on it is a boss only
+	var slots: Array[String] = []
+	if not normal.is_empty():
+		for i in maxi(regular_cars_before_boss, 0):
+			slots.append("car")
+	if not bosses.is_empty() or asylum != "":
+		slots.append("boss")
+	if slots.is_empty():
+		return out # nothing to fight in: the last car's exit leads to the hub
+	if shop_after_boss and shop_scene != "":
+		slots.append("shop")
+	var used_cars: Array = []
+	var used_bosses: Array = []
+	var prev_car := ""
+	var prev_boss := ""
+	if offset > 0:
+		var past := sequence.slice(0, mini(offset, sequence.size()))
+		for i in past.size():
+			var s := str(past[i])
+			if asylum != "" and s == asylum:
+				if asylum_seen: # a later Asylum visit = the return visit, a boss
+					prev_boss = s
+					if i >= _boss_cycle_start:
+						used_bosses.append(s)
+					continue
+				asylum_seen = true
+			if normal.has(s):
+				prev_car = s
+				if i >= _cycle_start:
+					used_cars.append(s)
+			elif bosses.has(s):
+				prev_boss = s
+				if i >= _boss_cycle_start:
+					used_bosses.append(s)
+	if asylum != "" and asylum_completed:
+		asylum_seen = true
+	var cycles := maxi(int(ceil(float(maxi(run_length, 1)) / slots.size())), 1)
+	for c in cycles:
+		for slot in slots:
+			if slot == "shop":
+				out.append(shop_scene)
+			elif slot == "boss":
+				var options: Array[String] = bosses.duplicate()
+				if asylum_seen:
+					options.append(asylum)
+				if options.is_empty():
+					continue # only the Asylum return is a boss and its first visit has not come up yet
+				var bdeck := options.filter(func(b): return not used_bosses.has(b))
+				if bdeck.is_empty(): # every boss fought this round: start a new round
+					used_bosses.clear()
+					_boss_cycle_start = offset + out.size()
+					bdeck = options.duplicate()
+				# Never straight from the Asylum's first visit into its return visit (when there is another boss).
+				var last := str(out[-1]) if not out.is_empty() else (str(sequence[offset - 1]) if offset > 0 and offset <= sequence.size() else "")
+				if asylum != "" and last == asylum and options.size() > 1:
+					bdeck.erase(asylum)
+					if bdeck.is_empty(): # the Asylum return was the last boss left this round: take another one now
+						bdeck = options.filter(func(b): return b != asylum)
+				prev_boss = _pick_avoiding(bdeck, prev_boss)
+				out.append(prev_boss)
+				used_bosses.append(prev_boss)
+			else:
+				var deck := normal.filter(func(n): return not used_cars.has(n) and not (asylum_seen and n == asylum))
+				if deck.is_empty():
+					if not loop_after_all_cars:
+						if shop_only_after_pool_exhausted and shop_scene != "":
+							out.append(shop_scene)
+							continue
+						return out # pool exhausted: the run ends after this car
+					# Every regular car explored: start a fresh loop with a new shuffled order.
+					used_cars.clear()
+					_cycle_start = offset + out.size()
+					cycles_completed += 1
+					loop_completed.emit(cycles_completed)
+					deck = normal.filter(func(n): return not (asylum_seen and n == asylum))
+					if deck.is_empty():
+						continue # the Asylum was the only regular car and it is a boss now
+				prev_car = _pick_avoiding(deck, prev_car)
+				out.append(prev_car)
+				used_cars.append(prev_car)
+				if asylum != "" and prev_car == asylum:
+					asylum_seen = true
+	return out
+
+## Random entry of `deck`; with avoid_repeat_cars, not `prev` when anything else is left.
+func _pick_avoiding(deck: Array, prev: String) -> String:
+	_shuffle(deck)
+	if avoid_repeat_cars and deck.size() > 1 and str(deck[0]) == prev:
+		return str(deck[1])
+	return str(deck[0])
+
+## With randomize_boss_placement, a deterministic-per-run random slot inside each boss window.
+var _boss_window_slot: Dictionary = {}
+func _random_boss_slot(g: int) -> bool:
+	var w := (g - 1) / boss_car_interval
+	if not _boss_window_slot.has(w):
+		_boss_window_slot[w] = w * boss_car_interval + _rng.randi_range(1, boss_car_interval)
+	return _boss_window_slot[w] == g
+
+func _shuffle(a: Array) -> void:
+	for i in range(a.size() - 1, 0, -1):
+		var j := _rng.randi_range(0, i)
+		var t = a[i]
+		a[i] = a[j]
+		a[j] = t
+
+# ---------------------------------------------------------------- max age / boss car progression
+
+## Age at which this run ends: death_age + the necklace MAX AGE and rarity bonuses of the items that count right now.
+## Recomputed on every call, so equipping / unequipping / dropping an item changes it at once. Old age is only checked when
+## the age goes up (add_age), so taking an item off never kills on the spot; an equipped NEVER DIE OF OLD AGE item skips it.
+func max_age() -> int:
+	return death_age + int(ItemRarity.total("max_age")) + rarity_item_max_age()
+
+## Years the Rare / Epic / Legendary items add right now (0 while rarity_item_max_age_enabled is off).
+func rarity_item_max_age() -> int:
+	if not rarity_item_max_age_enabled:
+		return 0
+	if apply_max_age_only_when_equipped:
+		return int(ItemRarity.total(ItemRarity.RARITY_MAX_AGE_KEY)) # armor slots + equipped weapon
+	var st: Variant = Engine.get_meta(ItemRarity.INVENTORY_META_KEY) if Engine.has_meta(ItemRarity.INVENTORY_META_KEY) else {}
+	if not (st is Dictionary):
+		return 0
+	var items: Array = []
+	var armor: Variant = (st as Dictionary).get("armor", {})
+	if armor is Dictionary:
+		items.append_array((armor as Dictionary).values())
+	var grid: Variant = (st as Dictionary).get("grid", [])
+	if grid is Array:
+		items.append_array(grid) # the equipped weapon stays in its grid cell, so it is counted here once
+	var years := 0
+	for it in items:
+		var stats: Variant = (it as Dictionary).get("stats", null) if it is Dictionary else null
+		if stats is Dictionary:
+			years += int((stats as Dictionary).get(ItemRarity.RARITY_MAX_AGE_KEY, 0.0))
+	return years
+
+## Gives a Rare / Epic / Legendary item its own max-age bonus (stats key RARITY_MAX_AGE_KEY), once per item. Called when
+## an item is rolled (ItemRarity.roll_item) and again when it enters the inventory, for items built elsewhere (Rime Dagger).
+## Only writes the number onto the item: it changes the max age while the item is equipped, never on pickup.
+## Items that already make you ageless (NEVER DIE OF OLD AGE) get none.
+func assign_item_age_bonus(item: Dictionary) -> void:
+	if not item.has("rarity") or not (str(item.get("type", "")) in ["armor", "weapon"]):
+		return
+	if not (item.get("stats", null) is Dictionary):
+		item["stats"] = {}
+	var stats: Dictionary = item["stats"]
+	if stats.has(ItemRarity.RARITY_MAX_AGE_KEY) or float(stats.get("no_old_age", 0.0)) > 0.0:
+		return
+	var years_range: Vector2i
+	match int(item["rarity"]):
+		2: years_range = rare_item_max_age_bonus
+		3: years_range = epic_item_max_age_bonus
+		4: years_range = legendary_item_max_age_bonus
+		_: return
+	stats[ItemRarity.RARITY_MAX_AGE_KEY] = float(randi_range(mini(years_range.x, years_range.y), maxi(years_range.x, years_range.y)))
+
+func _reset_progression() -> void:
+	boss_cars_cleared = 0
+	_apply_progression()
+
+func _apply_progression() -> void:
+	enemy_stat_multiplier = 1.0 + boss_cars_cleared * boss_enemy_scale_step
+	PlayerHealth.enemy_damage_multiplier = enemy_stat_multiplier
+	ItemRarity.boss_luck_bonus = boss_cars_cleared * boss_luck_high_tier_bonus
+	ItemRarity.boss_luck_penalty = boss_cars_cleared * boss_luck_low_tier_penalty
+
+## Watches every enemy that enters the tree, so no car or enemy script needs editing.
+func _on_node_added(node: Node) -> void:
+	if not node.has_method("take_hit"):
+		return
+	var scr := node.get_script() as Script
+	# Connected before the clear counter below, so the reward rolls with the luck earned by earlier bosses.
+	if scr != null and REWARD_BOSS_SCRIPTS.has(scr.resource_path.get_file()) and node.has_signal("defeated") \
+			and not node.is_connected("defeated", _drop_boss_reward):
+		node.connect("defeated", _drop_boss_reward, CONNECT_ONE_SHOT)
+	if scr != null and BOSS_CAR_BOSS_SCRIPTS.has(scr.resource_path.get_file()) and node.has_signal("defeated") \
+			and not node.is_connected("defeated", _on_boss_car_cleared):
+		node.connect("defeated", _on_boss_car_cleared, CONNECT_ONE_SHOT)
+	if scr != null and scr.resource_path.ends_with("_boss.gd") and node.has_signal("defeated") \
+			and not node.is_connected("defeated", _show_boss_slain):
+		node.connect("defeated", _show_boss_slain, CONNECT_ONE_SHOT)
+	if not node.is_node_ready() and not node.ready.is_connected(_scale_enemy):
+		node.ready.connect(_scale_enemy.bind(node), CONNECT_ONE_SHOT) # after _ready(), when hp is final
+
+func _scale_enemy(node: Node) -> void:
+	if not run_active or enemy_stat_multiplier == 1.0 or not node.is_in_group("blade_target") or node.get("hp") == null:
+		return
+	node.set("hp", float(node.get("hp")) * enemy_stat_multiplier)
+	if node.get("max_hp") != null:
+		node.set("max_hp", float(node.get("max_hp")) * enemy_stat_multiplier)
+		if node.has_signal("hp_changed"):
+			node.emit_signal("hp_changed", node.get("hp"), node.get("max_hp"))
+
+func _on_boss_car_cleared(_boss: Node = null) -> void:
+	if not run_active or PlayerHealth.is_dead:
+		return
+	boss_cars_cleared += 1
+	_apply_progression()
+	if debug_log:
+		print("[RunManager] boss cars cleared=%d enemy multiplier=x%.1f" % [boss_cars_cleared, enemy_stat_multiplier])
+
+## Drops one weapon or armor piece where the boss fell, rolled with the boss reward odds in item_rarity.gd.
+func _drop_boss_reward(boss: Node3D) -> void:
+	var scene := get_tree().current_scene
+	var sm := get_node_or_null("/root/ShopManager")
+	if scene == null or sm == null or PlayerHealth.is_dead:
+		return
+	var order: Array[String] = ["roll_weapon_item", "roll_armor_item"]
+	if randf() < 0.5:
+		order.reverse()
+	var item: Dictionary = {}
+	ItemRarity.use_boss_reward_odds = true
+	for m in order:
+		item = sm.call(m)
+		if not item.is_empty():
+			break
+	ItemRarity.use_boss_reward_odds = false
+	if item.is_empty():
+		return
+	# Put it on the floor under the boss (it can die mid-leap), so the player can walk into it.
+	var pos := boss.global_position
+	var ray := PhysicsRayQueryParameters3D.create(pos + Vector3(0.0, 1.0, 0.0), pos + Vector3(0.0, -20.0, 0.0))
+	if boss is CollisionObject3D:
+		ray.exclude = [(boss as CollisionObject3D).get_rid()]
+	var hit := boss.get_world_3d().direct_space_state.intersect_ray(ray)
+	if not hit.is_empty():
+		pos.y = (hit["position"] as Vector3).y
+	ItemPickup.spawn(scene, pos + Vector3(0.0, 0.1, 0.0), item)
+	var tier := int(item.get("rarity", 0))
+	_show_notice("BOSS REWARD // %s %s" % [ItemRarity.name_of(tier).to_upper(), CheatState.display_name(str(item.get("name", "ITEM"))).to_upper()], ItemRarity.color_of(tier))
+	if debug_log:
+		print("[RunManager] boss reward: %s %s" % [ItemRarity.name_of(tier), str(item.get("name", "item"))])
+
+## Big bold white text across the screen whenever a boss dies. Lives in the car scene, so leaving the car removes it.
+func _show_boss_slain(_boss: Node = null) -> void:
+	var scene := get_tree().current_scene
+	if scene == null or PlayerHealth.is_dead:
+		return
+	var old := scene.get_node_or_null("BossSlainText")
+	if old != null: # a second boss fell while the text was still up: start over
+		old.name = "BossSlainTextOld"
+		old.queue_free()
+	var layer := CanvasLayer.new()
+	layer.name = "BossSlainText"
+	layer.layer = 7 # just above the car HUDs (6), below menus
+	scene.add_child(layer)
+	var l := Label.new()
+	l.text = BOSS_SLAIN_TEXT
+	var slain_script := (_boss.get_script() as Script) if _boss != null else null
+	if slain_script != null and slain_script.resource_path.get_file() == "knight_boss.gd":
+		l.text = "BLACK KNIGHT SLAIN"
+	l.set_anchors_preset(Control.PRESET_CENTER)
+	l.offset_left = -620.0
+	l.offset_right = 620.0
+	l.offset_top = -115.0
+	l.offset_bottom = 45.0
+	l.pivot_offset = Vector2(620.0, 80.0)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://fonts/frosty_ui.tres"):
+		var bold := (load("res://fonts/frosty_ui.tres") as FontVariation).duplicate() as FontVariation
+		bold.variation_embolden = 0.5
+		l.add_theme_font_override("font", bold)
+	l.add_theme_font_size_override("font_size", 120)
+	l.add_theme_color_override("font_color", Color.WHITE)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 18)
+	l.modulate.a = 0.0
+	layer.add_child(l)
+	# Never drawn over YOU DIED, should the player fall right after the boss.
+	var fade := func(a: float) -> void: l.modulate.a = 0.0 if PlayerHealth.is_dead else a
+	var tw := layer.create_tween()
+	tw.tween_method(fade, 0.0, 1.0, 0.25)
+	tw.parallel().tween_property(l, "scale", Vector2.ONE, 0.35).from(Vector2.ONE * 1.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_method(fade, 1.0, 1.0, 2.6)
+	tw.tween_method(fade, 1.0, 0.0, 0.7)
+	tw.tween_callback(layer.queue_free)
+
+## Short floating HUD line under the age counter (stays visible over the shop menu).
+func _show_notice(text: String, col: Color) -> void:
+	if _notice_layer == null:
+		_notice_layer = CanvasLayer.new()
+		_notice_layer.layer = 41
+		_notice_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(_notice_layer)
+	var l := Label.new()
+	l.text = text
+	l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	l.offset_left = -430.0
+	l.offset_right = -28.0
+	l.offset_top = 130.0 + 40.0 * _notice_layer.get_child_count()
+	l.offset_bottom = l.offset_top + 40.0
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	l.grow_horizontal = Control.GROW_DIRECTION_BEGIN # long item names extend leftwards, not off screen
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://fonts/frosty_ui.tres"):
+		l.add_theme_font_override("font", load("res://fonts/frosty_ui.tres"))
+	l.add_theme_font_size_override("font_size", 32)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 8)
+	_notice_layer.add_child(l)
+	var tw := l.create_tween()
+	tw.tween_property(l, "offset_top", l.offset_top - 12.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(1.6)
+	tw.tween_property(l, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(l.queue_free)

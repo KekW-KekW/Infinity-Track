@@ -1,0 +1,44 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/lava_car_1.gd" id="1_level"]
+[ext_resource type="Script" path="res://scripts/player.gd" id="2_player"]
+[ext_resource type="PackedScene" path="res://assets/spaceman_3d/spaceman_combat.glb" id="3_spaceman"]
+[ext_resource type="Script" path="res://scripts/train_car_wobble.gd" id="4_wobble"]
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_player"]
+height = 1.8
+radius = 0.38
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_cam"]
+radius = 0.2
+
+[node name="LavaCar1" type="Node3D"]
+script = ExtResource("1_level")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 14)
+script = ExtResource("2_player")
+
+[node name="Visual" type="Node3D" parent="Player"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0)
+
+[node name="SpacemanModel" parent="Player/Visual" instance=ExtResource("3_spaceman")]
+transform = Transform3D(1.8, 0, 0, 0, 1.8, 0, 0, 0, 1.8, 0, 0, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CylinderShape3D_player")
+
+[node name="CameraPivot" type="Node3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 0.927184, -0.374607, 0, 0.374607, 0.927184, 0, 1.55, 0)
+
+[node name="SpringArm3D" type="SpringArm3D" parent="Player/CameraPivot"]
+shape = SubResource("SphereShape3D_cam")
+spring_length = 4.6
+
+[node name="Camera3D" type="Camera3D" parent="Player/CameraPivot/SpringArm3D"]
+current = true
+fov = 62.0
+
+[node name="TrainCarWobble" type="Node" parent="."]
+script = ExtResource("4_wobble")

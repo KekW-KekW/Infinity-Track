@@ -1,0 +1,15 @@
+[gd_resource type="FontVariation" load_steps=3 format=3]
+
+[ext_resource type="FontFile" path="res://fonts/Frosty_text.ttf" id="1_frosty"]
+
+[sub_resource type="SystemFont" id="SystemFont_digits"]
+font_names = PackedStringArray("Impact", "Arial Black", "Arial", "Segoe UI")
+font_weight = 800
+antialiasing = 1
+generate_mipmaps = false
+allow_system_fallback = true
+
+[resource]
+base_font = ExtResource("1_frosty")
+spacing_space = 4
+fallbacks = [SubResource("SystemFont_digits")]

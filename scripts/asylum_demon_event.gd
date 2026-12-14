@@ -1,0 +1,587 @@
+extends Node3D
+## Undead Asylum car (asylum_car_1), return visit only: the floor collapse and the UNDEAD DEMON fight.
+## asylum_car_1.gd creates this node when the asylum was already cleared earlier in the run (RunManager.asylum_completed, or its
+## own asylum_completed export for testing). The hall is quiet and empty; once Space Nomad walks floor_collapse_trigger_distance
+## up the central walkway and is over the weakened flagstones, the floor groans and shakes, dust spurts from the joints, and the
+## middle of the courtyard drops into the canal vault below (scripts/asylum_canal.gd), taking Space Nomad with it. Then the demon
+## (scripts/asylum_demon_boss.gd) comes down through the same hole. Beating him pays a Data Chip jackpot and raises the canal
+## portcullis, the EXIT.
+## Everything is in hall metres (the car scales the hall node by asylum_car_scale) except the boss, who lives in car space.
+
+const Kit := preload("res://scripts/pirate_kit.gd")
+const M := preload("res://scripts/asylum_materials.gd")
+const Canal := preload("res://scripts/asylum_canal.gd")
+const DemonScript := preload("res://scripts/asylum_demon_boss.gd")
+const CheatState := preload("res://scripts/cheats.gd")
+const PlayerHealth := preload("res://scripts/player_health.gd")
+const DataChips := preload("res://scripts/data_chips.gd")
+
+## The weakened middle of the courtyard (hall metres): clear of the fallen column, the stump and the rubble heaps.
+const HOLE := Rect2(-4.0, -6.0, 8.8, 12.5)
+const HOLE_CORNER := 1.2   # rounded corners of the hole
+const SPAWN_Z := 22.4      # where Space Nomad starts (asylum_car_1 _post_build)
+const CRACK_TIME := 1.5    # groaning floor before it gives way
+const DEMON_DELAY := 2.4   # after Space Nomad lands, before the demon drops
+const BOSS_NAME := "UNDEAD DEMON"
+
+enum Phase { QUIET, CRACKING, FALLING, LANDED, FIGHT, WON }
+
+var car: Node3D
+var hall: Node3D
+var court: RefCounted
+var canal: Canal
+var canal_root: Node3D
+var depth: float = 8.0
+var trigger_distance: float = 19.0
+var demon_max_hp: float = 60.0
+var demon_scale: float = 1.0
+var demon_damage: float = 24.0
+var chip_min: int = 15
+var chip_max: int = 25
+
+var phase: int = Phase.QUIET
+var boss: Node3D
+var boss_defeated: bool = false
+var _t: float = 0.0
+var _slab_root: Node3D
+var _slab_meshes: Array[MeshInstance3D] = []
+var _pieces: Array[Dictionary] = []
+var _canal_torch_base: Array[float] = []
+var _shake: float = 0.0
+var _env: Environment
+var _boss_bar: Control
+var _bar_fill: ColorRect
+var _bar_trail: ColorRect
+var _bar_flash: ColorRect
+var _bar_trail_tween: Tween
+var _crack_dust: Array[CPUParticles3D] = []
+
+# ---------------------------------------------------------------- build (called by the car)
+
+## Before court.build(): flagstones over the hole go into their own kit so they can fall; the paving is otherwise unchanged.
+func prepare_courtyard(courtyard: RefCounted) -> void:
+	court = courtyard
+	court.set("hole_test", _in_hole_shape)
+	court.set("hole_kit", Kit.new())
+	court.set("hole_area", HOLE)
+
+## Slab centres inside the hole, with rounded corners (so the broken edge follows the slab joints, not a straight cut).
+func _in_hole_shape(x: float, z: float) -> bool:
+	var r := HOLE.grow(-0.35)
+	var cx := clampf(x, r.position.x + HOLE_CORNER, r.end.x - HOLE_CORNER)
+	var cz := clampf(z, r.position.y + HOLE_CORNER, r.end.y - HOLE_CORNER)
+	return r.has_point(Vector2(x, z)) and Vector2(x - cx, z - cz).length() <= HOLE_CORNER
+
+## After court.build(): the hole's flagstones as one mesh (swapped for loose slabs when they fall) and the canal below, hidden
+## until the floor gives way.
+func build_below(owner_car: Node3D, hall_node: Node3D) -> void:
+	car = owner_car
+	hall = hall_node
+	_slab_root = Node3D.new()
+	_slab_root.name = "WeakFlagstones"
+	hall.add_child(_slab_root)
+	var hk: Kit = court.get("hole_kit")
+	_slab_meshes = hk.commit(_slab_root, false, "WeakSlab")
+	canal_root = Node3D.new()
+	canal_root.name = "CanalVault"
+	canal_root.visible = false
+	hall.add_child(canal_root)
+	canal = Canal.new()
+	canal.build_canal(owner_car, canal_root, depth, HOLE)
+	for l in canal.torches:
+		_canal_torch_base.append(l.light_energy)
+	for w in car.find_children("*", "WorldEnvironment", false, false):
+		_env = (w as WorldEnvironment).environment
+	_prepare_boss()
+
+func _hp(p: Vector3) -> Vector3:
+	return car.to_local(hall.to_global(p))
+
+func _s() -> float:
+	return hall.scale.x
+
+## Car-space floor height of the canal.
+func canal_floor_y() -> float:
+	return _hp(Vector3(0.0, canal.fy, 0.0)).y
+
+## EXIT trigger / blocker spots at the portcullis (car space).
+func exit_trigger_pos() -> Vector3:
+	return _hp(canal.exit_trigger_pos())
+
+func gate_pos() -> Vector3:
+	return _hp(Vector3(0.0, canal.fy, Canal.CZ_N - 0.5))
+
+# ---------------------------------------------------------------- the demon (built now, out of sight)
+
+func _prepare_boss() -> void:
+	boss = DemonScript.new()
+	boss.name = "boss_undead_demon"
+	boss.set("player", car.get("player"))
+	boss.set("max_hp", demon_max_hp)
+	boss.set("damage", demon_damage)
+	boss.set("boss_scale", demon_scale)
+	var s := _s()
+	# He keeps to the central walk between the water channels, where the vault is high enough for his horns.
+	var reach := 1.0 * demon_scale
+	var a := _hp(Vector3(-Canal.CH_IN + 0.3, canal.fy, Canal.CZ_N + 2.0))
+	var b := _hp(Vector3(Canal.CH_IN - 0.3, canal.fy, Canal.CZ_S - 2.0))
+	boss.set("bounds", Rect2(a.x + reach, a.z + reach, (b.x - a.x) - reach * 2.0, (b.z - a.z) - reach * 2.0))
+	boss.set("floor_y", canal_floor_y())
+	var obs: Array = []
+	for o: Vector3 in canal.obstacles:
+		var p := _hp(Vector3(o.x, canal.fy, o.y))
+		obs.append([p, o.z * s])
+	boss.set("obstacles", obs)
+	boss.position = Vector3(0.0, 80.0, 0.0)
+	car.add_child(boss)
+	boss.connect("defeated", _on_boss_defeated)
+	boss.connect("hit_player", _on_boss_hit_player)
+	boss.connect("hp_changed", _on_boss_hp_changed)
+	boss.connect("attack_started", _on_boss_attack_started)
+	boss.connect("landed", _on_boss_landed)
+	boss.connect("shake", _add_shake)
+
+# ---------------------------------------------------------------- per frame (called by the car)
+
+func process_event(delta: float) -> void:
+	var player := car.get("player") as CharacterBody3D
+	if player == null:
+		return
+	_t += delta
+	_update_shake(delta, player)
+	_update_pieces(delta)
+	if canal_root.visible:
+		var pt: float = car.get("pulse_time")
+		for i in canal.torches.size():
+			var l := canal.torches[i]
+			if is_instance_valid(l):
+				l.light_energy = _canal_torch_base[i] * (0.84 + 0.11 * sin(pt * 7.9 + i * 1.3) + 0.06 * sin(pt * 19.0 + i * 2.3))
+		for wi in canal.water_mats.size():
+			canal.water_mats[wi].uv1_offset = Vector3(0.0, pt * 0.018 * (1.0 if wi == 0 else 0.8), 0.0)
+	var p := hall.to_local(player.global_position)
+	match phase:
+		Phase.QUIET:
+			if p.z <= SPAWN_Z - trigger_distance and HOLE.grow(-0.8).has_point(Vector2(p.x, p.z)):
+				_start_cracking()
+		Phase.CRACKING:
+			_update_cracking(delta)
+		Phase.FALLING:
+			if player.is_on_floor() and p.y < canal.fy + 1.0:
+				_on_player_landed(player)
+		Phase.LANDED:
+			if _t >= DEMON_DELAY:
+				phase = Phase.FIGHT
+				_drop_demon(player)
+
+# ---------------------------------------------------------------- the floor gives way
+
+func _start_cracking() -> void:
+	phase = Phase.CRACKING
+	_t = 0.0
+	car.call("_set_prompt", "THE FLOOR IS GIVING WAY")
+	_add_shake(0.35)
+	_sfx_accent("groan", Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y), 6.0)
+	_sfx_accent("stone_echo", Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y), 4.0)
+	# Dust spurting from the joints across the weak section.
+	var rects: Array[Rect2] = court.get("hole_slabs")
+	for i in 6:
+		if rects.is_empty():
+			break
+		var r: Rect2 = rects[randi() % rects.size()]
+		var d := _dust(Vector3(r.position.x, 0.02, r.position.y), 22, 0.4, 2.0, 0.9, Color(0.66, 0.62, 0.56, 0.3), 0.9)
+		d.emitting = false
+		_crack_dust.append(d)
+
+func _update_cracking(delta: float) -> void:
+	var f := _t / CRACK_TIME
+	_add_shake(0.25 + 0.4 * f)
+	# The weak slabs judder and settle a little more each beat.
+	_slab_root.position = Vector3(randf_range(-1.0, 1.0) * 0.012 * f, -0.05 * f + randf_range(-0.01, 0.01), randf_range(-1.0, 1.0) * 0.012 * f)
+	var beat := int(_t * 3.0) != int((_t - delta) * 3.0)
+	if beat:
+		var at := Vector3(HOLE.get_center().x + randf_range(-3.0, 3.0), 0.0, HOLE.get_center().y + randf_range(-4.0, 4.0))
+		_sfx_accent("debris", at, 2.0 + 4.0 * f)
+		if not _crack_dust.is_empty():
+			var d: CPUParticles3D = _crack_dust.pop_back()
+			d.restart()
+			d.emitting = true
+	if _t >= CRACK_TIME:
+		_collapse()
+
+func _collapse() -> void:
+	phase = Phase.FALLING
+	_t = 0.0
+	canal_root.visible = true
+	canal.shaft.visible = true
+	canal.shaft_dust.emitting = true
+	_open_floor()
+	_drop_slabs()
+	_add_shake(1.0)
+	car.call("_set_prompt", "")
+	var c := Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y)
+	_sfx_accent("debris", c, 8.0)
+	_sfx_accent("stone_echo", c, 6.0)
+	_dust(c + Vector3(0.0, -0.8, 0.0), 50, 3.0, 4.0, 2.0, Color(0.6, 0.57, 0.52, 0.28), 1.8)
+
+## The courtyard floor collider is one big slab: swap it for four around the hole, plus the flagstones that still overhang the edge.
+func _open_floor() -> void:
+	var gs: CollisionShape3D = court.get("ground_shape")
+	var under: MeshInstance3D = court.get("ground_under")
+	var solids := gs.get_parent() as Node3D
+	var full := (gs.shape as BoxShape3D).size
+	var c := gs.position
+	var x0 := c.x - full.x * 0.5
+	var x1 := c.x + full.x * 0.5
+	var z0 := c.z - full.z * 0.5
+	var z1 := c.z + full.z * 0.5
+	var h := HOLE
+	var parts := [Rect2(x0, z0, x1 - x0, h.position.y - z0), Rect2(x0, h.end.y, x1 - x0, z1 - h.end.y),
+		Rect2(x0, h.position.y, h.position.x - x0, h.size.y), Rect2(h.end.x, h.position.y, x1 - h.end.x, h.size.y)]
+	for r: Rect2 in parts:
+		_floor_box(solids, Vector3(r.get_center().x, c.y, r.get_center().y), Vector3(r.size.x, full.y, r.size.y))
+	for r: Rect2 in court.get("rim_slabs"):
+		var cut := r.intersection(h)
+		if cut.size.x > 0.05 and cut.size.y > 0.05:
+			_floor_box(solids, Vector3(cut.get_center().x, -0.08, cut.get_center().y), Vector3(cut.size.x, 0.16, cut.size.y))
+	gs.disabled = true
+	# The dark bed under the paving, with the same hole in it.
+	if under != null:
+		var mat := under.material_override
+		var pm := under.mesh as PlaneMesh
+		var ux0 := under.position.x - pm.size.x * 0.5
+		var ux1 := under.position.x + pm.size.x * 0.5
+		var uz0 := under.position.z - pm.size.y * 0.5
+		var uz1 := under.position.z + pm.size.y * 0.5
+		for r: Rect2 in [Rect2(ux0, uz0, ux1 - ux0, h.position.y - uz0), Rect2(ux0, h.end.y, ux1 - ux0, uz1 - h.end.y),
+				Rect2(ux0, h.position.y, h.position.x - ux0, h.size.y), Rect2(h.end.x, h.position.y, ux1 - h.end.x, h.size.y)]:
+			var mi := MeshInstance3D.new()
+			var q := PlaneMesh.new()
+			q.size = r.size
+			mi.mesh = q
+			mi.material_override = mat
+			mi.position = Vector3(r.get_center().x, under.position.y, r.get_center().y)
+			under.get_parent().add_child(mi)
+		under.visible = false
+
+func _floor_box(solids: Node3D, pos: Vector3, size: Vector3) -> void:
+	if size.x <= 0.01 or size.z <= 0.01:
+		return
+	var cs := CollisionShape3D.new()
+	var b := BoxShape3D.new()
+	b.size = size
+	cs.shape = b
+	cs.position = pos
+	solids.add_child(cs)
+
+## Every flagstone over the hole drops on its own, nearest Space Nomad first, and the broken vault under it comes down too.
+func _drop_slabs() -> void:
+	for mi in _slab_meshes:
+		mi.visible = false
+	var player := car.get("player") as Node3D
+	var pp := hall.to_local(player.global_position)
+	var heap_c := Vector2(HOLE.get_center().x, HOLE.get_center().y)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4421
+	for r: Rect2 in court.get("hole_slabs"):
+		var k := Kit.new()
+		k.tint = Color(1, 1, 1) * rng.randf_range(0.55, 0.9)
+		k.box(M.SLAB, Vector3.ZERO, Vector3(r.size.x - 0.03, 0.14, r.size.y - 0.03), Basis.IDENTITY, 0, 0.03)
+		var c := r.get_center()
+		var delay := Vector2(c.x - pp.x, c.y - pp.z).length() * 0.045 + rng.randf_range(0.0, 0.08)
+		_add_piece(k.one_mesh(), Vector3(c.x, -0.07, c.y), delay, heap_c, rng, 0.07)
+	# Vault stones from round the broken crown.
+	for i in 34:
+		var k := Kit.new()
+		k.tint = Color(1, 1, 1) * rng.randf_range(0.45, 0.75)
+		var sz := Vector3(rng.randf_range(0.3, 0.8), rng.randf_range(0.22, 0.45), rng.randf_range(0.3, 0.7))
+		k.box(M.ASHLAR if i % 3 != 0 else M.RUBBLE, Vector3.ZERO, sz, Basis.IDENTITY, 0, 0.03)
+		var x := rng.randf_range(HOLE.position.x, HOLE.end.x)
+		var z := rng.randf_range(HOLE.position.y, HOLE.end.y)
+		_add_piece(k.one_mesh(), Vector3(x, canal.vault_y(x) + rng.randf_range(0.0, 0.5), z), rng.randf_range(0.1, 0.7), heap_c, rng, sz.y * 0.5)
+
+func _add_piece(mesh: Mesh, at: Vector3, delay: float, heap_c: Vector2, rng: RandomNumberGenerator, half_h: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = at
+	_slab_root.add_child(mi)
+	# Lands near where it fell from, drawn a little toward the middle: a heap of broken paving, highest in the centre.
+	var end2 := Vector2(at.x, at.z).lerp(heap_c, rng.randf_range(0.05, 0.3)) + Vector2(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.6, 0.6))
+	var heap := 0.75 * clampf(1.0 - end2.distance_to(heap_c) / 5.5, 0.0, 1.0)
+	_pieces.append({
+		"node": mi, "delay": delay, "v": Vector3((end2.x - at.x) * 0.9, rng.randf_range(-0.5, 0.5), (end2.y - at.z) * 0.9),
+		"spin": Vector3(rng.randf_range(-3.0, 3.0), rng.randf_range(-1.5, 1.5), rng.randf_range(-3.0, 3.0)),
+		"rest_y": canal.fy + half_h + heap * rng.randf_range(0.5, 1.0),
+		"rest_rot": Vector3(rng.randf_range(-0.35, 0.35), rng.randf() * TAU, rng.randf_range(-0.35, 0.35)),
+		"done": false,
+	})
+
+func _update_pieces(delta: float) -> void:
+	if _pieces.is_empty():
+		return
+	var any_left := false
+	for pc in _pieces:
+		if pc.done:
+			continue
+		any_left = true
+		pc.delay = float(pc.delay) - delta
+		if float(pc.delay) > 0.0:
+			continue
+		var mi: MeshInstance3D = pc.node
+		var v: Vector3 = pc.v
+		v.y -= 22.0 * delta
+		pc.v = v
+		mi.position += v * delta
+		mi.rotation += (pc.spin as Vector3) * delta
+		if mi.position.y <= float(pc.rest_y):
+			mi.position.y = float(pc.rest_y)
+			mi.rotation = pc.rest_rot
+			pc.done = true
+			if randf() < 0.18:
+				_dust(mi.position, 14, 0.4, 2.0, 1.2, Color(0.55, 0.52, 0.48, 0.45), 1.2)
+				_sfx_accent("debris", mi.position, -2.0)
+	if not any_left:
+		_pieces.clear()
+
+## Space Nomad hits the canal floor: the dark closes in, torchlight and the shaft of daylight take over.
+func _on_player_landed(player: Node3D) -> void:
+	phase = Phase.LANDED
+	_t = 0.0
+	_add_shake(0.7)
+	_dust(hall.to_local(player.global_position), 60, 1.2, 3.0, 2.0, Color(0.58, 0.55, 0.5, 0.5), 1.6)
+	car.call("_set_prompt", "SOMETHING MOVES ABOVE THE VAULT")
+	# Open-sky ash and sky reflections belong to the courtyard, not down here.
+	var ash := hall.get_node_or_null("AshMotes")
+	if ash != null:
+		ash.visible = false
+	car.call("_update_counter")
+	if _env != null:
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(_env, "ambient_light_energy", 0.12, 2.5)
+		tw.tween_property(_env, "fog_light_color", Color(0.16, 0.15, 0.15), 2.5)
+		tw.tween_property(_env, "fog_density", 0.011, 2.5)
+		tw.tween_property(_env, "tonemap_exposure", 1.2, 2.5)
+		_env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+		_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		_env.ambient_light_color = Color(0.5, 0.47, 0.45)
+
+# ---------------------------------------------------------------- the demon drops in
+
+func _drop_demon(player: Node3D) -> void:
+	if _boss_bar == null:
+		_build_boss_bar() # the car builds its HUD after the world, so the bar is made here
+		_on_boss_hp_changed(float(boss.get("hp")), float(boss.get("max_hp")))
+	var pp := hall.to_local(player.global_position)
+	# Lands on the far half of the hole from Space Nomad, onto the heap of fallen slabs.
+	var land_z := HOLE.position.y + 2.0 if pp.z > HOLE.get_center().y else HOLE.end.y - 2.0
+	var land := Vector3(HOLE.get_center().x, canal.fy, land_z)
+	if Vector2(land.x - pp.x, land.z - pp.z).length() < 4.0:
+		land.z = clampf(pp.z + (-5.0 if pp.z > HOLE.get_center().y else 5.0), Canal.CZ_N + 3.0, Canal.CZ_S - 3.0)
+	boss.call("drop_in", _hp(Vector3(land.x, 5.0, land.z)), _hp(land))
+	BossMusic.play()
+	car.call("_show_banner", CheatState.display_name(BOSS_NAME))
+	car.call("_set_prompt", "IT COMES DOWN THROUGH THE VAULT")
+	car.call("_update_counter")
+	_sfx_accent("debris", Vector3(land.x, 0.0, land.z), 6.0)
+
+func _on_boss_landed() -> void:
+	car.call("_set_prompt", "LEFT CLICK TO SLASH // DEFEAT THE " + CheatState.display_name(BOSS_NAME))
+	create_tween().tween_property(_boss_bar, "modulate:a", 1.0, 0.5).set_delay(0.2)
+	var cl := car.get("counter_label") as Label
+	if cl != null:
+		create_tween().tween_property(cl, "position:y", 78.0, 0.3)
+
+func _on_boss_attack_started(attack: String) -> void:
+	var tip := "ROLL CLEAR"
+	match attack:
+		"GREATAXE CLEAVE":
+			tip = "LEAVE THE CIRCLE // JUMP THE SHOCKWAVE"
+		"WINGED LUNGE":
+			tip = "SPRINT OR ROLL OUT OF THE LANE"
+		"DEMON SWEEP":
+			tip = "BACK OUT OF HIS REACH"
+		"DEMON ROAR":
+			tip = "STOP SWINGING // GET CLEAR"
+	if CheatState.show_attack_hints(): # boss attack captions: tutorial only unless the ATTACK HINTS cheat is on
+		car.call("_set_prompt", "%s // %s" % [attack, tip])
+
+func _on_boss_hit_player(src: Node3D, damage: float) -> void:
+	var player := car.get("player") as CharacterBody3D
+	if bool(car.get("is_exiting")) or player == null or PlayerHealth.is_dead:
+		return
+	var dmg := damage * Elements.get_multiplier(str(src.get("enemy_element")), Elements.starting_weapon_element)
+	if not PlayerHealth.damage(dmg):
+		return
+	car.call("_show_banner", "HIT // -%d HP" % int(round(dmg)))
+	var away := player.global_position - src.global_position
+	away.y = 0.0
+	if away.length_squared() > 0.0001:
+		player.velocity += away.normalized() * 8.0
+	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
+		player.call("play_action_clip", &"hit_chest", 1.0)
+	_add_shake(0.5)
+	car.call("_after_player_hit", src)
+
+func _on_boss_defeated(b: Node3D) -> void:
+	boss_defeated = true
+	phase = Phase.WON
+	BossMusic.stop()
+	var lo := mini(chip_min, chip_max)
+	var hi := maxi(chip_min, chip_max)
+	_drop_boss_chips(b.global_position + Vector3(0.0, 1.4, 0.0), randi_range(lo, hi))
+	var tw := create_tween()
+	tw.tween_interval(0.7) # let the last of the bar drain
+	tw.tween_property(_boss_bar, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(_boss_bar.hide)
+	var cl := car.get("counter_label") as Label
+	if cl != null:
+		create_tween().tween_property(cl, "position:y", 40.0, 0.5).set_delay(1.2)
+	car.call("_try_unlock")
+	car.call("_show_banner", CheatState.display_name(BOSS_NAME) + " DEFEATED // EXIT UNLOCKED")
+
+## The whole jackpot flies to Space Nomad from anywhere in the car and counts up in DATA CHIPS.
+func _drop_boss_chips(origin: Vector3, count: int) -> void:
+	for i in count:
+		var chip := Node3D.new()
+		chip.set_script(load(DataChips.PICKUP_SCRIPT_PATH))
+		chip.set("magnet_radius", 200.0)
+		chip.set("is_magenta", i % 2 == 1)
+		var ang := randf() * TAU
+		var out := randf_range(1.5, 4.5)
+		chip.set("burst_velocity", Vector3(cos(ang) * out, randf_range(2.5, 6.0), sin(ang) * out))
+		chip.position = car.to_local(origin) + Vector3(cos(ang) * 0.4, 0.1, sin(ang) * 0.4)
+		car.add_child(chip)
+
+## Portcullis grinds up into its slot; daylight at the top of the stair brightens.
+func open_gate() -> void:
+	if canal == null:
+		return
+	var tw := create_tween().set_parallel(true)
+	if canal.portcullis != null:
+		tw.tween_property(canal.portcullis, "position:y", canal.fy + Canal.GATE_SPRING + Canal.GATE_HW + 0.3, 3.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if canal.gate_light != null:
+		tw.tween_property(canal.gate_light, "light_energy", 2.6, 2.4)
+	if canal.exit_glow != null:
+		var m := canal.exit_glow.material_override as StandardMaterial3D
+		if m != null:
+			tw.tween_property(m, "albedo_color", Color(1.3, 1.32, 1.4), 2.4)
+	_sfx_accent("chain", Vector3(0.0, canal.fy + 2.0, Canal.CZ_N), 6.0)
+	_sfx_accent("stone_echo", Vector3(0.0, canal.fy + 2.0, Canal.CZ_N), 2.0)
+
+# ---------------------------------------------------------------- effects
+
+func _dust(at: Vector3, n: int, radius: float, speed: float, size: float, col: Color, life: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.85
+	p.amount = n
+	p.lifetime = life
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = radius
+	p.direction = Vector3.UP
+	p.spread = 70.0
+	p.initial_velocity_min = speed * 0.3
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0.0, -1.5, 0.0)
+	p.damping_min = 1.5
+	p.damping_max = 3.0
+	p.scale_amount_min = 0.4
+	p.scale_amount_max = 1.2
+	var g := Gradient.new()
+	g.colors = PackedColorArray([col, Color(col.r, col.g, col.b, 0.0)])
+	p.color_ramp = g
+	var q := QuadMesh.new()
+	q.size = Vector2(size, size)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = DemonScript._soft_dot()
+	q.material = m
+	p.mesh = q
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.position = at
+	hall.add_child(p)
+	p.emitting = true
+	get_tree().create_timer(life + 4.0).timeout.connect(p.queue_free)
+	return p
+
+func _sfx_accent(name: String, hall_pos: Vector3, db: float) -> void:
+	var mgr := get_node_or_null("/root/RoomCharacterSfxManager")
+	if mgr != null and mgr.has_method("play_accent"):
+		mgr.call("play_accent", name, hall.to_global(hall_pos), db)
+
+func _add_shake(strength: float) -> void:
+	_shake = maxf(_shake, clampf(strength, 0.0, 1.0))
+
+## Shifts only the picture (lens offset), so it adds to the train's own wobble and never moves the player.
+func _update_shake(delta: float, player: Node3D) -> void:
+	var cam := player.get("player_camera") as Camera3D
+	if cam == null or (_shake <= 0.0 and cam.h_offset == 0.0 and cam.v_offset == 0.0):
+		return
+	_shake = maxf(_shake - delta * 1.7, 0.0)
+	var s := _shake * _shake * 0.3
+	if bool(player.get("inventory_open")):
+		s = 0.0
+	var pt: float = car.get("pulse_time")
+	cam.h_offset = s * (sin(pt * 61.0) + 0.6 * sin(pt * 97.0 + 1.3))
+	cam.v_offset = s * (sin(pt * 73.0 + 0.7) + 0.6 * sin(pt * 113.0))
+
+# ---------------------------------------------------------------- health bar (project font, top of the screen)
+
+func _build_boss_bar() -> void:
+	var hud := car.get("hud") as CanvasLayer
+	if hud == null:
+		return
+	_boss_bar = Control.new()
+	_boss_bar.name = "BossBar"
+	_boss_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_boss_bar.offset_left = -310.0
+	_boss_bar.offset_right = 310.0
+	_boss_bar.offset_top = 12.0
+	_boss_bar.offset_bottom = 76.0
+	_boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_bar.modulate.a = 0.0
+	hud.add_child(_boss_bar)
+	var title := Label.new()
+	title.text = CheatState.display_name(BOSS_NAME)
+	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title.offset_bottom = 34.0
+	car.call("_style_label", title, 28, Color(1.0, 0.88, 0.78), Color(0.22, 0.05, 0.02))
+	_boss_bar.add_child(title)
+	var frame := _bar_rect(_boss_bar, Color(0.06, 0.03, 0.02, 0.95), 0.0)
+	frame.offset_top = 37.0
+	var rim := _bar_rect(frame, Color(0.78, 0.5, 0.3), 2.0)
+	var back := _bar_rect(rim, Color(0.1, 0.05, 0.04), 2.0)
+	_bar_trail = _bar_rect(back, Color(1.0, 0.82, 0.45), 0.0)
+	_bar_fill = _bar_rect(back, Color(0.86, 0.26, 0.1), 0.0)
+	_bar_rect(_bar_fill, Color(1.0, 0.7, 0.45, 0.45), 0.0).anchor_bottom = 0.35
+	_bar_flash = _bar_rect(back, Color(1.0, 1.0, 1.0, 0.0), 0.0)
+
+func _bar_rect(parent: Control, col: Color, inset: float) -> ColorRect:
+	var r := ColorRect.new()
+	r.color = col
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	r.offset_left = inset
+	r.offset_top = inset
+	r.offset_right = -inset
+	r.offset_bottom = -inset
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(r)
+	return r
+
+## The red part drops at once, the pale part behind it drains after.
+func _on_boss_hp_changed(hp: float, max_hp: float) -> void:
+	if _bar_fill == null:
+		return
+	var f := clampf(hp / maxf(max_hp, 0.01), 0.0, 1.0)
+	if f < _bar_fill.anchor_right:
+		_bar_flash.color.a = 0.8
+		create_tween().tween_property(_bar_flash, "color:a", 0.0, 0.22)
+	create_tween().tween_property(_bar_fill, "anchor_right", f, 0.08)
+	if _bar_trail_tween != null and _bar_trail_tween.is_valid():
+		_bar_trail_tween.kill()
+	_bar_trail_tween = create_tween()
+	_bar_trail_tween.tween_interval(0.2)
+	_bar_trail_tween.tween_property(_bar_trail, "anchor_right", f, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)

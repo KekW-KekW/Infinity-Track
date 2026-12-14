@@ -1,0 +1,632 @@
+extends Node3D
+## Knight Boss Car (knight_car_1), element EARTH: the BLACK KNIGHT HALL, a ruined gothic cathedral inside a train car, built in code
+## by knight_cathedral.gd from the two reference pictures (throne-room view and top-down plan): vaulted nave with wooden pews,
+## side aisles behind clustered piers, stained-glass lancets (several smashed, a whiteout blizzard outside), hanging chains,
+## flickering candelabras, the altar and lectern, the pipe organ, and the stepped dais with the Black Knight's throne.
+## THE BLACK KNIGHT (knight_boss.gd, tagged Earth) waits seated on the throne with his greatsword planted beside him and rises when
+## Space Nomad comes within black_knight_wake_distance or strikes him. Attacks: Greatsword Overhead Cleave, Dark Shadow Sweep,
+## Lunging Pursuit Strike. Each deals boss_attack_damage_fraction of the player's max health, multiplied by Elements (Earth > Water).
+## Weapons strong against Earth deal 1.5x through Elements.blade_hit. Defeating him hides the boss bar, drops
+## knight_boss_chip_reward_min..max Data Chips and opens the EXIT door (north-west corner room, beside the altar).
+## praying_peasant_count peasants (praying_peasant_npc.gd) kneel in the hall: they cower once the fight starts, flinch at his blows
+## and look up when he falls; they are scenery with collision and never touch the fight, the chips or the EXIT.
+## Room-entry banner "ENTERING: BLACK KNIGHT HALL" comes from the Elements autoload (registered here at runtime). Boss music:
+## BossMusic.play() when he rises, stop() on defeat. One hidden chest (hidden_chest.gd). Same Laser Light Blade as the other cars;
+## the scene keeps its TrainCarWobble node.
+
+const CheatState := preload("res://scripts/cheats.gd")
+const BladeSfx := preload("res://scripts/blade_sfx.gd")
+const BladeWall := preload("res://scripts/blade_wall.gd")
+const PlayerHealth := preload("res://scripts/player_health.gd")
+const HealthHUDScript := preload("res://scripts/health_hud.gd")
+const DataChips := preload("res://scripts/data_chips.gd")
+const BossScript := preload("res://scripts/knight_boss.gd")
+const HiddenChest := preload("res://scripts/hidden_chest.gd")
+const Cathedral := preload("res://scripts/knight_cathedral.gd")
+const Peasant := preload("res://scripts/praying_peasant_npc.gd")
+const FONT_PATH := "res://fonts/frosty_ui.tres"
+const BANNER_KEY := "knight_car_1"
+const BANNER_TEXT := "ENTERING: BLACK KNIGHT HALL"
+const SLASH_HALF_ANGLE_DEG := 70.0
+
+enum Phase { THRONE, RISING, FIGHT, CLEARED }
+
+@export_group("Black Knight Hall")
+## Scales the whole cathedral (floor plan and height). The throne is sized to the knight, not to this.
+@export_range(0.6, 1.6, 0.01) var knight_arena_scale: float = 1.0
+## How many peasants kneel praying in the hall (up to 6 places).
+@export_range(0, 6, 1) var praying_peasant_count: int = 3
+@export_group("Black Knight")
+@export var black_knight_max_hp: float = 40.0
+## His standing height in metres (the throne is built to fit).
+@export_range(2.0, 6.0, 0.05) var black_knight_scale: float = 3.4
+## Multiplies how fast his attacks come: wind-ups and the pauses between attacks get shorter above 1, longer below.
+@export_range(0.4, 2.5, 0.05) var black_knight_attack_speed: float = 1.0
+## He rises from the throne when the player comes this close (metres), or as soon as he is struck.
+@export var black_knight_wake_distance: float = 11.0
+@export_enum("Fire", "Water", "Earth") var knight_boss_element: String = "Earth"
+## Reach of his sword blows from where he stands, in metres.
+@export var knight_sweep_radius: float = 4.6
+## Fraction of the player's max health dealt by one boss attack (before the element multiplier).
+@export_range(0.01, 1.0, 0.01) var boss_attack_damage_fraction: float = 0.2
+@export var boss_move_speed: float = 3.0
+@export var boss_charge_time: float = 1.3
+## Multiplies how fast boss attacks wind up (higher = shorter telegraph).
+@export var charge_speed_multiplier: float = 1.5
+@export_group("Red Hair")
+## How firmly the red hair-plume holds its swept-back shape (0 = limp, 1 = stiff).
+@export_range(0.0, 1.0, 0.01) var red_hair_flow_stiffness: float = 0.35
+## How quickly its swinging dies down (0 = swings on and on, 1 = dead still).
+@export_range(0.0, 1.0, 0.01) var red_hair_flow_damping: float = 0.12
+## How far the hair lags behind his movement (0 = glued to the helm, 1 = natural, above 1 = exaggerated whip on lunges).
+@export_range(0.0, 2.0, 0.01) var red_hair_movement_influence: float = 1.0
+@export_group("Rewards")
+@export var knight_boss_chip_reward_min: int = 15
+@export var knight_boss_chip_reward_max: int = 25
+@export_group("Laser Light Blade")
+@export var blade_attack_cooldown: float = 0.45
+@export var blade_damage: float = 1.0
+@export var blade_reach: float = 2.4
+@export var blade_hit_delay: float = 0.14
+@export_range(0.0, 2.0, 0.01) var slash_sound_volume: float = 0.8
+@export_range(0.0, 2.0, 0.01) var hit_marker_volume: float = 0.9
+@export_range(0.0, 0.5, 0.01) var slash_pitch_variation: float = 0.12
+@export var blade_anim_speed: float = 1.0
+@export var blade_anim_names: PackedStringArray = PackedStringArray(["sword_regular_a", "sword_regular_b"])
+@export_group("Flow")
+@export var hub_scene_path: String = "res://scenes/hub.tscn"
+## Next car scene (name or res:// path). Empty or missing = return to the station after the area is complete.
+@export var next_level_scene: String = ""
+@export var exit_transition_delay: float = 0.65
+
+var player: CharacterBody3D
+var project_font: Font
+var arc_shader: Shader
+var hall: Cathedral
+var boss: Node3D
+var peasants: Array[Node3D] = []
+var phase: int = Phase.THRONE
+var exit_locked: bool = true
+var is_exiting: bool = false
+var next_slash_time_msec: int = 0
+var combo_index: int = 0
+var exit_trigger: Area3D
+var exit_blocker: StaticBody3D
+var exit_sub_label: Label3D
+var hud: CanvasLayer
+var prompt_label: Label
+var banner_label: Label
+var hit_label: Label
+var entry_flash: ColorRect
+var boss_bar_fill: ColorRect
+var boss_bar_trail: ColorRect
+var boss_bar_box: Control
+var complete_label: Label
+var hit_tween: Tween
+var banner_tween: Tween
+var bar_tween: Tween
+var _shake: float = 0.0
+var _time: float = 0.0
+
+func _ready() -> void:
+	BladeSfx.configure(slash_sound_volume, hit_marker_volume, slash_pitch_variation)
+	player = get_node_or_null("Player") as CharacterBody3D
+	if ResourceLoader.exists(FONT_PATH):
+		project_font = load(FONT_PATH) as Font
+	arc_shader = _make_arc_shader()
+	_register_banner()
+	hall = Cathedral.new()
+	hall.build(self, knight_arena_scale, black_knight_scale)
+	_build_exit()
+	_build_hud()
+	var health_hud: CanvasLayer = HealthHUDScript.new()
+	health_hud.name = "HealthHUD"
+	add_child(health_hud)
+	if player != null:
+		player.global_position = hall.player_start
+		player.set("jump_enabled", true)
+		if player.has_method("set_controls_enabled"):
+			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
+	_spawn_boss()
+	_spawn_peasants()
+	var chest_at := hall.hidden_chest_area.get_center()
+	HiddenChest.spawn(self, Vector3(chest_at.x, 0.0, chest_at.y), 0.6, hall.hidden_chest_area) # one hidden chest, random spot
+	_set_prompt("APPROACH THE THRONE")
+	entry_flash.color = Color(0.03, 0.02, 0.05, 1.0)
+	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.9)
+
+## Room-entry banner text for this car, read by the Elements autoload a moment after the scene starts.
+func _register_banner() -> void:
+	var el := get_node_or_null("/root/Elements")
+	if el == null:
+		return
+	var names = el.get("car_names")
+	if names is Dictionary:
+		names[BANNER_KEY] = BANNER_TEXT
+
+# ---------------------------------------------------------------- EXIT
+
+func _make_label3d(text: String, size: int, pixel: float, col: Color, outline: Color) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = size
+	l.pixel_size = pixel
+	l.modulate = col
+	l.outline_modulate = outline
+	l.outline_size = 14
+	if project_font != null:
+		l.font = project_font
+	add_child(l)
+	return l
+
+## The hall builds the door itself (two iron-bound leaves in the north-west corner room); this adds the sign, the trigger
+## behind it and the blocker that keeps it shut until the knight is down.
+func _build_exit() -> void:
+	var s := knight_arena_scale
+	var c: Vector3 = hall.exit_center
+	var title := _make_label3d("EXIT", 124, 0.0062 * s, Color(1.9, 0.6, 1.7), Color(0.35, 0.15, 0.6))
+	title.position = hall.exit_label_pos
+	exit_sub_label = _make_label3d("LOCKED // BOSS", 44, 0.0042 * s, Color(0.32, 1.85, 2.25), Color(0.05, 0.2, 0.3))
+	exit_sub_label.outline_size = 8
+	exit_sub_label.position = hall.exit_label_pos - Vector3(0.0, 0.62 * s, 0.0)
+	exit_trigger = Area3D.new()
+	exit_trigger.position = c + Vector3(0.0, 1.9 * s, -1.9 * s)
+	var tcs := CollisionShape3D.new()
+	var tshape := BoxShape3D.new()
+	tshape.size = Vector3(2.6, 3.8, 2.4) * s
+	tcs.shape = tshape
+	exit_trigger.add_child(tcs)
+	add_child(exit_trigger)
+	exit_blocker = StaticBody3D.new()
+	var bcs := CollisionShape3D.new()
+	var bshape := BoxShape3D.new()
+	bshape.size = Vector3(2.9, 5.0, 0.5) * s
+	bcs.shape = bshape
+	exit_blocker.add_child(bcs)
+	exit_blocker.position = c + Vector3(0.0, 2.5 * s, 0.15 * s)
+	add_child(exit_blocker)
+
+func _unlock_exit() -> void:
+	exit_locked = false
+	if exit_blocker != null:
+		exit_blocker.queue_free()
+		exit_blocker = null
+	# The seal burns off and both leaves swing inward.
+	if hall.exit_seal_mat != null:
+		create_tween().tween_property(hall.exit_seal_mat, "albedo_color", Color(0.4, 2.2, 1.2), 0.5)
+	for d: Node3D in hall.exit_doors:
+		var sd := 1.0 if String(d.name).ends_with("R") else -1.0
+		var tw := create_tween()
+		tw.tween_interval(0.35)
+		tw.tween_property(d, "rotation:y", -sd * 1.9, 1.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if hall.exit_light != null:
+		hall.exit_light.light_color = Color(0.4, 1.0, 0.75)
+		create_tween().tween_property(hall.exit_light, "light_energy", 2.4, 1.2)
+	if exit_sub_label != null:
+		exit_sub_label.text = "NEXT CAR" if _resolve_next_level_path() != "" else "RETURN TO STATION"
+	_set_prompt("WALK INTO THE EXIT")
+	_show_banner("EXIT UNLOCKED")
+
+# ---------------------------------------------------------------- boss
+
+func _spawn_boss() -> void:
+	boss = BossScript.new()
+	boss.name = "enemy_black_knight"
+	boss.set("player", player)
+	boss.set("enemy_element", knight_boss_element)
+	boss.set("max_hp", black_knight_max_hp)
+	boss.set("model_scale", black_knight_scale)
+	boss.set("move_speed", boss_move_speed)
+	boss.set("charge_time", boss_charge_time / maxf(charge_speed_multiplier, 0.1))
+	boss.set("attack_speed", black_knight_attack_speed)
+	boss.set("melee_radius", knight_sweep_radius)
+	boss.set("hair_stiffness", red_hair_flow_stiffness)
+	boss.set("hair_damping", red_hair_flow_damping)
+	boss.set("hair_movement_influence", red_hair_movement_influence)
+	boss.set("bounds", hall.boss_bounds)
+	boss.set("obstacles", hall.obstacles)
+	boss.set("obstacle_rects", hall.obstacle_rects)
+	boss.set("descend_to", hall.descend_to)
+	boss.set("sword_plant", hall.sword_plant)
+	boss.transform = hall.throne_xf
+	boss.connect("defeated", _on_boss_defeated)
+	boss.connect("hit_player", _on_boss_hit_player)
+	boss.connect("hp_changed", _on_boss_hp_changed)
+	boss.connect("attack_started", _on_boss_attack_started)
+	boss.connect("shake", _on_boss_shake)
+	boss.connect("engaged", _on_boss_engaged)
+	boss.connect("awakened", _on_boss_awakened)
+	add_child(boss)
+
+func _on_boss_engaged() -> void:
+	phase = Phase.RISING
+	BossMusic.play()
+	_show_banner(CheatState.display_name("THE BLACK KNIGHT") + " RISES")
+	_set_prompt("GET CLEAR OF THE THRONE")
+	boss_bar_box.visible = true
+	create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8)
+	for p in peasants:
+		p.call("set_mood", Peasant.Mood.COWER)
+		p.call("flinch", 1.0)
+
+func _on_boss_awakened() -> void:
+	phase = Phase.FIGHT
+	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE BLACK KNIGHT"))
+
+func _on_boss_hp_changed(hp: float, max_hp: float) -> void:
+	var f := clampf(hp / maxf(max_hp, 1.0), 0.0, 1.0)
+	if boss_bar_fill != null:
+		# The bar itself slides to the new value quickly; the pale trail behind it follows a moment later.
+		if bar_tween != null and bar_tween.is_valid():
+			bar_tween.kill()
+		bar_tween = create_tween()
+		bar_tween.tween_property(boss_bar_fill, "anchor_right", f, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if boss_bar_trail != null:
+		var tw := create_tween()
+		tw.tween_interval(0.25)
+		tw.tween_property(boss_bar_trail, "anchor_right", f, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+func _on_boss_attack_started(attack_name: String) -> void:
+	if CheatState.show_attack_hints(): # boss attack captions: tutorial only unless the ATTACK HINTS cheat is on
+		_set_prompt("%s // ROLL, JUMP OR GET CLEAR" % attack_name)
+
+## His blows shake the picture and make the peasants start.
+func _on_boss_shake(strength: float) -> void:
+	_shake = maxf(_shake, clampf(strength, 0.0, 1.0))
+	if strength >= 0.4:
+		for p in peasants:
+			p.call("flinch", strength)
+
+func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
+	if is_exiting or player == null or PlayerHealth.is_dead:
+		return
+	# Earth attacks deal the element multiplier against the player's element (Earth > Water = 1.5x).
+	var mult := Elements.get_multiplier(knight_boss_element, Elements.starting_weapon_element)
+	var dmg := PlayerHealth.max_health * boss_attack_damage_fraction * fraction * mult
+	if not PlayerHealth.damage(dmg):
+		return # rolling i-frames
+	_show_banner("HIT // -%d HP" % int(round(dmg)))
+	_shake = maxf(_shake, 0.3)
+	var away := player.global_position - boss.global_position
+	away.y = 0.0
+	if away.length_squared() > 0.0001:
+		player.velocity += away.normalized() * 7.0
+	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
+		player.call("play_action_clip", &"hit_chest", 1.0)
+
+func _on_boss_defeated(b: Node3D) -> void:
+	phase = Phase.CLEARED
+	BossMusic.stop()
+	_show_banner(CheatState.display_name("BLACK KNIGHT") + " DEFEATED")
+	if boss_bar_box != null:
+		boss_bar_box.visible = false
+	_spawn_chip_reward(b.global_position + Vector3(0.0, 1.0, 0.0))
+	_unlock_exit()
+	for p in peasants:
+		p.call("set_mood", Peasant.Mood.RELIEF)
+	if hall.throne_glow != null:
+		create_tween().tween_property(hall.throne_glow, "light_energy", 0.5, 3.0)
+
+func _spawn_chip_reward(origin: Vector3) -> void:
+	var lo := mini(knight_boss_chip_reward_min, knight_boss_chip_reward_max)
+	var hi := maxi(knight_boss_chip_reward_min, knight_boss_chip_reward_max)
+	var count := randi_range(lo, hi)
+	for i in count:
+		var chip := Node3D.new()
+		chip.set_script(load(DataChips.PICKUP_SCRIPT_PATH))
+		chip.set("magnet_radius", DataChips.chip_magnet_radius)
+		chip.set("is_magenta", i % 2 == 1)
+		add_child(chip)
+		var ang := randf() * TAU
+		chip.global_position = origin + Vector3(cos(ang) * 0.3, 0.1, sin(ang) * 0.3)
+		chip.set("burst_velocity", Vector3(cos(ang) * randf_range(1.2, 3.8), randf_range(2.4, 4.6), sin(ang) * randf_range(1.2, 3.8)))
+
+# ---------------------------------------------------------------- peasants
+
+func _spawn_peasants() -> void:
+	var folk := "res://animations/mixamo/casino/%s.fbx"
+	var looks := [
+		{"model": folk % "Martha", "headscarf": false, "tint": Color(0.8, 0.72, 0.66), "tunic": Color(0.42, 0.33, 0.23), "hood": Color(0.33, 0.27, 0.2), "under": Color(0.27, 0.22, 0.17), "height": 1.62, "breath": 4.2},
+		{"model": folk % "Louise", "headscarf": true, "tint": Color(0.78, 0.72, 0.7), "tunic": Color(0.36, 0.33, 0.29), "hood": Color(0.47, 0.41, 0.32), "under": Color(0.24, 0.23, 0.21), "height": 1.58, "breath": 3.6},
+		{"model": folk % "Leonard", "headscarf": false, "tint": Color(0.76, 0.68, 0.6), "tunic": Color(0.34, 0.27, 0.19), "hood": Color(0.24, 0.21, 0.17), "under": Color(0.2, 0.17, 0.13), "height": 1.74, "breath": 5.0},
+	]
+	var obstacles: Array = boss.get("obstacles")
+	for i in mini(praying_peasant_count, hall.peasant_spots.size()):
+		var spot: Array = hall.peasant_spots[i]
+		var look: Dictionary = looks[int(spot[2]) % looks.size()]
+		var p := Node3D.new()
+		p.set_script(Peasant)
+		p.name = "praying_peasant_npc_%d" % (i + 1)
+		p.set("model_path", look["model"])
+		p.set("headscarf", look["headscarf"])
+		p.set("under_color", look["under"])
+		p.set("tint", look["tint"])
+		p.set("tunic_color", look["tunic"])
+		p.set("hood_color", look["hood"])
+		p.set("height", look["height"])
+		p.set("breath_period", look["breath"])
+		p.set("seed_value", i + 1)
+		p.position = spot[0]
+		p.rotation.y = float(spot[1])
+		add_child(p)
+		peasants.append(p)
+		# The knight walks round them rather than through them.
+		var at: Vector3 = spot[0]
+		obstacles.append([Vector2(at.x, at.z), 0.7])
+
+# ---------------------------------------------------------------- HUD
+
+func _style_label(l: Label, size: int, col: Color, outline: Color) -> void:
+	if project_font != null:
+		l.add_theme_font_override("font", project_font)
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_outline_color", outline)
+	l.add_theme_constant_override("outline_size", 8)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func _make_label(top: float, bottom: float, size: int, col: Color, outline: Color, preset: int) -> Label:
+	var l := Label.new()
+	l.set_anchors_preset(preset)
+	l.offset_left = -520.0
+	l.offset_right = 520.0
+	l.offset_top = top
+	l.offset_bottom = bottom
+	_style_label(l, size, col, outline)
+	hud.add_child(l)
+	return l
+
+func _build_hud() -> void:
+	hud = CanvasLayer.new()
+	hud.name = "KnightHUD"
+	hud.layer = 6
+	add_child(hud)
+	entry_flash = ColorRect.new()
+	entry_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	entry_flash.color = Color(0, 0, 0, 0)
+	entry_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(entry_flash)
+	# Boss bar: wide, top centre, clear of the top-right AGE / DATA CHIPS counters. Hidden until he rises.
+	boss_bar_box = Control.new()
+	boss_bar_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	boss_bar_box.offset_left = -340.0
+	boss_bar_box.offset_right = 340.0
+	boss_bar_box.offset_top = 22.0
+	boss_bar_box.offset_bottom = 98.0
+	boss_bar_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_bar_box.modulate.a = 0.0
+	boss_bar_box.visible = false
+	hud.add_child(boss_bar_box)
+	var name_l := Label.new()
+	name_l.text = CheatState.display_name("BLACK KNIGHT")
+	name_l.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	name_l.offset_bottom = 38.0
+	_style_label(name_l, 32, Color(0.95, 0.86, 1.0), Color(0.2, 0.04, 0.3))
+	boss_bar_box.add_child(name_l)
+	var frame := ColorRect.new()
+	frame.color = Color(0.62, 0.4, 0.9, 0.95)
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.offset_top = 42.0
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_bar_box.add_child(frame)
+	var back := ColorRect.new()
+	back.color = Color(0.05, 0.02, 0.07, 0.95)
+	back.set_anchors_preset(Control.PRESET_FULL_RECT)
+	back.offset_top = 45.0
+	back.offset_left = 3.0
+	back.offset_right = -3.0
+	back.offset_bottom = -3.0
+	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_bar_box.add_child(back)
+	boss_bar_trail = ColorRect.new()
+	boss_bar_trail.color = Color(1.0, 0.9, 0.95, 0.9)
+	boss_bar_trail.anchor_right = 1.0
+	boss_bar_trail.anchor_bottom = 1.0
+	boss_bar_trail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	back.add_child(boss_bar_trail)
+	boss_bar_fill = ColorRect.new()
+	boss_bar_fill.color = Color(0.78, 0.1, 0.16)
+	boss_bar_fill.anchor_right = 1.0
+	boss_bar_fill.anchor_bottom = 1.0
+	boss_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	back.add_child(boss_bar_fill)
+	prompt_label = _make_label(-230.0, -170.0, 26, Color(0.92, 0.8, 1.0), Color(0.12, 0.04, 0.18), Control.PRESET_CENTER_BOTTOM)
+	banner_label = _make_label(-180.0, -120.0, 38, Color(1.0, 0.88, 0.95), Color(0.28, 0.05, 0.2), Control.PRESET_CENTER)
+	banner_label.modulate.a = 0.0
+	hit_label = _make_label(-80.0, -30.0, 34, Color(1.0, 0.85, 0.4), Color(0.2, 0.05, 0.0), Control.PRESET_CENTER)
+	hit_label.text = "HIT"
+	hit_label.offset_left = -100.0
+	hit_label.offset_right = 100.0
+	hit_label.modulate.a = 0.0
+	complete_label = _make_label(-36.0, 36.0, 34, Color(0.9, 1.0, 0.95), Color(0.24, 0.94, 1.0), Control.PRESET_CENTER)
+	complete_label.text = "AREA COMPLETE // RETURNING TO STATION" if _resolve_next_level_path() == "" else "AREA COMPLETE // NEXT CAR"
+	complete_label.visible = false
+
+func _set_prompt(text: String) -> void:
+	prompt_label.text = text
+
+func _show_banner(text: String) -> void:
+	banner_label.text = text
+	if banner_tween != null and banner_tween.is_valid():
+		banner_tween.kill()
+	banner_label.modulate.a = 1.0
+	banner_tween = create_tween()
+	banner_tween.tween_interval(1.6)
+	banner_tween.tween_property(banner_label, "modulate:a", 0.0, 0.5)
+
+# ---------------------------------------------------------------- frame
+
+func _process(delta: float) -> void:
+	_time += delta
+	if hall != null:
+		hall.update(delta)
+	_update_shake(delta)
+	if player == null or is_exiting or PlayerHealth.is_dead:
+		return
+	if phase == Phase.THRONE and boss != null and is_instance_valid(boss):
+		var gap := player.global_position - boss.global_position
+		gap.y = 0.0
+		if gap.length() <= black_knight_wake_distance:
+			boss.call("wake")
+	if not exit_locked and exit_trigger != null and exit_trigger.overlaps_body(player):
+		_complete_car()
+
+## Shifts only the picture (lens offset), so it adds to the train's own wobble and never moves the player.
+func _update_shake(delta: float) -> void:
+	if player == null:
+		return
+	var cam := player.get("player_camera") as Camera3D
+	if cam == null or (_shake <= 0.0 and cam.h_offset == 0.0 and cam.v_offset == 0.0):
+		return
+	_shake = maxf(_shake - delta * 1.7, 0.0)
+	var s := _shake * _shake * 0.3
+	if bool(player.get("inventory_open")):
+		s = 0.0
+	cam.h_offset = s * (sin(_time * 61.0) + 0.6 * sin(_time * 97.0 + 1.3))
+	cam.v_offset = s * (sin(_time * 73.0 + 0.7) + 0.6 * sin(_time * 113.0))
+
+# ---------------------------------------------------------------- exit flow
+
+func _complete_car() -> void:
+	is_exiting = true
+	complete_label.visible = true
+	if player.has_method("set_controls_enabled"):
+		player.call("set_controls_enabled", false, false)
+	if _resolve_next_level_path() == "":
+		Engine.set_meta("infinity_train_return_to_hub", true)
+	entry_flash.color = Color(1.0, 0.9, 0.75, 0.0)
+	var tw := create_tween()
+	tw.tween_property(entry_flash, "color:a", 1.0, maxf(exit_transition_delay, 0.15))
+	tw.tween_callback(_go_next)
+
+func _resolve_next_level_path() -> String:
+	var n := next_level_scene.strip_edges()
+	if n == "":
+		return ""
+	if not n.begins_with("res://"):
+		n = "res://scenes/%s%s" % [n, "" if n.ends_with(".tscn") else ".tscn"]
+	return n if ResourceLoader.exists(n) else ""
+
+func _go_next() -> void:
+	var p := _resolve_next_level_path()
+	if p != "":
+		SkyrimLoadingViewer.change_scene(p) # 3D loading viewer while the next car loads
+	else:
+		_return_to_hub_station()
+
+func _return_to_hub_station() -> void:
+	if hub_scene_path != "" and ResourceLoader.exists(hub_scene_path):
+		get_tree().change_scene_to_file(hub_scene_path)
+
+# ---------------------------------------------------------------- Laser Light Blade
+
+func _make_arc_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+uniform float progress = 0.0;
+uniform float dir = 1.0;
+uniform vec3 tint = vec3(1.0, 0.55, 0.28);
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float a = atan(p.x, -p.y);
+	float head = dir * mix(-1.45, 1.45, progress);
+	float t = (head - a) * dir;
+	float mask = step(0.0, t) * (1.0 - smoothstep(0.0, 1.2, t));
+	float ring = smoothstep(0.52, 0.64, r) * (1.0 - smoothstep(0.84, 0.97, r));
+	float alpha = ring * mask * (1.0 - progress * progress);
+	ALBEDO = tint * 2.6; // blend_mix keeps the element color readable on bright floors too
+	ALPHA = clamp(alpha, 0.0, 1.0);
+}
+"""
+	return sh
+
+func _unhandled_input(event: InputEvent) -> void:
+	var click_scheme := Engine.has_meta("infinity_train_control_scheme") and str(Engine.get_meta("infinity_train_control_scheme")) == "click"
+	var slash_button := MOUSE_BUTTON_RIGHT if click_scheme else MOUSE_BUTTON_LEFT
+	if event is InputEventMouseButton and event.pressed and event.button_index == slash_button:
+		_try_slash()
+
+func _try_slash() -> void:
+	if player == null or is_exiting:
+		return
+	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):
+		return
+	if str(player.get("equipped_weapon_id")) == "":
+		return
+	var click_scheme := Engine.has_meta("infinity_train_control_scheme") and str(Engine.get_meta("infinity_train_control_scheme")) == "click"
+	if DisplayServer.get_name() != "headless" and not click_scheme and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return
+	var now := Time.get_ticks_msec()
+	if now < next_slash_time_msec:
+		return
+	next_slash_time_msec = now + int(maxf(blade_attack_cooldown, 0.05) * 1000.0)
+	player.call("face_camera_forward")
+	var spd := maxf(blade_anim_speed, 0.05)
+	if blade_anim_names.size() > 0:
+		player.call("play_action_clip", StringName(blade_anim_names[combo_index % blade_anim_names.size()]), spd)
+	combo_index += 1
+	BladeSfx.play_slash(self)
+	_spawn_slash_arc(float(player.get("slash_direction")))
+	get_tree().create_timer(maxf(blade_hit_delay, 0.0) / spd).timeout.connect(_resolve_slash_hits)
+
+func _resolve_slash_hits() -> void:
+	if player == null or not is_inside_tree():
+		return
+	var facing: Vector3 = player.call("get_facing_direction")
+	var origin := player.global_position + Vector3(0.0, 1.0, 0.0)
+	var cos_limit := cos(deg_to_rad(SLASH_HALF_ANGLE_DEG))
+	var hit_any := false
+	for n in get_tree().get_nodes_in_group("blade_target"):
+		var t := n as Node3D
+		if t == null or not bool(t.get("alive")):
+			continue
+		var to: Vector3 = (t.call("get_hit_center") as Vector3) - origin
+		if absf(to.y) > 1.8:
+			continue
+		var flat := Vector3(to.x, 0.0, to.z)
+		var dist := flat.length()
+		if dist - 0.4 > blade_reach:
+			continue
+		if dist > 0.9 and flat.normalized().dot(facing) < cos_limit:
+			continue
+		if BladeWall.blocked(self, player, origin, t): # a wall between you and it: the blade cannot reach
+			continue
+		Elements.blade_hit(t, blade_damage)
+		hit_any = true
+	if not hit_any and BladeWall.try_bounce(self, player, origin, facing, blade_reach): # swung into a wall: it bounces off
+		next_slash_time_msec = maxi(next_slash_time_msec, Time.get_ticks_msec() + int(BladeWall.bounce_lockout * 1000.0))
+	if hit_any:
+		BladeSfx.play_hit_marker(self)
+		if hit_tween != null and hit_tween.is_valid():
+			hit_tween.kill()
+		hit_label.modulate.a = 1.0
+		hit_tween = create_tween()
+		hit_tween.tween_property(hit_label, "modulate:a", 0.0, 0.3).set_delay(0.1)
+
+func _spawn_slash_arc(dir_sign: float) -> void:
+	var facing: Vector3 = player.call("get_facing_direction")
+	var pivot := Node3D.new()
+	add_child(pivot)
+	pivot.global_position = player.global_position + Vector3(0.0, 1.0, 0.0) + facing * 0.35
+	pivot.rotation.y = atan2(-facing.x, -facing.z)
+	pivot.rotation.z = float(player.call("get_slash_arc_roll"))
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(4.4, 4.4)
+	var mat := ShaderMaterial.new()
+	mat.shader = arc_shader
+	mat.set_shader_parameter("dir", dir_sign)
+	mat.set_shader_parameter("tint", Elements.slash_tint())
+	mat.set_shader_parameter("progress", 0.0)
+	qm.material = mat
+	mi.mesh = qm
+	mi.rotation.x = -PI * 0.5
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pivot.add_child(mi)
+	var tw := create_tween()
+	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("progress", v), 0.0, 1.0, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN) # keeps pace with the blade
+	tw.tween_callback(pivot.queue_free)

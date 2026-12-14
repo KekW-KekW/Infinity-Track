@@ -1,0 +1,476 @@
+extends Control
+## Character Select screen (runs between Main Menu PLAY and hub gameplay).
+##
+## Builds one selectable card per entry in character_roster.gd. Selecting a card
+## reveals its profile/loadout panel and enables the PLAY button.
+##
+## Signals (the hub listens to these):
+##   character_confirmed(profile) - PLAY pressed; profile already locked into player state
+##   back_requested()             - BACK pressed; screen removes itself
+
+signal character_confirmed(profile: Dictionary)
+signal back_requested
+
+const CharacterRoster := preload("res://scripts/character_roster.gd")
+
+const UI_FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf"
+
+const CYAN := Color(0.18, 0.92, 1.0)
+const MAGENTA := Color(1.0, 0.26, 0.84)
+const TEXT_MAIN := Color(0.88, 0.97, 1.0)
+const TEXT_DIM := Color(0.58, 0.70, 0.82)
+
+# Keys the white studio background out of AutoSprite / portrait art
+const WHITE_KEY_SHADER := """shader_type canvas_item;
+uniform float key_threshold = 0.93;
+uniform float key_softness = 0.28;
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	float m = min(min(c.r, c.g), c.b);
+	float a = 1.0 - smoothstep(key_threshold - key_softness, key_threshold, m);
+	COLOR = vec4(c.rgb, c.a * a) * COLOR;
+}
+"""
+
+@export var fade_duration: float = 0.35
+
+var selected_profile: Dictionary = {}
+var _card_styles: Dictionary = {}      # character id -> StyleBoxFlat (normal)
+var _cards: Dictionary = {}            # character id -> Button
+var _pulse_tween: Tween = null
+var _play_pulse_tween: Tween = null
+var _locked: bool = false
+var _key_material: ShaderMaterial
+
+var _profile_placeholder: Label
+var _profile_content: VBoxContainer
+var _name_value: Label
+var _age_value: Label
+var _weapon_name_value: Label
+var _weapon_icon: TextureRect
+var _play_btn: Button
+var _back_btn: Button
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var sh := Shader.new()
+	sh.code = WHITE_KEY_SHADER
+	_key_material = ShaderMaterial.new()
+	_key_material.shader = sh
+	_apply_ui_font()
+	_build_ui()
+	modulate.a = 0.0
+	create_tween().tween_property(self, "modulate:a", 1.0, fade_duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+# ---------------------------------------------------------------- UI build
+
+## JetBrains Mono for every control on this screen (theme default font is inherited by children).
+func _apply_ui_font() -> void:
+	var f: Font = null
+	if ResourceLoader.exists(UI_FONT_PATH):
+		f = load(UI_FONT_PATH) as Font
+	if f == null and FileAccess.file_exists(UI_FONT_PATH):
+		var ff := FontFile.new()
+		ff.data = FileAccess.get_file_as_bytes(UI_FONT_PATH)
+		f = ff
+	if f != null:
+		var th := Theme.new()
+		th.default_font = f
+		theme = th
+
+func _build_ui() -> void:
+	var backdrop := ColorRect.new()
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.01, 0.02, 0.05, 0.72)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(backdrop)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 56)
+	margin.add_theme_constant_override("margin_right", 56)
+	margin.add_theme_constant_override("margin_top", 30)
+	margin.add_theme_constant_override("margin_bottom", 30)
+	add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 16)
+	margin.add_child(root)
+
+	var title := Label.new()
+	title.text = "CHARACTER SELECT"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 34)
+	title.add_theme_color_override("font_color", CYAN)
+	title.add_theme_color_override("font_outline_color", Color(MAGENTA.r, MAGENTA.g, MAGENTA.b, 0.75))
+	title.add_theme_constant_override("outline_size", 6)
+	root.add_child(title)
+
+	var subtitle := Label.new()
+	subtitle.text = "CHOOSE YOUR PASSENGER // CAR 999"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 14)
+	subtitle.add_theme_color_override("font_color", TEXT_DIM)
+	root.add_child(subtitle)
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.alignment = BoxContainer.ALIGNMENT_CENTER
+	body.add_theme_constant_override("separation", 36)
+	root.add_child(body)
+
+	# Roster cards (one per character in the data roster)
+	var roster := HFlowContainer.new()
+	roster.alignment = FlowContainer.ALIGNMENT_CENTER
+	roster.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	roster.add_theme_constant_override("h_separation", 18)
+	roster.add_theme_constant_override("v_separation", 18)
+	body.add_child(roster)
+	for c in CharacterRoster.get_characters():
+		roster.add_child(_make_character_card(c))
+
+	body.add_child(_build_profile_panel())
+
+	# Bottom bar: BACK (left) ... PLAY (right)
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 18)
+	root.add_child(bottom)
+
+	_back_btn = _make_button("BACK", false, Vector2(220, 50))
+	_back_btn.pressed.connect(_on_back_pressed)
+	bottom.add_child(_back_btn)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(spacer)
+
+	_play_btn = _make_button("PLAY", true, Vector2(320, 58))
+	_play_btn.disabled = true
+	_play_btn.tooltip_text = "Select a character first"
+	_play_btn.pressed.connect(_on_play_pressed)
+	bottom.add_child(_play_btn)
+
+func _make_character_card(c: Dictionary) -> Button:
+	var card := Button.new()
+	card.custom_minimum_size = Vector2(250, 400)
+	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	card.focus_mode = Control.FOCUS_NONE
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.035, 0.05, 0.09, 0.92)
+	sb.set_border_width_all(2)
+	sb.border_width_left = 4
+	sb.border_color = Color(0.30, 0.40, 0.52, 0.75)
+	sb.corner_radius_top_right = 14
+	sb.corner_radius_bottom_left = 14
+	sb.corner_radius_top_left = 3
+	sb.corner_radius_bottom_right = 3
+	sb.shadow_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.0)
+	sb.shadow_size = 0
+	var hover := sb.duplicate() as StyleBoxFlat
+	hover.border_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.8)
+	hover.bg_color = Color(0.05, 0.07, 0.12, 0.95)
+	card.add_theme_stylebox_override("normal", sb)
+	card.add_theme_stylebox_override("hover", hover)
+	card.add_theme_stylebox_override("pressed", hover)
+	card.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+	var inner := MarginContainer.new()
+	inner.set_anchors_preset(Control.PRESET_FULL_RECT)
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		inner.add_theme_constant_override(side, 12)
+	card.add_child(inner)
+
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 8)
+	inner.add_child(vb)
+
+	var portrait := TextureRect.new()
+	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.material = _key_material
+	var tex := CharacterRoster.load_texture(str(c.get("portrait_path", "")))
+	if tex != null and c.has("portrait_region"):
+		var atlas := AtlasTexture.new()
+		atlas.atlas = tex
+		atlas.region = c["portrait_region"]
+		portrait.texture = atlas
+	else:
+		portrait.texture = tex
+	vb.add_child(portrait)
+
+	var name_lbl := Label.new()
+	name_lbl.text = str(c.get("name", "???")).to_upper()
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_lbl.add_theme_font_size_override("font_size", 16)
+	name_lbl.add_theme_color_override("font_color", TEXT_MAIN)
+	vb.add_child(name_lbl)
+
+	var cid := str(c.get("id", ""))
+	_card_styles[cid] = sb
+	_cards[cid] = card
+	card.pressed.connect(_on_card_pressed.bind(c))
+	return card
+
+func _build_profile_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(470, 400)
+	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.035, 0.055, 0.105, 0.90)
+	psb.border_width_left = 4
+	psb.border_width_right = 2
+	psb.border_width_top = 2
+	psb.border_width_bottom = 2
+	psb.border_color = Color(MAGENTA.r, MAGENTA.g, MAGENTA.b, 0.85)
+	psb.corner_radius_top_right = 12
+	psb.corner_radius_bottom_left = 12
+	psb.corner_radius_top_left = 4
+	psb.corner_radius_bottom_right = 4
+	psb.shadow_color = Color(MAGENTA.r, MAGENTA.g, MAGENTA.b, 0.22)
+	psb.shadow_size = 14
+	psb.content_margin_left = 26
+	psb.content_margin_right = 26
+	psb.content_margin_top = 22
+	psb.content_margin_bottom = 22
+	panel.add_theme_stylebox_override("panel", psb)
+
+	var stack := Control.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(stack)
+
+	_profile_placeholder = Label.new()
+	_profile_placeholder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_profile_placeholder.text = "SELECT A PASSENGER\nTO VIEW PROFILE & LOADOUT"
+	_profile_placeholder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_profile_placeholder.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_profile_placeholder.add_theme_font_size_override("font_size", 16)
+	_profile_placeholder.add_theme_color_override("font_color", TEXT_DIM)
+	stack.add_child(_profile_placeholder)
+
+	_profile_content = VBoxContainer.new()
+	_profile_content.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_profile_content.add_theme_constant_override("separation", 12)
+	_profile_content.visible = false
+	stack.add_child(_profile_content)
+
+	var header := Label.new()
+	header.text = "PASSENGER PROFILE"
+	header.add_theme_font_size_override("font_size", 13)
+	header.add_theme_color_override("font_color", MAGENTA)
+	_profile_content.add_child(header)
+
+	_name_value = Label.new()
+	_name_value.add_theme_font_size_override("font_size", 28)
+	_name_value.add_theme_color_override("font_color", Color(1.0, 0.95, 0.99))
+	_name_value.add_theme_color_override("font_outline_color", Color(CYAN.r, CYAN.g, CYAN.b, 0.55))
+	_name_value.add_theme_constant_override("outline_size", 4)
+	_profile_content.add_child(_name_value)
+
+	_profile_content.add_child(_make_divider())
+
+	var age_row := HBoxContainer.new()
+	var age_lbl := Label.new()
+	age_lbl.text = "AGE"
+	age_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	age_lbl.add_theme_font_size_override("font_size", 17)
+	age_lbl.add_theme_color_override("font_color", CYAN)
+	age_row.add_child(age_lbl)
+	_age_value = Label.new()
+	_age_value.add_theme_font_size_override("font_size", 22)
+	_age_value.add_theme_color_override("font_color", TEXT_MAIN)
+	age_row.add_child(_age_value)
+	_profile_content.add_child(age_row)
+
+	_profile_content.add_child(_make_divider())
+
+	var weapon_hdr := Label.new()
+	weapon_hdr.text = "STARTING WEAPON"
+	weapon_hdr.add_theme_font_size_override("font_size", 17)
+	weapon_hdr.add_theme_color_override("font_color", CYAN)
+	_profile_content.add_child(weapon_hdr)
+
+	# Weapon preview slot
+	var slot := PanelContainer.new()
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(0.02, 0.03, 0.06, 0.95)
+	ssb.set_border_width_all(1)
+	ssb.border_width_left = 3
+	ssb.border_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.7)
+	ssb.corner_radius_top_right = 8
+	ssb.corner_radius_bottom_left = 8
+	ssb.shadow_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.18)
+	ssb.shadow_size = 8
+	ssb.content_margin_left = 14
+	ssb.content_margin_right = 14
+	ssb.content_margin_top = 10
+	ssb.content_margin_bottom = 10
+	slot.add_theme_stylebox_override("panel", ssb)
+	_profile_content.add_child(slot)
+
+	var slot_row := HBoxContainer.new()
+	slot_row.add_theme_constant_override("separation", 18)
+	slot.add_child(slot_row)
+
+	_weapon_icon = TextureRect.new()
+	_weapon_icon.custom_minimum_size = Vector2(120, 150)
+	_weapon_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_weapon_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_weapon_icon.material = _key_material
+	slot_row.add_child(_weapon_icon)
+
+	_weapon_name_value = Label.new()
+	_weapon_name_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_weapon_name_value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_weapon_name_value.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_weapon_name_value.add_theme_font_size_override("font_size", 22)
+	_weapon_name_value.add_theme_color_override("font_color", Color(1.0, 0.82, 0.97))
+	slot_row.add_child(_weapon_name_value)
+
+	return panel
+
+func _make_divider() -> ColorRect:
+	var d := ColorRect.new()
+	d.custom_minimum_size = Vector2(0, 2)
+	d.color = Color(CYAN.r, CYAN.g, CYAN.b, 0.28)
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return d
+
+func _make_button(label_text: String, primary: bool, min_size: Vector2) -> Button:
+	var b := Button.new()
+	b.text = label_text
+	b.custom_minimum_size = min_size
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_size_override("font_size", 24 if primary else 18)
+
+	var normal_sb := StyleBoxFlat.new()
+	normal_sb.bg_color = Color(0.04, 0.075, 0.14, 0.90) if primary else Color(0.035, 0.055, 0.10, 0.86)
+	normal_sb.border_width_left = 5
+	normal_sb.border_width_right = 2
+	normal_sb.border_width_top = 1
+	normal_sb.border_width_bottom = 1
+	normal_sb.border_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.95 if primary else 0.72)
+	normal_sb.corner_radius_top_right = 8
+	normal_sb.corner_radius_bottom_left = 8
+	normal_sb.shadow_color = Color(0.15, 0.85, 1.0, 0.22)
+	normal_sb.shadow_size = 8
+
+	var hover_sb := normal_sb.duplicate() as StyleBoxFlat
+	hover_sb.bg_color = Color(0.12, 0.06, 0.18, 0.94)
+	hover_sb.border_color = Color(MAGENTA.r, MAGENTA.g, MAGENTA.b, 1.0)
+	hover_sb.shadow_color = Color(1.0, 0.24, 0.82, 0.38)
+	hover_sb.shadow_size = 14
+
+	var disabled_sb := normal_sb.duplicate() as StyleBoxFlat
+	disabled_sb.bg_color = Color(0.05, 0.06, 0.08, 0.55)
+	disabled_sb.border_color = Color(0.32, 0.36, 0.42, 0.45)
+	disabled_sb.shadow_size = 0
+
+	b.add_theme_stylebox_override("normal", normal_sb)
+	b.add_theme_stylebox_override("hover", hover_sb)
+	b.add_theme_stylebox_override("focus", hover_sb)
+	b.add_theme_stylebox_override("pressed", hover_sb)
+	b.add_theme_stylebox_override("disabled", disabled_sb)
+	b.add_theme_color_override("font_color", TEXT_MAIN)
+	b.add_theme_color_override("font_hover_color", Color(1.0, 0.82, 0.97))
+	b.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.56, 0.65))
+	return b
+
+# ---------------------------------------------------------------- selection
+
+func _on_card_pressed(c: Dictionary) -> void:
+	if _locked:
+		return
+	selected_profile = c
+	_highlight_card(str(c.get("id", "")))
+	_show_profile(c)
+	_play_btn.text = "PLAY AS %s" % str(c.get("name", "???")).to_upper()
+	_enable_play()
+
+func _highlight_card(selected_id: String) -> void:
+	if _pulse_tween != null and _pulse_tween.is_valid():
+		_pulse_tween.kill()
+	for cid in _card_styles.keys():
+		var sb: StyleBoxFlat = _card_styles[cid]
+		var card: Button = _cards[cid]
+		if cid == selected_id:
+			sb.border_color = CYAN
+			sb.set_border_width_all(3)
+			sb.border_width_left = 5
+			sb.shadow_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.45)
+			sb.shadow_size = 12
+			# Hover/pressed share the selected look so the glow stays while hovered
+			card.add_theme_stylebox_override("hover", sb)
+			card.add_theme_stylebox_override("pressed", sb)
+			_pulse_tween = create_tween().set_loops()
+			_pulse_tween.tween_property(sb, "shadow_size", 22, 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+			_pulse_tween.tween_property(sb, "shadow_size", 10, 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		else:
+			sb.border_color = Color(0.30, 0.40, 0.52, 0.75)
+			sb.set_border_width_all(2)
+			sb.border_width_left = 4
+			sb.shadow_size = 0
+
+func _show_profile(c: Dictionary) -> void:
+	var weapon: Dictionary = c.get("starting_weapon", {})
+	_name_value.text = str(c.get("name", "???")).to_upper()
+	_age_value.text = str(c.get("age", "--"))
+	_weapon_name_value.text = str(weapon.get("name", "NONE")).to_upper()
+	_weapon_icon.texture = CharacterRoster.load_texture(str(weapon.get("icon_path", "")))
+
+	_profile_placeholder.visible = false
+	_profile_content.visible = true
+	_profile_content.modulate.a = 0.0
+	_profile_content.position.x = 18.0
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(_profile_content, "modulate:a", 1.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_profile_content, "position:x", 0.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+func _enable_play() -> void:
+	if not _play_btn.disabled:
+		return
+	_play_btn.disabled = false
+	_play_btn.tooltip_text = ""
+	_play_btn.pivot_offset = _play_btn.size * 0.5
+	var pop := create_tween()
+	pop.tween_property(_play_btn, "scale", Vector2(1.08, 1.08), 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop.tween_property(_play_btn, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var normal_sb := _play_btn.get_theme_stylebox("normal") as StyleBoxFlat
+	if normal_sb != null:
+		_play_pulse_tween = create_tween().set_loops()
+		_play_pulse_tween.tween_property(normal_sb, "shadow_size", 18, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_play_pulse_tween.tween_property(normal_sb, "shadow_size", 8, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+# ---------------------------------------------------------------- confirm / back
+
+func _on_play_pressed() -> void:
+	if _locked or selected_profile.is_empty():
+		return
+	_locked = true
+	CharacterRoster.set_selected_character(selected_profile)
+	_play_btn.disabled = true
+	_back_btn.disabled = true
+	character_confirmed.emit(CharacterRoster.get_selected_character())
+	_fade_out_and_free()
+
+func _on_back_pressed() -> void:
+	if _locked:
+		return
+	_locked = true
+	_fade_out_and_free(func() -> void: back_requested.emit())
+
+func _fade_out_and_free(after: Callable = Callable()) -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tw := create_tween()
+	tw.tween_property(self, "modulate:a", 0.0, fade_duration * 0.7).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(func() -> void:
+		if after.is_valid():
+			after.call()
+		queue_free()
+	)

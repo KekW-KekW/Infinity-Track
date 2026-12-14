@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/tools/loading_model_baker.gd" id="1_bake"]
+
+[node name="LoadingModelBakerRoot" type="Node"]
+
+[node name="loading_model_baker" type="Node" parent="."]
+script = ExtResource("1_bake")
