@@ -79,10 +79,16 @@ static func refill_overshield() -> void:
 	_shield_last_max = overshield_max()
 	_shield = _shield_last_max
 
+## Optional hook (relics): Callable(amount: float) -> float, asked before a hit is applied. It returns the damage to
+## apply, 0 cancels the hit. Unset = no change.
+static var damage_filter: Callable = Callable()
+
 static func damage(amount: float) -> bool:
 	if CheatState.cheat_godmode:
 		_health = max_health # Godmode: blocked before armor reduction / overshield, so the shield is not drained either
 		return false
+	if damage_filter.is_valid() and not is_dead and amount > 0.0:
+		amount = float(damage_filter.call(amount))
 	if is_dead or amount <= 0.0 or is_invulnerable():
 		return false
 	amount *= enemy_damage_multiplier

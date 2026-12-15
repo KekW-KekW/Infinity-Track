@@ -3,7 +3,7 @@ extends SceneTree
 ## res://animations/mixamo/mutant/ (import first):
 ##   godot --headless --path . --import
 ##   godot --headless --path . --script res://scripts/tools/build_mutant_boss.gd
-## Writes assets/enemies/mutant/mutant_clips.res (all 18 clips in one library) and mutant_crystals.png (which parts glow).
+## Writes assets/enemies/mutant/mutant_clips.res (all 21 clips in one library) and mutant_crystals.png (which parts glow).
 ## Clips that travel or turn are baked in place; the travel / turn is stored as metadata and replayed by the boss itself, so he
 ## really ends up where the animation puts him:  "travel" = [from s, to s, metres]   "turn" = [from s, to s, degrees]
 
@@ -32,6 +32,10 @@ const CLIPS := {
 	"stomp": ["Mutant Jumping", false, [], []],
 	"hop": ["Mutant Jumping Game Blend", false, [], []],
 	"dying": ["Mutant Dying", false, [], []],
+	# Dec 15, exported from Mixamo on the Mutant body (in place, no baking needed):
+	"grab_slam": ["Mutant Grab And Slam", false, [], []],
+	"stomp_hard": ["Mutant Hard Floor Stomp", false, [], []],
+	"smash": ["Mutant Overhead Smash", false, [], []], # Mixamo "Zombie Attack" (overhead two-hand)
 }
 
 func _init() -> void:

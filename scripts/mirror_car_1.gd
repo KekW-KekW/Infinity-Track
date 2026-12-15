@@ -9,7 +9,7 @@ extends "res://scripts/car_base.gd"
 ##   3. Behind it is the real car: an ordinary passenger carriage at night (mirror_passenger_car.gd). Its EXIT doors slide
 ##      open and lead on to the next car as usual.
 ## Kept from the shared car base: Laser Light Blade, Over Charge, Data Chips HUD, element banner, hidden chest, exit flow.
-## The Free Door cheat (it calls _unlock_exit) breaks the illusion at once.
+## Only Space Nomad's own attacks break it: nothing else (walking, time, the Free Door cheat) shortcuts the illusion.
 ## Previous version (mirror world + reflective mobs): backups/mirror_sky_rework/mirror_car_1.gd
 
 const SkyVoidScript := preload("res://scripts/mirror_sky_void.gd")
@@ -76,6 +76,12 @@ func _counter_text() -> String:
 			return "THE GLASS IS CRACKING  %d / %d" % [_attacks, shatter_attacks_required]
 		_:
 			return "THE GLASS IS BREAKING"
+
+## No top counter in this car unless helper text is switched on: nothing on screen tells the player what to do.
+func _update_counter() -> void:
+	super._update_counter()
+	if counter_label != null:
+		counter_label.visible = _helpers_on()
 
 # ---------------------------------------------------------------- build
 
@@ -272,13 +278,8 @@ func _swap_to_room() -> void:
 
 # ---------------------------------------------------------------- EXIT
 
-## Normal unlock once the car is revealed (the doors slide open). Called while the illusion stands (Free Door cheat),
-## it breaks the illusion straight away instead.
+## Normal unlock once the car is revealed (the doors slide open). Before that it does nothing: only 10 attacks break the illusion.
 func _unlock_exit() -> void:
-	if _phase == Phase.VOID:
-		_attacks = maxi(_attacks, shatter_attacks_required)
-		_begin_rumble()
-		return
 	if _phase != Phase.ROOM or not exit_locked:
 		return
 	super._unlock_exit()

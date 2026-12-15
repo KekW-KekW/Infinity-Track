@@ -3,8 +3,8 @@ extends CanvasLayer
 ##
 ## Only shows while a car / scene / run is loading. Callers swap `get_tree().change_scene_to_file(path)` for
 ## `SkyrimLoadingViewer.change_scene(path)`: the target scene then loads on a background thread while a random enemy or
-## boss model stands on a dark stone pedestal with rim lighting, a lore / tip line in the bottom-right and a thin progress
-## bar. Drag with the mouse (or arrow keys / right stick) to spin and tilt it, scroll (or +/-, triggers) to zoom.
+## boss model stands on a dark stone pedestal with rim lighting and one tip that glides in on the left (the
+## only text on screen). Drag with the mouse (or arrow keys / right stick) to spin and tilt it, scroll (or +/-, triggers) to zoom.
 ## When the scene is loaded and min_loading_display_time has passed, the scene is swapped in, the mouse mode is put back
 ## as it was, and the viewer fades out and frees its model. The door-into-the-light cutscene still plays after it.
 ##
@@ -62,7 +62,14 @@ const CheatState := preload("res://scripts/cheats.gd")
 @export var loading_rim_light_color: Color = Color(0.78, 0.86, 1.0)
 @export var loading_key_light_color: Color = Color(1.0, 0.86, 0.7)
 @export var loading_text_color: Color = Color(0.86, 0.84, 0.8)
-@export var loading_title_color: Color = Color(1.0, 0.95, 0.85)
+## Where the tip sits: top-left corner of the text, as a fraction of the screen (left side, a little above the middle).
+@export var loading_text_position: Vector2 = Vector2(0.06, 0.3)
+## Seconds the tip takes to glide in from the left.
+@export_range(0.0, 3.0, 0.05) var loading_text_slide_time: float = 0.7
+## Tip font size at 720p (scales with the window height).
+@export_range(8, 64) var loading_tip_font_size: int = 28
+## The tip wraps before this share of the screen width (0.3 = the left 30%), clear of the model in the centre.
+@export_range(0.15, 0.6, 0.01) var loading_text_max_right: float = 0.3
 
 @export_multiline var loading_lore_tips: PackedStringArray = [
 	"Fire beats Earth, Earth beats Water and Water beats Fire. Hitting a weak element with your Laser Light Blade deals 1.5x damage.",
@@ -111,12 +118,8 @@ var _model_height := 2.0
 var _mist: Array[MeshInstance3D] = []
 
 # UI
-var _title: Label
 var _tip: Label
-var _bar_back: ColorRect
-var _bar_fill: ColorRect
-var _pct: Label
-var _hint: Label
+var _text_slide := 0.0
 
 # Controls
 var _yaw := 0.0
@@ -200,13 +203,6 @@ func _process(delta: float) -> void:
 			if _swap_frames >= 3 and get_tree().current_scene != null:
 				_phase = 3
 				_fade_out()
-	# Progress never jumps backwards and eases toward its value; time keeps it creeping on a cached load.
-	var timed := clampf(_elapsed / maxf(min_loading_display_time, 0.01), 0.0, 1.0) * 0.9
-	var want := minf(_progress, maxf(timed, 0.05)) if _phase == 1 else _progress
-	_shown_progress = maxf(_shown_progress, lerpf(_shown_progress, want, 1.0 - exp(-6.0 * delta)))
-	if _bar_fill != null:
-		_bar_fill.size.x = _bar_back.size.x * _shown_progress
-		_pct.text = "%d%%" % roundi(_shown_progress * 100.0)
 
 
 func _swap_in() -> void:
@@ -251,8 +247,8 @@ func _show() -> void:
 	var tw := create_tween()
 	tw.tween_property(_fade, "color:a", 0.0, maxf(loading_fade_in_time, 0.01))
 	_layout()
-	_title.text = ""
 	_tip.text = loading_lore_tips[_rng.randi() % loading_lore_tips.size()] if not loading_lore_tips.is_empty() else ""
+	_slide_text_in()
 	_yaw = _rng.randf_range(-35.0, 35.0)
 	_yaw_vel = 0.0
 	_pitch = 10.0
@@ -349,8 +345,6 @@ func _place_model(m: Node3D) -> void:
 	_model_holder.add_child(m)
 	m.process_mode = Node.PROCESS_MODE_ALWAYS
 	_model_boss = String(m.get_meta("loading_kind", "enemy")) == "boss"
-	var nm := String(m.get_meta("loading_display_name", ""))
-	_title.text = (CheatState.display_name(nm) if _model_boss else nm).to_upper()
 	_model_base_scale = m.scale
 	_play_idle(m)
 	_fit_model(true)
@@ -369,10 +363,15 @@ func _fit_model(first: bool) -> void:
 	var s := target_h / maxf(size_ref, 0.01)
 	# Small, chunky enemies (drones, eyes, crawlers) would come out as big as a person: keep their footprint inside the pedestal.
 	s = minf(s, loading_max_footprint / maxf(minf(box.size.x, box.size.z), 0.01))
+	# Long beasts (hounds, crawlers) stay about the pedestal's length, so they do not run into the tip text.
+	s = minf(s, 2.3 / maxf(maxf(box.size.x, box.size.z), 0.01))
 	m.scale = _model_base_scale * s
 	box = _visual_box(m)
 	var top := _pedestal_top()
-	m.position = Vector3(-box.get_center().x, top - box.position.y, -box.get_center().z)
+	# Feet on the slab: ground by the skinned body when there is one, so a spear held point-down cannot lift it off.
+	var body := _visual_box(m, true)
+	var ground := body.position.y if body.has_volume() else box.position.y
+	m.position = Vector3(-box.get_center().x, top - ground, -box.get_center().z)
 	box = _visual_box(m)
 	_model_height = box.size.y
 	_model_center = Vector3(0.0, maxf(box.position.y + box.size.y * 0.5, top + target_h * 0.36), 0.0)
@@ -404,7 +403,8 @@ func _play_idle(m: Node) -> void:
 		stack.append_array(n.get_children())
 
 
-func _visual_box(root: Node3D) -> AABB:
+## skinned_only: just the posed skinned bodies (an empty AABB when there are none).
+func _visual_box(root: Node3D, skinned_only: bool = false) -> AABB:
 	var box := AABB()
 	var have := false
 	var stack: Array[Node] = [root]
@@ -413,14 +413,15 @@ func _visual_box(root: Node3D) -> AABB:
 		var n: Node = stack.pop_back()
 		if n is Node3D and not (n as Node3D).visible:
 			continue
-		if n is GeometryInstance3D and not (n is GPUParticles3D or n is CPUParticles3D or n is Label3D):
+		if n is GeometryInstance3D and not (n is GPUParticles3D or n is CPUParticles3D or n is Label3D) \
+				and (not skinned_only or _is_skinned(n as GeometryInstance3D)):
 			var g := n as GeometryInstance3D
 			var b := _skinned_box(g, inv) if _is_skinned(g) else inv * g.global_transform * g.get_aabb()
 			if b.size.length() > 0.0001:
 				box = b if not have else box.merge(b)
 				have = true
 		stack.append_array(n.get_children())
-	if not have:
+	if not have and not skinned_only:
 		box = AABB(Vector3(-0.5, 0.0, -0.5), Vector3(1.0, 1.8, 1.0))
 	return box
 
@@ -792,20 +793,10 @@ void fragment() {
 	vig.material = vm
 	_root.add_child(vig)
 
-	_title = _make_label(font, 30, loading_title_color, HORIZONTAL_ALIGNMENT_RIGHT)
-	_tip = _make_label(font, 19, loading_text_color, HORIZONTAL_ALIGNMENT_RIGHT)
+	# Only the tip is shown (KekW, 2026-12-14): no enemy name, progress bar, percentage or controls hint.
+	_tip = _make_label(font, 19, loading_text_color, HORIZONTAL_ALIGNMENT_LEFT)
 	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_bar_back = ColorRect.new()
-	_bar_back.color = Color(1.0, 1.0, 1.0, 0.12)
-	_bar_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_bar_back)
-	_bar_fill = ColorRect.new()
-	_bar_fill.color = Color(0.92, 0.88, 0.78, 0.85)
-	_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar_back.add_child(_bar_fill)
-	_pct = _make_label(font, 14, Color(loading_text_color, 0.6), HORIZONTAL_ALIGNMENT_RIGHT)
-	_hint = _make_label(font, 14, Color(loading_text_color, 0.42), HORIZONTAL_ALIGNMENT_LEFT)
-	_hint.text = "DRAG TO ROTATE   ·   SCROLL TO ZOOM"
+	_tip.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 
 	_fade = ColorRect.new()
 	_fade.color = Color.BLACK
@@ -829,28 +820,31 @@ func _make_label(font: Font, size: int, col: Color, align: HorizontalAlignment) 
 	return l
 
 
-## Bottom-right text block (title, tip, progress line) and a quiet controls hint bottom-left, scaled to the window height.
+## The tip: a block on the left, a little above the middle of the screen (loading_text_position), scaled to the window
+## height. _text_slide is how far it still has to glide in from the left.
 func _layout() -> void:
 	if _root == null:
 		return
 	var vp := get_viewport().get_visible_rect().size
 	var k := vp.y / 720.0
-	var margin := Vector2(48.0, 40.0) * k
-	var w := minf(vp.x * 0.4, 560.0 * k)
-	_title.add_theme_font_size_override("font_size", roundi(30.0 * k))
-	_tip.add_theme_font_size_override("font_size", roundi(18.0 * k))
-	_pct.add_theme_font_size_override("font_size", roundi(13.0 * k))
-	_hint.add_theme_font_size_override("font_size", roundi(13.0 * k))
-	var bar_h := maxf(2.0, 2.0 * k)
-	_bar_back.size = Vector2(w, bar_h)
-	_bar_back.position = Vector2(vp.x - margin.x - w, vp.y - margin.y - bar_h)
-	_bar_fill.size = Vector2(_bar_back.size.x * _shown_progress, bar_h)
-	_pct.size = Vector2(w, 20.0 * k)
-	_pct.position = Vector2(_bar_back.position.x, _bar_back.position.y - 24.0 * k)
-	_tip.size = Vector2(w, 90.0 * k)
-	_tip.position = Vector2(_bar_back.position.x, _pct.position.y - 92.0 * k)
-	_tip.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_title.size = Vector2(w, 40.0 * k)
-	_title.position = Vector2(_bar_back.position.x, _tip.position.y - 36.0 * k)
-	_hint.size = Vector2(vp.x * 0.4, 20.0 * k)
-	_hint.position = Vector2(margin.x, vp.y - margin.y - 16.0 * k)
+	# Wraps before loading_text_max_right (share of the screen width) so it never reaches the model in the centre.
+	var w := maxf(vp.x * (loading_text_max_right - loading_text_position.x), 120.0)
+	_tip.add_theme_font_size_override("font_size", roundi(loading_tip_font_size * k))
+	_tip.size = Vector2(w, 300.0 * k)
+	_tip.position = Vector2(vp.x * loading_text_position.x - _text_slide * k, vp.y * loading_text_position.y)
+
+
+## The tip glides in from the left and fades up.
+func _slide_text_in() -> void:
+	_tip.modulate.a = 0.0
+	_text_slide = 70.0
+	_layout()
+	var t := maxf(loading_text_slide_time, 0.01)
+	var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_tip, "modulate:a", 1.0, t)
+	tw.tween_method(_set_text_slide, 70.0, 0.0, t)
+
+
+func _set_text_slide(v: float) -> void:
+	_text_slide = v
+	_layout()

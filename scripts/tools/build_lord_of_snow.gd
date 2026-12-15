@@ -1,6 +1,6 @@
 extends SceneTree
 ## Builds the Lord of Snow clip library used by frost_boss.gd from the Mixamo downloads in res://animations/mixamo/lord_of_snow/
-## (character "Paladin J Nordstrom" plus Great Sword / sitting clips). Run again after changing a file there (import first):
+## (character "Paladin J Nordstrom" plus Great Sword / sitting / spell clips, all downloaded on that body). Run again after changing a file there (import first):
 ##   godot --headless --path . --import
 ##   godot --headless --path . --script res://scripts/tools/build_lord_of_snow.gd
 ## Writes assets/enemies/lord_of_snow/lord_of_snow_clips.res. Metadata on the library: "model" (character scene), "height" (rest
@@ -20,9 +20,15 @@ const CLIPS := {
 	"rise": ["Sit To Stand", false, true, ""],
 	"idle": ["Great Sword Idle", true, false, ""],
 	"walk": ["Great Sword Walk", true, true, ""],
-	"cleave": ["Great Sword Slash", false, true, "swing"],
-	"sweep": ["Standing Melee Attack Horizontal", false, true, "swing"],
+	# Dec 15 overhaul: clips downloaded from Mixamo on the Paladin J Nordstrom body itself (no retarget needed).
+	"cleave": ["Great Sword Power Slash", false, true, "swing"],
+	"sweep": ["Standing Melee Attack 360 Low", false, true, "swing"],
+	"sweep_alt": ["Standing Melee Attack Horizontal", false, true, "swing"],
 	"slam": ["Great Sword Jump Attack", false, true, "slam"],
+	"cast": ["Great Sword Casting", false, true, "swing"],
+	"ground_cast": ["Standing 2H Magic Area Attack 01", false, true, "slam"],
+	"nova": ["Standing 2H Magic Area Attack 02", false, true, "swing"],
+	"slide": ["Great Sword Slide Attack", false, true, "swing"],
 	"roar": ["Standing Taunt Battlecry", false, false, ""],
 	"death": ["Two Handed Sword Death", false, false, ""],
 }

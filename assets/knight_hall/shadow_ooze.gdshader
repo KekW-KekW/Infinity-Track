@@ -1,12 +1,14 @@
 shader_type spatial;
 // Black ooze of dark power seeping from the Black Knight over the throne dais (knight_cathedral.gd) and the shadow crescents of his
 // Dark Shadow Sweep (knight_boss.gd). Branching tendrils of near-black tar with violet light along their edges, slowly creeping.
-// mode 0 = tendrils radiating from the centre of a 2x2 plane; mode 1 = a ring band (the sweep wave), `fade` fades it out.
+// mode 0 = tendrils radiating from the centre of a 2x2 plane; mode 1 = a ring band (the sweep wave), `fade` fades it out;
+// `arc` (radians) trims the ring to a crescent of that half-angle round the plane's local +Z (above PI = the whole ring).
 render_mode cull_disabled, depth_draw_never, shadows_disabled;
 uniform int mode = 0;
 uniform float spread = 1.0;
 uniform float fade = 1.0;
 uniform float seed = 0.0;
+uniform float arc = 4.0;
 varying vec3 wp;
 
 float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + seed) * 43758.5453); }
@@ -39,9 +41,12 @@ void fragment() {
 		core = max(tendril, pool);
 		a = smoothstep(0.15, 0.4, core);
 	} else {
+		float off = abs(atan(p.x, p.y));
+		if (arc < 3.14 && off > arc + 0.12) { discard; }
 		float band = 1.0 - smoothstep(0.0, 0.16, abs(r - 0.84 + (fbm(vec2(ang * 4.0, TIME * 2.0)) - 0.5) * 0.1));
 		core = band * (0.6 + 0.6 * fbm(vec2(ang * 9.0, r * 8.0 - TIME * 3.0)));
 		a = smoothstep(0.2, 0.55, core) * fade;
+		if (arc < 3.14) { a *= 1.0 - smoothstep(arc - 0.25, arc + 0.12, off); }
 	}
 	if (a < 0.02) { discard; }
 	float rim = smoothstep(0.3, 0.45, core) * (1.0 - smoothstep(0.55, 0.85, core));

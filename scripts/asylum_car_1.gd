@@ -11,6 +11,7 @@ extends "res://scripts/car_base.gd"
 ##                           then the bolt flies down that lane. Sprint or roll out of it, or slash the bolt aside.
 ## Every hit that lands drains OVER CHARGE (asylum_stamina_drain). Each kill bursts asylum_chip_reward_min..max Data Chips.
 ## Clear every undead to unseal the door; the count shows on the HUD and on the door itself.
+## The clay urns and jars shatter under the Laser Light Blade (scripts/asylum_pot.gd; scenery only, no loot): see "Clay Pots".
 
 const Court := preload("res://scripts/asylum_courtyard.gd")
 const Undead := preload("res://scripts/asylum_undead.gd")
@@ -63,13 +64,34 @@ const CROSSBOW_SPOTS := [
 @export_enum("Fire", "Water", "Earth") var knight_element: String = "Fire"
 @export_enum("Fire", "Water", "Earth") var crossbow_element: String = "Water"
 
+@export_group("Undead Asylum - Clay Pots")
+## The clay urns and jars break when a Laser Light Blade swing reaches them (no loot: they are scenery).
+@export var pots_breakable: bool = true
+## Slashes it takes to break one (1 = the first hit; more make it rock on each earlier hit).
+@export_range(1, 5) var pot_hits_to_break: int = 1
+## Extra reach (m) of a swing against pots, on top of blade_reach and the pot's own radius.
+@export var pot_reach_bonus: float = 0.0
+## Curved clay pieces a whole pot bursts into (a pot that is already broken makes about half).
+@export_range(4, 24) var pot_shard_count: int = 12
+## How hard the pieces fly (m/s); they also kick away from the blade.
+@export var pot_shard_speed: float = 3.2
+## Pull on the flying pieces (m/s^2).
+@export var pot_shard_gravity: float = 13.0
+## Pieces of each pot that stay on the floor for good; the rest sink away after pot_shard_linger_time seconds.
+@export_range(0, 24) var pot_shards_kept: int = 5
+@export var pot_shard_linger_time: float = 8.0
+## Puffs in the clay-dust cloud (0 = none).
+@export_range(0, 80) var pot_dust_amount: int = 26
+## Volume of the shatter (SFX bus). 1 = normal.
+@export_range(0.0, 2.0, 0.01) var pot_break_volume: float = 0.9
+
 @export_group("Undead Asylum - Return Visit")
-## Set by the run once the Undead Asylum has been cleared and left (RunManager.asylum_completed): a later visit in the same run
-## finds the hall empty, the floor gives way into the canal vault below and the UNDEAD DEMON comes down after Space Nomad.
-## Tick it here to test the return visit directly.
+## True only in the return-visit car, scenes/asylum_return_car_1.tscn (RunManager.asylum_return_boss_scene): the hall is
+## empty, the floor gives way into the canal vault below and the UNDEAD DEMON comes down after Space Nomad.
+## scenes/asylum_car_1.tscn (false) is always the normal arena. Load either scene on its own to test it.
 @export var asylum_completed: bool = false
 ## How far up the central walkway (metres from the entrance landing) Space Nomad walks before the floor gives way. It only gives
-## way once they are also over the weakened middle flagstones.
+## way once they are also over the weakened middle flagstones. 0 = the moment they step onto the weakened flagstones.
 @export var floor_collapse_trigger_distance: float = 19.0
 ## How far below the courtyard the canal floor lies.
 @export_range(6.0, 12.0, 0.1) var canal_depth: float = 8.0
@@ -81,6 +103,41 @@ const CROSSBOW_SPOTS := [
 ## Data Chip jackpot when he falls.
 @export_range(0, 60) var demon_boss_chip_reward_min: int = 15
 @export_range(0, 60) var demon_boss_chip_reward_max: int = 25
+## Totems (relics) the Undead Demon drops into the Relics Slot when he falls.
+@export_range(0, 4) var demon_boss_relic_drop_count: int = 1
+
+@export_group("Undead Asylum - Return Visit: Floor Collapse")
+## Seconds the floor rumbles (shake, dust, stone chips, cracking) after Space Nomad steps onto it, before it gives way.
+@export_range(0.3, 8.0, 0.1) var floor_rumble_duration: float = 2.6
+## While the floor rumbles, Space Nomad can't step (or roll) back off the breaking section.
+@export var prevent_escape_during_rumble: bool = true
+## Seconds the fall into the canal vault lasts (Space Nomad's gravity is eased for the drop). 0 = a normal fall.
+@export_range(0.0, 5.0, 0.1) var fall_watch_duration: float = 2.0
+## Camera pull-back while falling (1.0 = none).
+@export_range(1.0, 2.5, 0.05) var fall_camera_pullback: float = 1.6
+
+@export_group("Undead Asylum - Return Visit: Undead Demon")
+## Degrees per second he turns to keep facing Space Nomad while closing in and through every wind-up, until the attack commits.
+@export_range(30.0, 720.0, 5.0) var demon_tracking_turn_rate: float = 180.0
+## Draw floor markers (circle / wedge / lane) where his attacks will land. Off = read his pose, wings, axe and roar.
+@export var show_attack_destination_indicators: bool = false
+## Use flight clips ("fly" / "hover" / "dive") when the demon's clip library has them; otherwise the battle cry and the leap and
+## fall of his "land" clip.
+@export var auto_bind_best_available_animations: bool = true
+## SKY DIVE: at or below this fraction of his max HP he flies up out of reach (once per fight).
+@export_range(0.05, 0.95, 0.01) var demon_dive_hp_threshold: float = 0.5
+## Seconds he stays up in the sky before diving.
+@export_range(2.0, 30.0, 0.5) var demon_sky_duration: float = 10.0
+## Flat damage of the dive slam to Space Nomad on the ground at impact (not scaled by elements).
+@export_range(0, 200) var demon_dive_slam_damage: int = 50
+## Share of the slam damage taken when jumping / airborne at impact (0 = a well-timed jump takes nothing).
+@export_range(0.0, 1.0, 0.05) var demon_dive_airborne_damage_scale: float = 0.0
+## Reach of the slam in metres. 0 = the whole canal floor (only a jump or a roll's i-frames beat it).
+@export_range(0.0, 30.0, 0.5) var demon_dive_slam_radius: float = 0.0
+## Dive speed in metres per second.
+@export_range(8.0, 60.0, 1.0) var demon_dive_speed: float = 24.0
+## Seconds at the end of the sky time he spends lining up over Space Nomad before he commits to the dive.
+@export_range(0.2, 3.0, 0.1) var demon_dive_track_time: float = 0.8
 
 var court: Court
 var hall: Node3D
@@ -95,8 +152,7 @@ func _init() -> void:
 	car_display_name = "ENTERING: UNDEAD ASYLUM"
 
 func _init_theme() -> void:
-	var rm := get_node_or_null("/root/RunManager")
-	_return_visit = asylum_completed or (rm != null and bool(rm.get("asylum_completed")))
+	_return_visit = asylum_completed # set by the scene: asylum_return_car_1.tscn = return visit, asylum_car_1.tscn = normal arena
 	if _return_visit:
 		car_display_name = "ENTERING: UNDEAD ASYLUM — DEPTHS"
 	car_title = "ASYLUM"
@@ -113,7 +169,7 @@ func _counter_text() -> String:
 	if _return_visit:
 		if demon_event == null or demon_event.phase == DemonEvent.Phase.QUIET or demon_event.phase == DemonEvent.Phase.CRACKING:
 			return "THE HALL IS EMPTY"
-		return "EXIT SEALED // DEFEAT THE UNDEAD DEMON"
+		return _helper("EXIT SEALED // DEFEAT THE UNDEAD DEMON", "EXIT SEALED")
 	return "EXIT SEALED // UNDEAD LEFT %d" % _mobs_left()
 
 ## In-world signs (the door's EXIT and its count) use the plain sign font; the 2D banner and HUD keep the project font.
@@ -193,8 +249,34 @@ func _build_world() -> void:
 		demon_event.demon_damage = undead_demon_damage
 		demon_event.chip_min = demon_boss_chip_reward_min
 		demon_event.chip_max = demon_boss_chip_reward_max
+		demon_event.rumble_duration = floor_rumble_duration
+		demon_event.prevent_escape = prevent_escape_during_rumble
+		demon_event.fall_watch_duration = fall_watch_duration
+		demon_event.fall_camera_pullback = fall_camera_pullback
+		demon_event.boss_settings = {
+			"tracking_turn_rate": demon_tracking_turn_rate,
+			"show_attack_indicators": show_attack_destination_indicators,
+			"auto_bind_best_available_animations": auto_bind_best_available_animations,
+			"relic_drop_count": demon_boss_relic_drop_count,
+			"dive_hp_threshold": demon_dive_hp_threshold,
+			"sky_duration": demon_sky_duration,
+			"dive_slam_damage": float(demon_dive_slam_damage),
+			"dive_airborne_damage_scale": demon_dive_airborne_damage_scale,
+			"dive_slam_radius": demon_dive_slam_radius,
+			"dive_speed": demon_dive_speed,
+			"dive_track_time": demon_dive_track_time,
+		}
 		demon_event.prepare_courtyard(court)
 	court.build(self, hall)
+	for pot in court.pots:
+		pot.set("hits_to_break", pot_hits_to_break)
+		pot.set("shard_count", pot_shard_count)
+		pot.set("shard_speed", pot_shard_speed)
+		pot.set("shard_gravity", pot_shard_gravity)
+		pot.set("shards_kept", pot_shards_kept)
+		pot.set("shard_linger_time", pot_shard_linger_time)
+		pot.set("dust_amount", pot_dust_amount)
+		pot.set("break_volume", pot_break_volume)
 	if demon_event != null:
 		add_child(demon_event)
 		demon_event.build_below(self, hall)
@@ -337,7 +419,8 @@ func _try_unlock() -> void:
 		return
 	super._try_unlock()
 
-## Leaving the asylum after clearing it marks it done for the rest of the run, so a later visit is the return visit.
+## Leaving the normal arena after clearing it marks it done for the rest of the run, so the Asylum comes back only as its
+## return-visit boss car (asylum_return_car_1).
 func _complete_car() -> void:
 	if not _return_visit:
 		var rm := get_node_or_null("/root/RunManager")
@@ -433,6 +516,47 @@ func _after_player_hit(source: Node3D) -> void:
 		if d != null:
 			extra = float(d)
 	PlayerOvercharge.drain(asylum_stamina_drain + extra)
+
+# ---------------------------------------------------------------- clay pots
+
+## The blade's swing also breaks the clay pots it reaches (same reach, arc and wall check as against enemies). The pots are
+## not blade targets, so the hit marker for a pot-only swing is shown here.
+func _resolve_slash_hits() -> void:
+	var pot_hit := _slash_pots()
+	super()
+	if pot_hit and hit_label != null and hit_label.modulate.a < 0.99:
+		BladeSfx.play_hit_marker(self)
+		if hit_tween != null and hit_tween.is_valid():
+			hit_tween.kill()
+		Elements.sync_hit_marker(hit_label)
+		hit_label.modulate.a = 1.0
+		hit_tween = create_tween()
+		hit_tween.tween_property(hit_label, "modulate:a", 0.0, 0.3).set_delay(0.1)
+
+func _slash_pots() -> bool:
+	if not pots_breakable or court == null or player == null or not is_inside_tree():
+		return false
+	var facing: Vector3 = player.call("get_facing_direction")
+	var origin := player.global_position + Vector3(0.0, 1.0, 0.0)
+	var cos_limit := cos(deg_to_rad(SLASH_HALF_ANGLE_DEG))
+	var any := false
+	for pot in court.pots:
+		if not is_instance_valid(pot) or not bool(pot.get("alive")):
+			continue
+		var to: Vector3 = (pot.call("get_hit_center") as Vector3) - origin
+		if absf(to.y) > 1.8:
+			continue
+		var flat := Vector3(to.x, 0.0, to.z)
+		var dist := flat.length()
+		if dist - float(pot.get("radius")) * asylum_car_scale > blade_reach + pot_reach_bonus:
+			continue
+		if dist > 0.9 and flat.normalized().dot(facing) < cos_limit:
+			continue
+		if BladeWall.blocked(self, player, origin, pot): # a wall (or another pot) in the way
+			continue
+		pot.call("hit", flat.normalized() if dist > 0.01 else facing)
+		any = true
+	return any
 
 # ---------------------------------------------------------------- per frame
 

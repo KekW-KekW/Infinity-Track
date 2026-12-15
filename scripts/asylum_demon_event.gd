@@ -1,11 +1,12 @@
 extends Node3D
-## Undead Asylum car (asylum_car_1), return visit only: the floor collapse and the UNDEAD DEMON fight.
-## asylum_car_1.gd creates this node when the asylum was already cleared earlier in the run (RunManager.asylum_completed, or its
-## own asylum_completed export for testing). The hall is quiet and empty; once Space Nomad walks floor_collapse_trigger_distance
-## up the central walkway and is over the weakened flagstones, the floor groans and shakes, dust spurts from the joints, and the
-## middle of the courtyard drops into the canal vault below (scripts/asylum_canal.gd), taking Space Nomad with it. Then the demon
-## (scripts/asylum_demon_boss.gd) comes down through the same hole. Beating him pays a Data Chip jackpot and raises the canal
-## portcullis, the EXIT.
+## Undead Asylum return visit (scenes/asylum_return_car_1.tscn, the asylum_car_1.gd script with asylum_completed on): the floor
+## collapse and the UNDEAD DEMON fight (asylum_demon_boss_event). The hall is quiet and empty; once Space Nomad steps onto the
+## weakened flagstones (after floor_collapse_trigger_distance up the walkway, 0 = at once), the floor rumbles for
+## floor_rumble_duration: camera shake, dust and stone chips spurting from the joints, groaning and cracking stone, and (with
+## prevent_escape_during_rumble) Space Nomad can't step back off the breaking section. Then the middle of the courtyard drops
+## into the canal vault below (scripts/asylum_canal.gd), taking Space Nomad with it; the fall is slowed to last
+## fall_watch_duration with the camera pulled back so it can be watched. Then the demon (scripts/asylum_demon_boss.gd) swoops
+## down through the same hole. Beating him pays a Data Chip jackpot, drops his totem and raises the canal portcullis, the EXIT.
 ## Everything is in hall metres (the car scales the hall node by asylum_car_scale) except the boss, who lives in car space.
 
 const Kit := preload("res://scripts/pirate_kit.gd")
@@ -20,7 +21,6 @@ const DataChips := preload("res://scripts/data_chips.gd")
 const HOLE := Rect2(-4.0, -6.0, 8.8, 12.5)
 const HOLE_CORNER := 1.2   # rounded corners of the hole
 const SPAWN_Z := 22.4      # where Space Nomad starts (asylum_car_1 _post_build)
-const CRACK_TIME := 1.5    # groaning floor before it gives way
 const DEMON_DELAY := 2.4   # after Space Nomad lands, before the demon drops
 const BOSS_NAME := "UNDEAD DEMON"
 
@@ -38,6 +38,13 @@ var demon_scale: float = 1.0
 var demon_damage: float = 24.0
 var chip_min: int = 15
 var chip_max: int = 25
+## Pushed in by the car (its "Return Visit" exports).
+var rumble_duration: float = 2.6
+var fall_watch_duration: float = 2.0
+var prevent_escape: bool = true
+var fall_camera_pullback: float = 1.6
+## Copied onto the boss before he is built (see asylum_demon_boss.gd for what each does).
+var boss_settings: Dictionary = {}
 
 var phase: int = Phase.QUIET
 var boss: Node3D
@@ -55,6 +62,9 @@ var _bar_trail: ColorRect
 var _bar_flash: ColorRect
 var _bar_trail_tween: Tween
 var _crack_dust: Array[CPUParticles3D] = []
+var _player_gravity: float = -1.0
+var _spring: SpringArm3D
+var _spring_len: float = 0.0
 
 # ---------------------------------------------------------------- build (called by the car)
 
@@ -120,6 +130,8 @@ func _prepare_boss() -> void:
 	boss.set("max_hp", demon_max_hp)
 	boss.set("damage", demon_damage)
 	boss.set("boss_scale", demon_scale)
+	for k: String in boss_settings:
+		boss.set(k, boss_settings[k])
 	var s := _s()
 	# He keeps to the central walk between the water channels, where the vault is high enough for his horns.
 	var reach := 1.0 * demon_scale
@@ -132,10 +144,16 @@ func _prepare_boss() -> void:
 		var p := _hp(Vector3(o.x, canal.fy, o.y))
 		obs.append([p, o.z * s])
 	boss.set("obstacles", obs)
+	# The shaft he leaves and comes back through on the sky dive (car space), and the height just under the courtyard floor.
+	var h0 := _hp(Vector3(HOLE.position.x, -0.6, HOLE.position.y))
+	var h1 := _hp(Vector3(HOLE.end.x, -0.6, HOLE.end.y))
+	boss.set("sky_hole", Rect2(minf(h0.x, h1.x), minf(h0.z, h1.z), absf(h1.x - h0.x), absf(h1.z - h0.z)))
+	boss.set("sky_ceiling_y", h0.y)
 	boss.position = Vector3(0.0, 80.0, 0.0)
 	car.add_child(boss)
 	boss.connect("defeated", _on_boss_defeated)
 	boss.connect("hit_player", _on_boss_hit_player)
+	boss.connect("slam_hit_player", _on_boss_slam_hit)
 	boss.connect("hp_changed", _on_boss_hp_changed)
 	boss.connect("attack_started", _on_boss_attack_started)
 	boss.connect("landed", _on_boss_landed)
@@ -161,9 +179,11 @@ func process_event(delta: float) -> void:
 	var p := hall.to_local(player.global_position)
 	match phase:
 		Phase.QUIET:
-			if p.z <= SPAWN_Z - trigger_distance and HOLE.grow(-0.8).has_point(Vector2(p.x, p.z)):
+			if (trigger_distance <= 0.0 or p.z <= SPAWN_Z - trigger_distance) and HOLE.grow(-0.8).has_point(Vector2(p.x, p.z)):
 				_start_cracking()
 		Phase.CRACKING:
+			if prevent_escape:
+				_hold_on_weak_floor(player, p)
 			_update_cracking(delta)
 		Phase.FALLING:
 			if player.is_on_floor() and p.y < canal.fy + 1.0:
@@ -184,7 +204,7 @@ func _start_cracking() -> void:
 	_sfx_accent("stone_echo", Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y), 4.0)
 	# Dust spurting from the joints across the weak section.
 	var rects: Array[Rect2] = court.get("hole_slabs")
-	for i in 6:
+	for i in maxi(6, int(rumble_duration * 3.0) + 2):
 		if rects.is_empty():
 			break
 		var r: Rect2 = rects[randi() % rects.size()]
@@ -192,9 +212,25 @@ func _start_cracking() -> void:
 		d.emitting = false
 		_crack_dust.append(d)
 
+## prevent_escape_during_rumble: while the floor rumbles Space Nomad can't step back off the breaking section (or roll out).
+func _hold_on_weak_floor(player: CharacterBody3D, p: Vector3) -> void:
+	var r := HOLE.grow(-1.0)
+	var c := Vector3(clampf(p.x, r.position.x, r.end.x), p.y, clampf(p.z, r.position.y, r.end.y))
+	if c.is_equal_approx(p):
+		return
+	player.global_position = hall.to_global(c)
+	var out := hall.global_basis * (p - c)
+	out.y = 0.0
+	if out.length_squared() > 0.0001:
+		var n := out.normalized()
+		var v := player.velocity
+		var along := v.dot(n)
+		if along > 0.0:
+			player.velocity = v - n * along
+
 func _update_cracking(delta: float) -> void:
-	var f := _t / CRACK_TIME
-	_add_shake(0.25 + 0.4 * f)
+	var f := clampf(_t / maxf(rumble_duration, 0.1), 0.0, 1.0)
+	_add_shake(0.25 + 0.55 * f)
 	# The weak slabs judder and settle a little more each beat.
 	_slab_root.position = Vector3(randf_range(-1.0, 1.0) * 0.012 * f, -0.05 * f + randf_range(-0.01, 0.01), randf_range(-1.0, 1.0) * 0.012 * f)
 	var beat := int(_t * 3.0) != int((_t - delta) * 3.0)
@@ -205,7 +241,14 @@ func _update_cracking(delta: float) -> void:
 			var d: CPUParticles3D = _crack_dust.pop_back()
 			d.restart()
 			d.emitting = true
-	if _t >= CRACK_TIME:
+		_chips(at, int(6 + 10 * f))
+	# Heavy stone cracks, closer together as it gets worse.
+	if int(_t * (1.5 + 3.0 * f)) != int((_t - delta) * (1.5 + 3.0 * f)):
+		var at2 := Vector3(HOLE.get_center().x + randf_range(-3.5, 3.5), 0.0, HOLE.get_center().y + randf_range(-5.0, 5.0))
+		_sfx_accent("stone_echo", at2, 1.0 + 5.0 * f)
+		_sfx_accent("groan", at2, -2.0 + 6.0 * f)
+		_dust(at2 + Vector3(0.0, 0.02, 0.0), 10, 0.5, 1.6, 0.7, Color(0.62, 0.58, 0.52, 0.35), 0.8)
+	if _t >= rumble_duration:
 		_collapse()
 
 func _collapse() -> void:
@@ -218,6 +261,7 @@ func _collapse() -> void:
 	_drop_slabs()
 	_add_shake(1.0)
 	car.call("_set_prompt", "")
+	_start_fall_watch()
 	var c := Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y)
 	_sfx_accent("debris", c, 8.0)
 	_sfx_accent("stone_echo", c, 6.0)
@@ -342,10 +386,43 @@ func _update_pieces(delta: float) -> void:
 	if not any_left:
 		_pieces.clear()
 
+## The fall lasts fall_watch_duration: Space Nomad's gravity is eased down for the drop so it can be watched, and the camera pulls
+## back. Both go back to normal on landing.
+func _start_fall_watch() -> void:
+	var player := car.get("player") as Node3D
+	if player == null:
+		return
+	if fall_watch_duration > 0.0 and "gravity" in player:
+		var g := float(player.get("gravity"))
+		var drop := absf(canal.fy) * _s()
+		var want := 2.0 * drop / (fall_watch_duration * fall_watch_duration)
+		if want < g:
+			_player_gravity = g
+			player.set("gravity", want)
+	_spring = player.get_node_or_null("CameraPivot/SpringArm3D") as SpringArm3D
+	if _spring != null and fall_camera_pullback > 1.0:
+		_spring_len = _spring.spring_length
+		create_tween().tween_property(_spring, "spring_length", _spring_len * fall_camera_pullback, minf(0.6, fall_watch_duration * 0.4))
+
+func _end_fall_watch(player: Node3D) -> void:
+	if _player_gravity > 0.0:
+		player.set("gravity", _player_gravity)
+		_player_gravity = -1.0
+	if _spring != null and is_instance_valid(_spring) and _spring_len > 0.0:
+		create_tween().tween_property(_spring, "spring_length", _spring_len, 0.8).set_trans(Tween.TRANS_SINE)
+
+func _exit_tree() -> void:
+	if car == null or not is_instance_valid(car) or _player_gravity <= 0.0:
+		return
+	var player := car.get("player") as Node3D
+	if player != null:
+		player.set("gravity", _player_gravity)
+
 ## Space Nomad hits the canal floor: the dark closes in, torchlight and the shaft of daylight take over.
 func _on_player_landed(player: Node3D) -> void:
 	phase = Phase.LANDED
 	_t = 0.0
+	_end_fall_watch(player)
 	_add_shake(0.7)
 	_dust(hall.to_local(player.global_position), 60, 1.2, 3.0, 2.0, Color(0.58, 0.55, 0.5, 0.5), 1.6)
 	car.call("_set_prompt", "SOMETHING MOVES ABOVE THE VAULT")
@@ -376,7 +453,10 @@ func _drop_demon(player: Node3D) -> void:
 	var land := Vector3(HOLE.get_center().x, canal.fy, land_z)
 	if Vector2(land.x - pp.x, land.z - pp.z).length() < 4.0:
 		land.z = clampf(pp.z + (-5.0 if pp.z > HOLE.get_center().y else 5.0), Canal.CZ_N + 3.0, Canal.CZ_S - 3.0)
-	boss.call("drop_in", _hp(Vector3(land.x, 5.0, land.z)), _hp(land))
+	# Swoops in from high above the courtyard, down through the shaft (the start stays over the hole, so the whole path does).
+	var from := Vector3(clampf(land.x + (3.0 if pp.x < land.x else -3.0), HOLE.position.x + 1.0, HOLE.end.x - 1.0), 16.0,
+		clampf(land.z + (5.0 if land.z > pp.z else -5.0), HOLE.position.y + 1.0, HOLE.end.y - 1.0))
+	boss.call("drop_in", _hp(from), _hp(land))
 	BossMusic.play()
 	car.call("_show_banner", CheatState.display_name(BOSS_NAME))
 	car.call("_set_prompt", "IT COMES DOWN THROUGH THE VAULT")
@@ -394,7 +474,9 @@ func _on_boss_attack_started(attack: String) -> void:
 	var tip := "ROLL CLEAR"
 	match attack:
 		"GREATAXE CLEAVE":
-			tip = "LEAVE THE CIRCLE // JUMP THE SHOCKWAVE"
+			tip = "STEP OUT OF THE CHOP // JUMP THE SHOCKWAVE"
+		"SKY DIVE":
+			tip = "HE DIVES IN %d S // JUMP AS HE LANDS" % int(round(float(boss.get("sky_duration"))))
 		"WINGED LUNGE":
 			tip = "SPRINT OR ROLL OUT OF THE LANE"
 		"DEMON SWEEP":
@@ -405,10 +487,16 @@ func _on_boss_attack_started(attack: String) -> void:
 		car.call("_set_prompt", "%s // %s" % [attack, tip])
 
 func _on_boss_hit_player(src: Node3D, damage: float) -> void:
+	_apply_hit(src, damage * Elements.get_multiplier(str(src.get("enemy_element")), Elements.starting_weapon_element))
+
+## The sky-dive slam: its flat damage (demon_dive_slam_damage), as set.
+func _on_boss_slam_hit(src: Node3D, damage: float) -> void:
+	_apply_hit(src, damage)
+
+func _apply_hit(src: Node3D, dmg: float) -> void:
 	var player := car.get("player") as CharacterBody3D
 	if bool(car.get("is_exiting")) or player == null or PlayerHealth.is_dead:
 		return
-	var dmg := damage * Elements.get_multiplier(str(src.get("enemy_element")), Elements.starting_weapon_element)
 	if not PlayerHealth.damage(dmg):
 		return
 	car.call("_show_banner", "HIT // -%d HP" % int(round(dmg)))
@@ -506,6 +594,34 @@ func _dust(at: Vector3, n: int, radius: float, speed: float, size: float, col: C
 	p.emitting = true
 	get_tree().create_timer(life + 4.0).timeout.connect(p.queue_free)
 	return p
+
+## Stone chips kicked up from the slab joints while the floor rumbles (hall metres).
+func _chips(at: Vector3, n: int) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.9
+	p.amount = maxi(n, 1)
+	p.lifetime = 1.1
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(1.2, 0.02, 1.2)
+	p.direction = Vector3.UP
+	p.spread = 35.0
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 4.0
+	p.gravity = Vector3(0.0, -14.0, 0.0)
+	p.angular_velocity_min = -360.0
+	p.angular_velocity_max = 360.0
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.4
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.07, 0.045, 0.06)
+	bm.material = M.get_mat(M.RUBBLE)
+	p.mesh = bm
+	p.position = at + Vector3(0.0, 0.03, 0.0)
+	hall.add_child(p)
+	p.emitting = true
+	get_tree().create_timer(3.0).timeout.connect(p.queue_free)
 
 func _sfx_accent(name: String, hall_pos: Vector3, db: float) -> void:
 	var mgr := get_node_or_null("/root/RoomCharacterSfxManager")

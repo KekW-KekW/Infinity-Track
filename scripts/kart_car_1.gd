@@ -1,13 +1,15 @@
 extends "res://scripts/car_base.gd"
 ## Kart Car (kart_car_1) -- an ORIGINAL go-kart circuit at dusk: seven bends, a chicane, a tunnel and a long start straight, with the Space
-## Nomad racing eight rivals for `laps_to_win` laps. Element: Fire. No real racing series' names or logos.
+## Nomad racing seven rivals (eight karts on the grid) for `laps_to_win` laps. Element: Fire. No real racing series' names or logos.
 ## Flow: the Nomad sits in a kart on the last grid slot (normal movement is switched off while driving), five red lamps count down, then the
 ## race runs. When the Nomad crosses the line for the last time, Data Chips are paid for the place, the EXIT unlocks, the results show and the
-## Nomad climbs out in the pit lane, a short walk from the EXIT gate. Every place finishes the car; a better place pays more.
-## Drive: W / Up = gas, S / Down = brake, A D / Left Right = steer, SHIFT = boost (spends OVER CHARGE).
+## Nomad climbs out in the pit lane, a short walk from the EXIT gate. Every place finishes the car; only the podium pays (60 / 40 / 20).
+## Drive: W / Up = gas, S / Down = brake (then reverse), A D / Left Right = steer, SHIFT = boost (spends OVER CHARGE).
+## NO TRACK ASSIST: the Nomad's kart is steered freely. A / D turn the kart itself, nothing follows the bends for you; miss one and the kart
+## runs into the barrier. While the Nomad leads the race every rival drives at `rival_first_place_speed_mult` times its pace.
 ## Files: kart_track.gd (the lap), kart_world.gd + kart_props.gd (the circuit), kart_models.gd (karts and drivers), kart_materials.gd.
-## The karts are kinematic: they live in track coordinates (s along the lap, d across it), so nobody can leave the road or get stuck, and a
-## race plays out the same headless; see `autopilot_player`.
+## The karts are kinematic and live in track coordinates (s along the lap, d across it). The rivals follow the road; the Nomad's kart keeps
+## its own world heading (`Racer.hd`) and is only held in by the barriers. A race plays out the same headless; see the Testing exports.
 
 enum Phase { COUNTDOWN, RACING, RESULT, ON_FOOT }
 
@@ -20,7 +22,15 @@ const KART_WIDTH := 1.75
 const ROAD_LIMIT := 7.1 # furthest a kart's centre gets from the middle of the road
 const CHECKPOINTS := 12
 ## Things on the road to steer around: [s, d, kind]. Tyre bales cost speed, oil takes the steering away for a moment.
+## These six are the base set; `obstacle_count_multiplier` adds more in the widest gaps between them (see _plan_hazards).
 const HAZARDS := [[168.0, -4.6, "bale"], [268.0, 4.9, "bale"], [342.0, -5.2, "oil"], [412.0, 4.6, "bale"], [514.0, 4.4, "oil"], [628.0, 5.0, "bale"]]
+
+## Where extra obstacles sit across the road and what they are, taken in turn.
+const EXTRA_HAZARD_D := [-2.6, 4.8, 2.4, -5.0, 5.1, -3.4, 3.0, -4.6]
+const EXTRA_HAZARD_KIND := ["bale", "oil", "bale"]
+## No obstacles this close after / before the start line (the grid, and where finished karts park).
+const HAZARD_CLEAR_AFTER_START := 110.0
+const HAZARD_CLEAR_BEFORE_START := 45.0
 
 class Racer:
 	var rig: KartModels.Rig
@@ -52,10 +62,13 @@ class Racer:
 	var finish_time: float = 0.0
 	var park_s: float = 0.0
 	var park_d: float = 0.0
+	var hd: Vector2 = Vector2.ZERO # which way the kart points in the world (x, z); the Nomad steers this directly
+	var along: float = 1.0    # share of the speed that runs down the road (1 = pointing straight along it, below 0 = facing backwards)
+	var steer_in: float = 0.0 # the Nomad's steering wheel, eased
 
 @export_group("Kart Race")
-## Rivals on the grid beside the Space Nomad.
-@export_range(1, 8) var opponent_racer_count: int = 8
+## Rivals on the grid beside the Space Nomad (7 = eight karts in the race).
+@export_range(1, 8) var opponent_racer_count: int = 7
 ## Top speed (m/s) on the straights without boost, for the Nomad and the rivals.
 @export var kart_base_speed: float = 34.0
 ## Top speed (m/s) while boosting.
@@ -63,16 +76,40 @@ class Racer:
 ## +/- fraction of random pace per rival, re-rolled every race (0 = all equally quick).
 @export_range(0.0, 0.3, 0.005) var rival_skill_variance: float = 0.05
 @export_range(1, 12) var laps_to_win: int = 3
-## Data Chips for 1st place. 2nd gets two thirds, 3rd a little under half, everyone else who finishes a sixth.
-@export var kart_winner_chip_reward: int = 12
+## Data Chips ("credits") paid for the Nomad's finishing place.
+@export var kart_first_place_chips: int = 60
+@export var kart_second_place_chips: int = 40
+@export var kart_third_place_chips: int = 20
+## 4th place and lower.
+@export var kart_other_place_chips: int = 0
+@export_group("Obstacles")
+## 1 = the six base obstacles, 2 = twice as many (twelve), 0 = a clear road.
+@export_range(0.0, 4.0, 0.25) var obstacle_count_multiplier: float = 2.0
+## Speed a kart keeps after running into a tyre bale (0.62 = loses 38%).
+@export_range(0.1, 1.0, 0.01) var bale_speed_keep: float = 0.62
+## Seconds an oil slick takes the steering away.
+@export var oil_spin_seconds: float = 0.7
 @export_group("Driving")
 @export var player_accel: float = 17.0
 @export var player_brake: float = 36.0
 @export var player_coast_drag: float = 5.0
-## Sideways speed (m/s) at full steering.
-@export var player_steer_speed: float = 9.5
-## OVER CHARGE used per second of boost.
+## Fastest the kart can turn (radians per second), reached from `player_turn_full_speed` m/s up.
+@export var player_turn_rate: float = 2.3
+@export var player_turn_full_speed: float = 7.0
+## Tyre grip (m/s2 sideways): the faster the kart goes, the wider the tightest turn it can make. Banked bends add grip.
+@export var player_grip: float = 14.0
+## How quickly the steering follows A / D (1 / seconds to full lock).
+@export var player_steer_response: float = 7.0
+## Speed lost per second in a turn taken at the limit of the tyres.
+@export var player_corner_scrub: float = 3.5
+## Top speed in reverse (hold S / Down when stopped).
+@export var player_reverse_speed: float = 8.0
+## Radians per second a scraped barrier turns the kart's nose back along the road. 0 = no help at all (track assist off).
+@export var wall_glance_turn: float = 0.0
+## OVER CHARGE used per second of boost, before `boost_overcharge_cost_mult`.
 @export var boost_drain_rate: float = 28.0
+## Multiplies the OVER CHARGE cost of boosting (3 = boost uses three times as much).
+@export var boost_overcharge_cost_mult: float = 3.0
 ## Speed lost per second while scraping a barrier.
 @export var wall_scrub: float = 16.0
 @export_group("Rivals")
@@ -81,6 +118,10 @@ class Racer:
 @export_range(0.0, 0.4, 0.01) var rubber_band: float = 0.08
 ## Gap (m) at which the full rubber band applies.
 @export var rubber_band_gap: float = 90.0
+## Pace of every rival for as long as the Space Nomad is in 1st place (2 = double speed). Back to normal the moment the Nomad is passed.
+@export var rival_first_place_speed_mult: float = 2.0
+## How fast the rivals swing between normal and first-place pace (multiplier units per second).
+@export var rival_speed_change_rate: float = 4.0
 @export_group("Start / Result")
 @export var pre_countdown_delay: float = 1.5
 @export_range(1, 9) var countdown_seconds: int = 3
@@ -95,9 +136,13 @@ class Racer:
 ## Strength of the drawn ink outlines (0 = off).
 @export_range(0.0, 1.0, 0.05) var ink_outline_strength: float = 0.8
 @export_group("Testing")
-## When true the player's kart is driven by the AI (headless tests); player_autopilot_speed_scale multiplies its pace.
+## When true the player's kart is driven by the AI on rails (headless tests); player_autopilot_speed_scale multiplies its pace.
 @export var autopilot_player: bool = false
 @export var player_autopilot_speed_scale: float = 1.0
+## When true a test driver works the Nomad's real controls (gas, brake, free steering) instead of the keyboard.
+@export var test_driver: bool = false
+## Fraction of the rivals' cornering speed the test driver aims for.
+@export var test_driver_pace: float = 1.0
 
 var phase: Phase = Phase.COUNTDOWN
 var track: KartTrack
@@ -131,6 +176,10 @@ var _cheer: float = 0.2
 var _shown_place: int = 0
 var _tower_t: float = 0.0
 var _leaving: bool = false
+var hazards: Array = []      # [s, d, kind] actually on the road this race
+var rival_rush: float = 1.0  # current pace multiplier of the rivals (rival_first_place_speed_mult while the Nomad leads)
+var _cam_dir := Vector2.ZERO
+var _wrong_way: bool = false
 
 func _init() -> void:
 	car_element = "Fire"
@@ -143,12 +192,13 @@ func _init_theme() -> void:
 	hit_text_color = Color(1.0, 0.8, 0.3)
 	has_ceiling = false
 	track = KartTrack.new()
+	_plan_hazards()
 
 func _start_prompt() -> String:
 	return "W GAS // S BRAKE // A D STEER // SHIFT BOOST"
 
 func _counter_text() -> String:
-	return "EXIT LOCKED // FINISH THE RACE"
+	return _helper("EXIT LOCKED // FINISH THE RACE", "EXIT LOCKED")
 
 # ---------------------------------------------------------------- world
 
@@ -169,8 +219,31 @@ func _build_world() -> void:
 	circuit.build()
 	_build_hazards()
 
+## The base obstacles first, then extras dropped one at a time into the middle of the widest empty stretch of road.
+func _plan_hazards() -> void:
+	hazards.clear()
+	var want := int(round(HAZARDS.size() * obstacle_count_multiplier))
+	for k in mini(want, HAZARDS.size()):
+		hazards.append((HAZARDS[k] as Array).duplicate())
+	var extra := 0
+	while hazards.size() < want:
+		var marks: Array[float] = [HAZARD_CLEAR_AFTER_START, track.length - HAZARD_CLEAR_BEFORE_START]
+		for h: Array in hazards:
+			marks.append(float(h[0]))
+		marks.sort()
+		var at := 0.0
+		var widest := 0.0
+		for k in marks.size() - 1:
+			if marks[k + 1] - marks[k] > widest:
+				widest = marks[k + 1] - marks[k]
+				at = (marks[k] + marks[k + 1]) * 0.5
+		if widest < 24.0:
+			break # the road is full
+		hazards.append([at, EXTRA_HAZARD_D[extra % EXTRA_HAZARD_D.size()], EXTRA_HAZARD_KIND[extra % EXTRA_HAZARD_KIND.size()]])
+		extra += 1
+
 func _build_hazards() -> void:
-	for h: Array in HAZARDS:
+	for h: Array in hazards:
 		if h[2] == "bale":
 			var p := KartWorld.Props.new(KartWorld.Kit.new(int(h[0])))
 			for q: Vector2 in [Vector2(-0.36, 0.2), Vector2(0.36, 0.2), Vector2(0.0, -0.42)]:
@@ -401,6 +474,12 @@ func _start_race() -> void:
 		r.checkpoint = 0
 		r.lap_start = 0.0
 		r.best_lap = 0.0
+		r.hd = track.forward(r.s)
+		r.along = 1.0
+		r.steer_in = 0.0
+		r.spin = 0.0
+	rival_rush = 1.0
+	_wrong_way = false
 	order = grid.duplicate()
 	_shown_place = grid.size()
 	for l in [lap_label, pos_label, of_label]:
@@ -425,6 +504,7 @@ func _process_car(delta: float) -> void:
 					countdown_label.visible = false
 					_set_prompt("")
 			_run_race(dt)
+			_check_wrong_way()
 		Phase.RESULT:
 			race_time += dt
 			result_age += dt
@@ -451,6 +531,13 @@ func _process_car(delta: float) -> void:
 			names.append(r.racer_name)
 			cols.append((r.style.glow as Color).lightened(0.2))
 		circuit.set_tower(names, cols)
+
+func _check_wrong_way() -> void:
+	var wrong := _free(player_racer) and player_racer.along < -0.3 and absf(player_racer.speed) > 2.0
+	if wrong == _wrong_way or go_left > 0.0:
+		return
+	_wrong_way = wrong
+	_set_key_prompt("WRONG WAY" if wrong else "")
 
 func _tick_countdown(dt: float) -> void:
 	if pre_delay_left > 0.0:
@@ -480,13 +567,39 @@ func _run_race(dt: float) -> void:
 		_step_race(h)
 		left -= h
 
+## True while this kart is steered freely (the Nomad, racing, not on the rails autopilot).
+func _free(r: Racer) -> bool:
+	return r != null and r.is_player and not r.finished and not autopilot_player
+
+## Speed down the road, whichever way the kart points.
+func _road_speed(r: Racer) -> float:
+	return r.speed * r.along
+
+## Speed across the road (+ = left).
+func _side_speed(r: Racer) -> float:
+	if _free(r):
+		var f := track.forward(r.s)
+		return r.lat_vel + r.speed * r.hd.dot(Vector2(f.y, -f.x))
+	return r.lat_vel
+
 func _step_race(h: float) -> void:
+	# The rivals double their pace for as long as the Nomad holds 1st place.
+	var leading := phase == Phase.RACING and not player_racer.finished and not order.is_empty() and order[0] == player_racer and player_racer.s > 0.0
+	rival_rush = move_toward(rival_rush, maxf(rival_first_place_speed_mult, 0.1) if leading else 1.0, rival_speed_change_rate * h)
 	for r in racers:
 		var v0 := r.speed
 		if r.finished:
+			if r.is_player and r.along != 1.0: # the flag is out: the kart rolls on along the road by itself
+				var f := track.forward(r.s)
+				r.lat_vel += r.speed * r.hd.dot(Vector2(f.y, -f.x))
+				r.speed *= maxf(r.along, 0.0)
+				r.along = 1.0
 			_cool_down(r, h)
 		elif r.is_player and not autopilot_player:
-			_player_control(r, h)
+			if test_driver:
+				_test_drive(r, h)
+			else:
+				_player_control(r, h)
 		else:
 			_ai_control(r, h)
 		_advance(r, h)
@@ -543,35 +656,61 @@ func _player_control(r: Racer, h: float) -> void:
 	var right := Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
 	_drive_player(r, h, gas, brake, (1.0 if left else 0.0) - (1.0 if right else 0.0), Input.is_key_pressed(KEY_SHIFT))
 
-## The Nomad's kart: speed, steering, and the pull to the outside when a bend is taken too fast.
+## The Nomad's kart, steered freely: A / D turn the kart itself (`hd`), W / S work the speed. Nothing here looks at where the road goes.
 func _drive_player(r: Racer, h: float, gas: bool, brake: bool, steer: float, boost: bool) -> void:
 	r.boosting = boost and gas and not brake and r.speed > 4.0 and r.spin <= 0.0 and PlayerOvercharge.can_boost()
 	if r.boosting:
-		PlayerOvercharge.drain(boost_drain_rate * h)
+		PlayerOvercharge.drain(boost_drain_rate * boost_overcharge_cost_mult * h)
 	var top := kart_boost_speed if r.boosting else kart_base_speed
 	if brake:
-		r.speed = move_toward(r.speed, 0.0, player_brake * h)
+		if r.speed > 0.3:
+			r.speed = move_toward(r.speed, 0.0, player_brake * h)
+		else: # stopped: back up
+			r.speed = move_toward(r.speed, -player_reverse_speed, player_accel * 0.6 * h)
 	elif gas:
-		if r.speed < top:
+		if r.speed < 0.0:
+			r.speed = move_toward(r.speed, 0.0, player_brake * h)
+		elif r.speed < top:
 			r.speed = minf(r.speed + _thrust(player_accel, r.speed, top, r.boosting) * h, top)
 		else:
 			r.speed = move_toward(r.speed, top, 9.0 * h)
 	else:
 		r.speed = move_toward(r.speed, 0.0, player_coast_drag * h)
-	var load_ := _corner_load(r, 15.0)
-	var out := -signf(track.curvature(r.s))
-	var drift := out * (2.6 * minf(load_, 1.0) + 8.0 * maxf(load_ - 1.0, 0.0))
-	if load_ > 1.0:
-		r.speed = maxf(r.speed - 13.0 * minf(load_ - 1.0, 1.2) * h, 0.0)
-	if r.spin > 0.0:
+	# Steering: full lock turns the kart at player_turn_rate, or as tight as the tyres hold at this speed.
+	r.steer_in = move_toward(r.steer_in, clampf(steer, -1.0, 1.0), player_steer_response * h)
+	var v := absf(r.speed)
+	var grip := player_grip * (1.0 + 2.0 * absf(track.bank_at(r.s)))
+	var by_grip := grip / maxf(v, 0.1)
+	var rate := r.steer_in * minf(player_turn_rate * clampf(v / maxf(player_turn_full_speed, 0.1), 0.0, 1.0), by_grip)
+	var load_ := absf(rate) * v / grip # 1 = the tyres are at their limit
+	if r.speed < 0.0:
+		rate = -rate
+	if load_ > 0.5 and r.speed > 0.0:
+		r.speed = maxf(r.speed - player_corner_scrub * load_ * load_ * h, 0.0)
+	if r.spin > 0.0: # on oil: the wheel barely answers and the tail swings
 		r.spin -= h
-		steer *= 0.25
-		drift += sin(race_time * 9.0) * 2.5
-	var authority := clampf(r.speed / 9.0, 0.0, 1.0)
-	r.lat_vel = move_toward(r.lat_vel, steer * player_steer_speed * authority + drift * authority, 46.0 * h)
-	r.steer = steer
-	r.slip = maxf(clampf(load_ - 0.85, 0.0, 1.0) * 1.6, 1.0 if r.spin > 0.0 else 0.0)
+		rate = rate * 0.25 + sin(race_time * 9.0) * 1.3 * clampf(v / 12.0, 0.0, 1.0)
+	r.hd = r.hd.rotated(-rate * h).normalized() # + = left, and left is a negative turn in (x, z)
+	r.along = r.hd.dot(track.forward(r.s))
+	r.lat_vel = move_toward(r.lat_vel, 0.0, 14.0 * h) # knocks from karts, bales and barriers die away
+	r.steer = r.steer_in
+	r.slip = maxf(clampf((load_ - 0.82) / 0.18, 0.0, 1.0) * clampf((v - 12.0) / 8.0, 0.0, 1.0) * 1.4, 1.0 if r.spin > 0.0 else 0.0)
 	r.look = 0.0
+
+## Test driver: works the same controls a person would (gas, brake, steering wheel), aiming at the racing line a little way ahead.
+func _test_drive(r: Racer, h: float) -> void:
+	var ahead := r.s + 7.0 + maxf(r.speed, 0.0) * 0.45
+	var lane := clampf(track.line_at(ahead), -5.0, 5.0)
+	for z: Array in hazards: # steer round what is on the road
+		var g := fposmod(float(z[0]) - r.s, track.length)
+		if g < 12.0 + r.speed * 0.8 and absf(lane - float(z[1])) < 2.6:
+			lane = float(z[1]) + (2.9 if float(z[1]) < 0.0 else -2.9)
+	var aim := track.point(ahead, lane)
+	var here := track.point(r.s, r.d)
+	var to := Vector2(aim.x - here.x, aim.z - here.z).normalized()
+	var turn := -r.hd.angle_to(to) # + = the aim point is to the left
+	var limit := track.limit_at(r.s + r.speed * 0.05) * test_driver_pace
+	_drive_player(r, h, r.speed < limit, r.speed > limit + 1.5, clampf(turn * 3.2, -1.0, 1.0), false)
 
 func _thrust(power: float, v: float, top: float, boosted: bool) -> float:
 	return power * (1.5 if boosted else 1.0) * clampf(1.15 - 0.85 * v / maxf(top, 1.0), 0.15, 1.0)
@@ -587,6 +726,7 @@ func _ai_control(r: Racer, h: float) -> void:
 		var gap := player_racer.s - r.s # + = the Nomad is ahead
 		if not player_racer.finished:
 			pace *= 1.0 + rubber_band * clampf(gap / maxf(rubber_band_gap, 1.0), -1.0, 1.0)
+		pace *= rival_rush # double speed while the Nomad leads
 	var here := r.s + r.speed * 0.05
 	var corner := track.limit_at(here) * (0.945 + 0.05 * nerve) * pace
 	# Boost: on the way out of bends and down the straights, when there is somebody to catch or a place to hold.
@@ -617,7 +757,7 @@ func _ai_control(r: Racer, h: float) -> void:
 	if ahead != null:
 		var room := ahead.s - r.s
 		room = fposmod(room, track.length) - KART_LENGTH
-		want = minf(want, ahead.speed + maxf(room - 0.6, -0.5) * 2.2)
+		want = minf(want, maxf(_road_speed(ahead), 0.0) + maxf(room - 0.6, -0.5) * 2.2)
 	if r.hit_t > 0.0:
 		r.hit_t -= h
 	if r.spin > 0.0:
@@ -626,7 +766,7 @@ func _ai_control(r: Racer, h: float) -> void:
 	if want > r.speed:
 		r.speed = minf(r.speed + _thrust(rival_accel * pace, r.speed, maxf(top, r.speed + 1.0), r.boosting) * h, want)
 	else:
-		r.speed = move_toward(r.speed, want, (22.0 + 6.0 * nerve) * h)
+		r.speed = move_toward(r.speed, want, (22.0 + 6.0 * nerve) * maxf(pace * pace, 1.0) * h)
 	var reach := clampf(r.speed / 9.0, 0.0, 1.0)
 	var target_vel := clampf((r.lane - r.d) * 2.6, -7.5, 7.5) * reach
 	if r.spin > 0.0:
@@ -635,7 +775,7 @@ func _ai_control(r: Racer, h: float) -> void:
 	r.lat_vel = move_toward(r.lat_vel, target_vel, 30.0 * h)
 	var turn := track.curvature(r.s) * 14.0 + (r.lat_vel - old) / h * 0.012 + r.lat_vel * 0.05
 	r.steer = lerpf(r.steer, clampf(turn, -1.0, 1.0), 1.0 - exp(-9.0 * h))
-	r.slip = maxf(clampf(_corner_load(r, 12.0) - 1.12, 0.0, 1.0) * 1.5, 1.0 if r.spin > 0.0 else 0.0)
+	r.slip = maxf(clampf(_corner_load(r, 12.0 * maxf(pace * pace, 1.0)) - 1.12, 0.0, 1.0) * 1.5, 1.0 if r.spin > 0.0 else 0.0)
 	# Glance at whoever is alongside.
 	var side := 0.0
 	for o in racers:
@@ -668,7 +808,7 @@ func _blocker(r: Racer) -> Racer:
 		if o == r:
 			continue
 		var g := _gap(r, o)
-		if g > 0.0 and g < bg and absf(o.d - r.d) < KART_WIDTH + 0.1 and o.speed < r.speed + 2.0:
+		if g > 0.0 and g < bg and absf(o.d - r.d) < KART_WIDTH + 0.1 and _road_speed(o) < r.speed + 2.0:
 			bg = g
 			best = o
 	return best
@@ -689,7 +829,7 @@ func _pick_lane(r: Racer) -> float:
 			if o == r:
 				continue
 			var g := _gap(r, o)
-			var close := r.speed - o.speed
+			var close := r.speed - _road_speed(o)
 			var apart := absf(lane - o.d)
 			if g > 0.0 and g < 10.0 + maxf(close, 0.0) * 1.6 + r.speed * 0.25:
 				if apart < KART_WIDTH + 0.45:
@@ -699,7 +839,7 @@ func _pick_lane(r: Racer) -> float:
 					cost += 14.0
 				elif signf(lane - o.d) != signf(r.d - o.d):
 					cost += 22.0
-		for z: Array in HAZARDS:
+		for z: Array in hazards:
 			var g := fposmod(float(z[0]) - r.s, track.length)
 			if g < 30.0 + r.speed * 0.5 and absf(lane - float(z[1])) < 2.3:
 				cost += 16.0 * (1.0 - absf(lane - float(z[1])) / 3.4)
@@ -725,38 +865,50 @@ func _cool_down(r: Racer, h: float) -> void:
 	r.slip = 0.0
 
 func _advance(r: Racer, h: float) -> void:
-	r.d += r.lat_vel * h
+	var free := _free(r)
+	var side_v := _side_speed(r)
+	r.d += side_v * h
 	if absf(r.d) > ROAD_LIMIT:
 		var side := signf(r.d)
 		r.d = ROAD_LIMIT * side
-		if r.lat_vel * side > 0.0:
-			var push := absf(r.lat_vel)
-			r.speed = maxf(r.speed - wall_scrub * clampf(push / 5.0, 0.35, 1.5) * h, minf(r.speed, 7.0))
+		if side_v * side > 0.0:
+			var push := absf(side_v)
+			# Scraping costs speed; a kart driven nose-first into the barrier stops against it.
+			var floor_v := minf(r.speed, 7.0 * (maxf(r.along, 0.0) if free else 1.0))
+			if r.speed > 0.0:
+				r.speed = maxf(r.speed - wall_scrub * clampf(push / 5.0, 0.35, 1.5) * h, floor_v)
+			else:
+				r.speed = move_toward(r.speed, 0.0, wall_scrub * h)
 			if push > 6.0 and r.hit_t <= 0.0: # a real knock bounces the kart back
 				r.lat_vel = -side * 3.0
 				r.speed *= 0.92
 				r.hit_t = 0.4
-			else:
+			elif r.lat_vel * side > 0.0:
 				r.lat_vel = 0.0
+			if free and wall_glance_turn > 0.0:
+				var f := track.forward(r.s)
+				r.hd = r.hd.rotated(clampf(r.hd.angle_to(f), -wall_glance_turn * h, wall_glance_turn * h)).normalized()
 	if r.is_player and r.hit_t > 0.0:
 		r.hit_t -= h
 	# Inside of a bend = shorter way round.
 	var rate := 1.0 / clampf(1.0 - track.curvature(r.s) * r.d, 0.6, 1.5)
 	var s0 := r.s
-	r.s += r.speed * rate * h
-	for z: Array in HAZARDS:
+	r.s += _road_speed(r) * rate * h
+	if free:
+		r.along = r.hd.dot(track.forward(r.s))
+	for z: Array in hazards:
 		var zs: float = z[0]
 		var a := fposmod(s0 - zs + 60.0, track.length) - 60.0
 		var b := fposmod(r.s - zs + 60.0, track.length) - 60.0
 		if z[2] == "oil":
-			if b > -2.2 and b < 2.2 and absf(r.d - float(z[1])) < 1.7 and r.spin <= 0.0 and r.speed > 10.0:
-				r.spin = 0.7
+			if b > -2.2 and b < 2.2 and absf(r.d - float(z[1])) < 1.7 and r.spin <= 0.0 and absf(r.speed) > 10.0:
+				r.spin = oil_spin_seconds
 				r.boosting = false
 		elif a < -1.9 and b >= -1.9 or (b > -1.9 and b < 1.6):
 			var off := r.d - float(z[1])
 			if absf(off) < KART_WIDTH * 0.5 + 0.75:
 				if a < -1.9:
-					r.speed *= 0.62
+					r.speed *= bale_speed_keep
 					r.hit_t = 0.4
 				r.lat_vel = (1.0 if off >= 0.0 else -1.0) * 6.0
 
@@ -774,16 +926,21 @@ func _resolve_contacts() -> void:
 			if os / KART_LENGTH < ox / KART_WIDTH: # nose to tail: the one behind gives way, the one in front gets a nudge
 				var front := b if g > 0.0 else a
 				var rear := a if g > 0.0 else b
-				var dv := rear.speed - front.speed
+				var front_v := _road_speed(front)
+				var dv := _road_speed(rear) - front_v
 				rear.s -= os
 				if dv > 0.0:
-					rear.speed = maxf(front.speed - 0.4, 0.0)
-					front.speed += minf(dv * 0.25, 2.0)
+					if rear.along >= 0.999:
+						rear.speed = maxf(front_v - 0.4, 0.0)
+					elif rear.along > 0.2: # the Nomad at an angle: only the part of the speed that runs into the kart ahead is lost
+						rear.speed = minf(rear.speed, maxf(front_v - 0.4, 0.0) / rear.along)
+					if front.along > 0.2:
+						front.speed += minf(dv * 0.25, 2.0)
 			else: # wheel to wheel: both are pushed off their lane
 				var side := signf(x) if x != 0.0 else 1.0
 				a.d -= side * ox * 0.5
 				b.d += side * ox * 0.5
-				var rel := (a.lat_vel - b.lat_vel) * side
+				var rel := (_side_speed(a) - _side_speed(b)) * side
 				if rel > 0.0:
 					a.lat_vel -= side * rel * 0.75
 					b.lat_vel += side * rel * 0.75
@@ -808,24 +965,26 @@ static func ordinal(n: int) -> String:
 ## Data Chips for a finishing place.
 func chips_for_place(place: int) -> int:
 	match place:
-		1: return kart_winner_chip_reward
-		2: return maxi(int(round(kart_winner_chip_reward * 0.66)), 1)
-		3: return maxi(int(round(kart_winner_chip_reward * 0.42)), 1)
-	return maxi(int(round(kart_winner_chip_reward * 0.17)), 1)
+		1: return maxi(kart_first_place_chips, 0)
+		2: return maxi(kart_second_place_chips, 0)
+		3: return maxi(kart_third_place_chips, 0)
+	return maxi(kart_other_place_chips, 0)
 
 func _on_player_finished() -> void:
 	phase = Phase.RESULT
 	result_age = 0.0
 	final_place = place_of(player_racer)
 	chips_won = chips_for_place(final_place)
-	DataChips.add(chips_won)
+	if chips_won > 0:
+		DataChips.add(chips_won)
+	_wrong_way = false
 	_unlock_exit()
 	if banner_tween != null and banner_tween.is_valid():
 		banner_tween.kill()
 	banner_label.modulate.a = 0.0 # the results say it
 	countdown_label.visible = false
 	result_title.text = "%s PLACE%s" % [ordinal(final_place), " // YOU WIN" if final_place == 1 else (" // PODIUM" if final_place <= 3 else "")]
-	result_sub.text = "+%d DATA CHIPS // EXIT UNLOCKED" % chips_won
+	result_sub.text = ("+%d DATA CHIPS // EXIT UNLOCKED" % chips_won) if chips_won > 0 else "NO DATA CHIPS // EXIT UNLOCKED"
 	_fill_results()
 	result_root.modulate.a = 0.0
 	result_root.visible = true
@@ -852,6 +1011,16 @@ func _curb_list() -> Array:
 
 func _update_nodes(dt: float) -> void:
 	for r in racers:
+		if _free(r) and r.hd != Vector2.ZERO: # the Nomad's kart sits on the road but points wherever it has been steered
+			var up := track.normal(r.s)
+			var fwd := Vector3(r.hd.x, 0.0, r.hd.y)
+			var back := -(fwd - up * fwd.dot(up)).normalized()
+			var x := up.cross(back).normalized()
+			var free_xf := Transform3D(Basis(x, up, x.cross(up).normalized()), track.point(r.s, r.d, 0.012))
+			r.node.global_transform = free_xf.rotated_local(Vector3.UP, r.steer_in * clampf(r.slip, 0.0, 1.0) * 0.14)
+			if dt > 0.0:
+				r.rig.pose(dt, r.speed, r.steer, r.accel, 1.0 if r.boosting else 0.0, r.slip, on_curb(r), r.look, pulse_time)
+			continue
 		var xf := track.frame(r.s, r.d, 0.012)
 		var yaw := atan2(r.lat_vel, maxf(r.speed, 4.0)) * 0.75
 		if r.is_player and not r.finished:
@@ -859,19 +1028,24 @@ func _update_nodes(dt: float) -> void:
 		if r.spin > 0.0:
 			yaw += sin(race_time * 9.0) * 0.35
 		r.node.global_transform = xf.rotated_local(Vector3.UP, yaw)
+		if r.is_player: # on rails (autopilot, or rolling to a stop after the flag): the heading follows the kart
+			var nose := -r.node.global_transform.basis.z
+			r.hd = Vector2(nose.x, nose.z).normalized()
 		if dt > 0.0:
 			r.rig.pose(dt, r.speed, r.steer + track.curvature(r.s) * (6.0 if r.is_player else 0.0), r.accel, 1.0 if r.boosting else 0.0, r.slip, on_curb(r), r.look, pulse_time)
 
 ## Where the chase camera wants to be: [position, look at, up].
 func _chase_target() -> Array:
 	var r := player_racer
-	var base := track.point(r.s, r.d * 0.94)
-	var turn := track.curvature(r.s + 9.0)
-	var f := track.forward(r.s - 1.0)
-	var dir := Vector3(f.x, 0.0, f.y).rotated(Vector3.UP, clampf(turn * 2.4, -0.12, 0.12))
+	var base := track.point(r.s, r.d)
+	# The camera sits behind the kart itself (its own heading), not behind the direction of the road.
+	var dir := Vector3(_cam_dir.x, 0.0, _cam_dir.y)
 	if phase == Phase.RESULT: # swing round to the front of the kart for the results
 		dir = dir.rotated(Vector3.UP, _cam_yaw)
-	var ahead := track.point(r.s + 7.0, r.d * 0.85) if phase != Phase.RESULT else base
+	var ahead := base + dir * 7.0
+	ahead.y = track.height(r.s + 7.0 * r.along, r.d)
+	if phase == Phase.RESULT:
+		ahead = base
 	var boost := clampf((r.speed - kart_base_speed) / maxf(kart_boost_speed - kart_base_speed, 1.0), 0.0, 1.0)
 	var pos := base - dir * (chase_distance + boost * 0.9) + Vector3.UP * chase_height
 	var up := Vector3.UP.lerp(track.normal(r.s), 0.45).normalized()
@@ -881,6 +1055,7 @@ func _snap_camera() -> void:
 	if chase_cam == null or player_racer == null or not chase_cam.is_inside_tree():
 		return
 	_cam_yaw = 0.0
+	_cam_dir = player_racer.hd if player_racer.hd != Vector2.ZERO else track.forward(player_racer.s)
 	var t := _chase_target()
 	_cam_pos = t[0]
 	_cam_look = t[1]
@@ -894,9 +1069,11 @@ func _update_camera(dt: float) -> void:
 		_cam_yaw = move_toward(_cam_yaw, 2.5, dt * 0.75)
 	# Follow in the kart's own frame: position trails a little sideways, never lengthways, so speed cannot leave the camera behind.
 	var r := player_racer
+	if r.hd != Vector2.ZERO:
+		_cam_dir = _cam_dir.slerp(r.hd, 1.0 - exp(-7.0 * dt)).normalized() if _cam_dir.dot(r.hd) > -0.999 else r.hd
 	var t := _chase_target()
 	var goal: Vector3 = t[0]
-	var move := Vector3(track.forward(r.s).x, 0.0, track.forward(r.s).y) * r.speed * dt
+	var move := Vector3(r.hd.x, 0.0, r.hd.y) * r.speed * dt
 	_cam_pos = (_cam_pos + move).lerp(goal, 1.0 - exp(-9.0 * dt))
 	_cam_look = (_cam_look + move).lerp(t[1], 1.0 - exp(-12.0 * dt))
 	if _cam_pos.distance_to(goal) > 12.0:

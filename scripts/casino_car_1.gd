@@ -125,7 +125,7 @@ func _start_prompt() -> String:
 	return "WALK TO THE BLACKJACK OR ROULETTE TABLE AND PRESS E // DATA CHIPS ONLY"
 
 func _counter_text() -> String:
-	return "EXIT LOCKED // PLAY ONE ROUND OR CASH OUT AT THE TABLE"
+	return _helper("EXIT LOCKED // PLAY ONE ROUND OR CASH OUT AT THE TABLE", "EXIT LOCKED")
 
 # ---------------------------------------------------------------- environment
 
@@ -330,7 +330,7 @@ func _process_tables() -> void:
 			_set_prompt(_start_prompt() if exit_locked else "WALK THROUGH THE EXIT DOORS")
 		else:
 			var gname := "BLACKJACK" if g == 1 else "ROULETTE"
-			_set_prompt("PRESS E TO PLAY %s // DATA CHIPS ONLY" % gname if exit_locked else "PRESS E TO PLAY %s AGAIN // OR WALK INTO THE EXIT" % gname)
+			_set_key_prompt("PRESS E TO PLAY %s" % gname)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:

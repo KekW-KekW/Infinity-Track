@@ -2,7 +2,7 @@ extends Node3D
 ## Reactor Boss Car (reactor_car_1).
 ## One boss (the Red Space Nomad) in a techno corridor (techno_surfaces.gd textures). Reach the car from the Ocean
 ## car's EXIT. Each boss attack deals exactly boss_attack_damage_fraction (1/5) of PlayerHealth max_health.
-## Defeating the boss drops boss_chip_reward_min..max Data Chips (both default 15), unlocks EXIT, and EXIT returns
+## Defeating the boss drops boss_chip_reward_min..max Data Chips (default 15..25), unlocks EXIT, and EXIT returns
 ## to the hub. Same laser light blade slash as the other cars (left click, or right click in click-to-move mode).
 ## Boss model: assets/enemies/redspaceman*.glb if present, otherwise the Space Nomad model tinted red.
 ##
@@ -17,6 +17,8 @@ const HealthHUDScript := preload("res://scripts/health_hud.gd")
 const TechnoSurfaces := preload("res://scripts/techno_surfaces.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
 const BossScript := preload("res://scripts/reactor_boss.gd")
+## Boss Moveset exports pushed into reactor_boss.gd by name.
+const BOSS_MOVESET_VARS := ["auto_bind_best_available_animations", "boss_tracking_turn_rate", "track_lock_lead", "show_attack_indicators", "bull_rush_chain_count", "bull_rush_retrack_delay", "bull_rush_overshoot", "bull_rush_steer", "slam_impact_radius", "shockwave_max_radius", "shockwave_speed", "rage_hp_threshold", "rage_slam_chain_count", "rage_recovery_multiplier", "rage_windup_multiplier", "rage_slams_always_chain", "leap_air_time", "leap_max_distance", "quick_laser_charge_time", "quick_laser_beam_time", "heavy_laser_charge_time", "heavy_laser_damage_multiplier", "heavy_laser_track_rate", "torso_laser_offset", "meteor_air_time", "meteor_lead", "burn_patch_radius", "burn_patch_time", "burn_tick", "burn_damage_multiplier", "saw_speed", "saw_max_distance", "saw_return_speed", "slag_glob_count", "slag_warning_time", "slag_spread", "slag_geyser_radius", "feint_hits", "feint_window", "feint_cooldown", "feint_dash_distance", "pulse_speed", "vacuum_time", "vacuum_pull_speed", "vacuum_range", "vacuum_heat_radius", "crossbeam_start_angle", "crossbeam_sweep_time", "crossbeam_safe_range"]
 const HiddenChest := preload("res://scripts/hidden_chest.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 
@@ -29,6 +31,10 @@ const SLASH_HALF_ANGLE_DEG := 70.0
 const CYAN := Color(0.22, 1.95, 2.35)
 const MAGENTA := Color(2.35, 0.32, 1.85)
 
+@export_group("Helper Text")
+## Objective / hint lines at the bottom of the screen. Off = hidden; only prompts marked necessary (_set_key_prompt)
+## still show. The ATTACK HINTS cheat also turns them back on.
+@export var show_helper_prompts: bool = false
 @export_group("Boss")
 @export var boss_max_hp: float = 40.0
 ## Fraction of the player's max_health removed by each boss attack (0.2 = exactly 1/5).
@@ -48,9 +54,120 @@ const MAGENTA := Color(2.35, 0.32, 1.85)
 @export var boss_scale: float = 2.7
 ## Extra yaw (degrees) if the custom boss model (assets/enemies/surge*.glb) does not face +Z.
 @export var boss_model_yaw_degrees: float = 0.0
+@export_group("Boss Moveset")
+@export_subgroup("Animations")
+## Bind Surge's own clips (idle, walk, jog, sprint, sword, pistol aim/shoot, jump, death) to each state by name.
+@export var auto_bind_best_available_animations: bool = true
+@export_subgroup("Tracking")
+## Degrees per second he turns to follow Space Nomad while tracking.
+@export_range(30.0, 900.0, 5.0) var boss_tracking_turn_rate: float = 300.0
+## Seconds before an attack starts when he stops turning (0 = tracks right up to it).
+@export_range(0.0, 0.6, 0.01) var track_lock_lead: float = 0.1
+## Floor lines / landing circles showing where attacks go. Off = read his pose, glow and sound.
+@export var show_attack_indicators: bool = false
+@export_subgroup("Bull-Rush")
+## Dashes per Bull-Rush; he re-acquires Space Nomad before each one.
+@export_range(1, 6) var bull_rush_chain_count: int = 3
+## Seconds between dashes while he turns back onto Space Nomad.
+@export_range(0.1, 1.5, 0.05) var bull_rush_retrack_delay: float = 0.35
+## Metres each dash runs past where Space Nomad stood.
+@export_range(0.0, 10.0, 0.5) var bull_rush_overshoot: float = 3.0
+## Degrees per second a dash bends toward Space Nomad.
+@export_range(0.0, 180.0, 5.0) var bull_rush_steer: float = 40.0
+@export_subgroup("Cleaver Slam")
+## Radius of the slam's direct impact (m).
+@export_range(1.0, 6.0, 0.1) var slam_impact_radius: float = 2.6
+## How far the slam shockwave ring runs (m). Roll through it.
+@export_range(3.0, 30.0, 0.5) var shockwave_max_radius: float = 12.0
+## Shockwave ring speed (m/s).
+@export_range(3.0, 30.0, 0.5) var shockwave_speed: float = 11.0
+@export_subgroup("Rage")
+## Health fraction at which he enters Rage Mode.
+@export_range(0.05, 1.0, 0.05) var rage_hp_threshold: float = 0.5
+## Leaping slams in a Rage chain.
+@export_range(1, 6) var rage_slam_chain_count: int = 3
+## Recovery time multiplier in Rage (lower = faster).
+@export_range(0.1, 1.0, 0.05) var rage_recovery_multiplier: float = 0.55
+## Wind-up time multiplier in Rage.
+@export_range(0.3, 1.0, 0.05) var rage_windup_multiplier: float = 0.8
+## In Rage every Cleaver Slam becomes the leaping 3-slam chain.
+@export var rage_slams_always_chain: bool = true
+## Seconds in the air per Rage leap.
+@export_range(0.3, 2.0, 0.05) var leap_air_time: float = 0.7
+## Longest Rage leap (m).
+@export_range(3.0, 30.0, 0.5) var leap_max_distance: float = 12.0
+@export_subgroup("Mega-Laser")
+## Snap-Track Laser charge (s); tracks Space Nomad until it fires.
+@export_range(0.1, 2.0, 0.05) var quick_laser_charge_time: float = 0.5
+## Seconds the Snap-Track beam burns.
+@export_range(0.1, 1.5, 0.05) var quick_laser_beam_time: float = 0.3
+## Overcharged Core Beam channel (s).
+@export_range(0.5, 5.0, 0.1) var heavy_laser_charge_time: float = 2.0
+## Overcharged Core Beam damage multiplier.
+@export_range(1.0, 5.0, 0.1) var heavy_laser_damage_multiplier: float = 2.0
+## Degrees per second the Overcharged beam still turns in the last track_lock_lead.
+@export_range(0.0, 300.0, 5.0) var heavy_laser_track_rate: float = 0.0
+## Laser emitter on his chest, as fractions of his height (side, up, forward).
+@export var torso_laser_offset: Vector3 = Vector3(0.0, 0.62, 0.2)
+@export_subgroup("Meteor Drop")
+## Seconds he hangs and falls.
+@export_range(0.4, 3.0, 0.05) var meteor_air_time: float = 1.1
+## How much of Space Nomad's movement the landing leads (0..1).
+@export_range(0.0, 1.0, 0.05) var meteor_lead: float = 1.0
+## Burning crater radius (m).
+@export_range(0.5, 6.0, 0.1) var burn_patch_radius: float = 2.4
+## Seconds the crater burns.
+@export_range(0.5, 15.0, 0.5) var burn_patch_time: float = 4.0
+## Seconds between burn hits while standing in it.
+@export_range(0.2, 3.0, 0.05) var burn_tick: float = 0.7
+## Burn hit damage, as a fraction of a normal boss hit.
+@export_range(0.0, 2.0, 0.05) var burn_damage_multiplier: float = 0.35
+@export_subgroup("Saw Boomerang")
+## Outward saw speed (m/s).
+@export_range(4.0, 40.0, 0.5) var saw_speed: float = 16.0
+## Outward range before it curves back (m).
+@export_range(4.0, 40.0, 0.5) var saw_max_distance: float = 18.0
+## Return speed toward his current spot (m/s).
+@export_range(4.0, 40.0, 0.5) var saw_return_speed: float = 13.0
+@export_subgroup("Slag Fan")
+## Molten globs per fan.
+@export_range(1, 9) var slag_glob_count: int = 5
+## Seconds a landed glob glows before it erupts.
+@export_range(0.2, 2.0, 0.05) var slag_warning_time: float = 0.8
+## Metres between globs.
+@export_range(0.5, 5.0, 0.1) var slag_spread: float = 2.2
+## Fire geyser radius (m).
+@export_range(0.4, 3.0, 0.1) var slag_geyser_radius: float = 1.2
+@export_subgroup("Feint Counter")
+## Blade hits ...
+@export_range(1, 8) var feint_hits: int = 3
+## ... inside this many seconds trigger the feint.
+@export_range(0.3, 4.0, 0.1) var feint_window: float = 1.4
+## Seconds before he can feint again.
+@export_range(0.0, 30.0, 0.5) var feint_cooldown: float = 6.0
+## Backward jet-dash distance (m).
+@export_range(1.0, 15.0, 0.5) var feint_dash_distance: float = 6.0
+## Chest pulse speed (m/s).
+@export_range(5.0, 80.0, 1.0) var pulse_speed: float = 32.0
+@export_subgroup("Vent Vacuum")
+## Seconds the vents pull.
+@export_range(0.3, 4.0, 0.1) var vacuum_time: float = 1.5
+## Pull strength (m/s); walking is 6.5, sprinting out-runs it.
+@export_range(0.0, 15.0, 0.25) var vacuum_pull_speed: float = 5.0
+## Pull reach (m).
+@export_range(2.0, 40.0, 0.5) var vacuum_range: float = 14.0
+## Radius of the hot ring that bursts at the end (m).
+@export_range(1.0, 8.0, 0.1) var vacuum_heat_radius: float = 3.2
+@export_subgroup("Cross-Beam")
+## Half-angle of the V when the Rage cross-beams open (deg).
+@export_range(5.0, 80.0, 1.0) var crossbeam_start_angle: float = 38.0
+## Seconds for the beams to scissor shut.
+@export_range(0.3, 4.0, 0.05) var crossbeam_sweep_time: float = 1.3
+## Standing this close to his chest is safe from the beams (m).
+@export_range(0.0, 6.0, 0.1) var crossbeam_safe_range: float = 2.2
 @export_group("Rewards")
 @export var boss_chip_reward_min: int = 15
-@export var boss_chip_reward_max: int = 15
+@export var boss_chip_reward_max: int = 25
 @export_group("Techno Surfaces")
 @export_range(0.02, 2.0, 0.01) var techno_wall_tile_scale: float = 0.25
 @export_range(0.02, 2.0, 0.01) var techno_floor_tile_scale: float = 0.2
@@ -333,6 +450,8 @@ func _spawn_boss() -> void:
 	boss.set("model_scale", boss_scale)
 	boss.set("model_yaw_deg", boss_model_yaw_degrees)
 	boss.set("bounds_x", CORRIDOR_HALF_WIDTH - 0.8)
+	for k: String in BOSS_MOVESET_VARS:
+		boss.set(k, get(k))
 	boss.position = Vector3(0.0, 0.0, -20.0)
 	add_child(boss)
 	boss.connect("defeated", _on_boss_defeated)
@@ -358,7 +477,7 @@ func _on_boss_attack_started(attack_name: String) -> void:
 func _on_boss_hit_player(_src: Node3D) -> void:
 	if is_exiting or player == null or PlayerHealth.is_dead:
 		return
-	var dmg := PlayerHealth.max_health * boss_attack_damage_fraction
+	var dmg := PlayerHealth.max_health * boss_attack_damage_fraction * float(boss.get("hit_damage_multiplier") if boss != null else 1.0)
 	if not PlayerHealth.damage(dmg):
 		return
 	_show_banner("HIT // -%d HP" % int(round(dmg)))
@@ -480,8 +599,17 @@ func _build_hud() -> void:
 	complete_label.text = "AREA COMPLETE // RETURNING TO STATION" if _resolve_next_level_path() == "" else "AREA COMPLETE // NEXT CAR"
 	complete_label.visible = false
 
+## Helper / objective prompt: hidden unless show_helper_prompts (or the ATTACK HINTS cheat) is on.
 func _set_prompt(text: String) -> void:
-	prompt_label.text = text
+	_set_key_prompt(text if _helpers_on() else "")
+
+## A prompt the player truly needs: always shown.
+func _set_key_prompt(text: String) -> void:
+	if prompt_label != null:
+		prompt_label.text = text
+
+func _helpers_on() -> bool:
+	return show_helper_prompts or preload("res://scripts/cheats.gd").cheat_attack_hints
 
 func _show_banner(text: String) -> void:
 	banner_label.text = text
@@ -562,6 +690,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_slash()
 
 func _try_slash() -> void:
+	if preload("res://scripts/weapon_archetype_combat.gd").intercept(self): # archetype weapons (weapon_archetypes_manager.gd) fight their own way
+		return
 	if player == null or is_exiting:
 		return
 	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):

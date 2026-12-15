@@ -211,8 +211,9 @@ func _capture_car(path: String) -> void:
 		return
 	rm.set("asylum_completed", true)
 	rm.set("skip_cutscenes", true)
-	_log("loading %s (return visit, Undead Demon)" % path)
-	if tree.change_scene_to_file(path) == OK:
+	var return_path := path.get_base_dir().path_join("asylum_return_car_1.tscn") # the return visit is its own car now
+	_log("loading %s (return visit, Undead Demon)" % return_path)
+	if tree.change_scene_to_file(return_path) == OK:
 		await tree.process_frame
 		await tree.process_frame
 		var car := tree.current_scene

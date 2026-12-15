@@ -48,6 +48,22 @@ const CYAN := Color(0.3, 1.9, 2.1)
 ## Data Chips the Forest Monster bursts into when it falls.
 @export_range(0, 40) var forest_miniboss_chip_reward_min: int = 6
 @export_range(0, 40) var forest_miniboss_chip_reward_max: int = 10
+## Attack speed of the Forest Monster (1 = original timing; higher = faster wind-ups and blows).
+@export_range(0.5, 2.5, 0.05) var forest_miniboss_attack_speed: float = 1.2
+## Show the floor warning markers (swipe wedge, leap circle, root lanes, spore spots). The shockwave ring always shows.
+@export var forest_miniboss_show_markers: bool = false
+## Degrees per second the Forest Monster turns toward Space Nomad while winding up any attack.
+@export_range(30.0, 720.0, 5.0) var forest_miniboss_track_turn_speed: float = 240.0
+## m/s it steps after Space Nomad while winding up the swipe (0 = stands still).
+@export_range(0.0, 8.0, 0.1) var forest_miniboss_swipe_step_speed: float = 3.0
+## Longest SLAM leap (m) and the clip seconds before landing when the leap stops following Space Nomad.
+@export_range(3.0, 16.0, 0.5) var forest_miniboss_slam_max_leap: float = 9.0
+@export_range(0.0, 1.0, 0.05) var forest_miniboss_slam_track_until: float = 0.2
+## Degrees per second each root lane bends toward Space Nomad as it grows (0 = straight lanes).
+@export_range(0.0, 240.0, 5.0) var forest_miniboss_root_homing: float = 70.0
+## How far ahead of Space Nomad's movement the spore volley aims (0..1), and m/s the landing spots drift after him in flight.
+@export_range(0.0, 1.0, 0.05) var forest_miniboss_spore_lead: float = 0.8
+@export_range(0.0, 10.0, 0.1) var forest_miniboss_spore_homing: float = 3.0
 @export_group("Enemy Difficulty")
 ## Distance at which a Venus Flytrap lunges
 @export var flytrap_snap_range: float = 2.8
@@ -259,6 +275,10 @@ func _post_build() -> void:
 	monster = _spawn_enemy(MonsterScript, {
 		"layout": L, "solids": props.solids, "max_hp": forest_miniboss_hp, "hp": forest_miniboss_hp, "monster_scale": forest_miniboss_scale,
 		"move_speed": forest_miniboss_speed, "font": project_font,
+		"attack_speed": forest_miniboss_attack_speed, "show_attack_markers": forest_miniboss_show_markers,
+		"track_turn_speed": forest_miniboss_track_turn_speed, "swipe_step_speed": forest_miniboss_swipe_step_speed,
+		"slam_max_leap": forest_miniboss_slam_max_leap, "slam_track_until": forest_miniboss_slam_track_until,
+		"root_homing": forest_miniboss_root_homing, "spore_lead": forest_miniboss_spore_lead, "spore_homing": forest_miniboss_spore_homing,
 	}, hp, atan2(start.x - hp.x, start.z - hp.z), "forest_monster")
 	_update_counter()
 

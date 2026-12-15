@@ -10,6 +10,8 @@ extends "res://scripts/car_base.gd"
 
 const PirateShipScript := preload("res://scripts/pirate_ship.gd")
 const PirateBossScript := preload("res://scripts/pirate_boss.gd")
+## Pirate Boss Moveset exports pushed into pirate_boss.gd by name.
+const PIRATE_MOVESET_VARS := ["auto_bind_best_available_animations", "show_attack_destination_indicators", "pirate_tracking_turn_rate", "track_lock_lead", "pirate_flurry_swings_per_set", "pirate_flurry_repeat_count", "pirate_flurry_swing_interval", "pirate_flurry_cycle_pause", "pirate_flurry_reach", "pirate_flurry_hit_fraction", "pirate_flurry_advance_speed", "pirate_rage_hp_threshold", "pirate_rage_recovery_multiplier", "pirate_arc_speed", "pirate_arc_range", "pirate_arc_fraction", "harpoon_speed", "harpoon_range", "harpoon_reel_speed", "harpoon_fraction", "slam_leap_air_time", "slam_impact_radius", "shockwave_speed", "canister_flight_time", "hazard_radius", "hazard_time", "hazard_tick", "hazard_fraction"]
 const CheatState := preload("res://scripts/cheats.gd")
 const IslandEnemyScript := preload("res://scripts/island_enemy.gd")
 const CrewScript := preload("res://scripts/pirate_crew_enemy.gd")
@@ -28,7 +30,7 @@ const World := preload("res://scripts/pirate_world.gd")
 @export_range(4, 60) var enemy_spawn_count: int = 18
 ## Hit points of the cyborg Pirate Captain. He appears on the ship after the lagoon is cleared; EXIT stays locked until he dies.
 @export var boss_hp: float = 45.0
-## Data Chips dropped when the captain dies.
+## Old single payout; unused since Dec 15 (see pirate_boss_chip_reward_min / max under Pirate Boss Moveset).
 @export_range(0, 500) var boss_chip_reward: int = 40
 @export_group("Islands")
 ## Number of distinct islands along the car (3 or more).
@@ -72,6 +74,68 @@ const World := preload("res://scripts/pirate_world.gd")
 ## Each boss hit deals this fraction of max health (before the element multiplier).
 @export_range(0.01, 1.0, 0.01) var pirate_boss_attack_damage_fraction: float = 0.2
 @export var pirate_boss_3d_scale: float = 2.6
+@export_group("Pirate Boss Moveset")
+## Bind the captain's Mixamo clips (stance, slash in/out/down, aim, shoot, leap, run) to each state by name.
+@export var auto_bind_best_available_animations: bool = true
+## Floor lines / circles showing where his attacks go. Off = read his stance, blade gleam, eye and sound.
+@export var show_attack_destination_indicators: bool = false
+## Degrees per second he turns to follow Space Nomad before each attack.
+@export_range(30.0, 900.0, 5.0) var pirate_tracking_turn_rate: float = 280.0
+## Seconds before an attack starts when he stops turning (0 = tracks right up to it).
+@export_range(0.0, 0.6, 0.01) var track_lock_lead: float = 0.1
+## Cutlass Flurry: quick swings per set.
+@export_range(1, 10) var pirate_flurry_swings_per_set: int = 5
+## Cutlass Flurry: sets per flurry.
+@export_range(1, 6) var pirate_flurry_repeat_count: int = 3
+## Seconds per swing.
+@export_range(0.1, 0.8, 0.01) var pirate_flurry_swing_interval: float = 0.22
+## Pause between sets while he re-tracks Space Nomad.
+@export_range(0.1, 2.0, 0.05) var pirate_flurry_cycle_pause: float = 0.45
+## Reach of a flurry swing (m).
+@export_range(1.0, 6.0, 0.1) var pirate_flurry_reach: float = 2.7
+## Damage of one flurry swing, as a fraction of a full boss hit.
+@export_range(0.05, 1.0, 0.05) var pirate_flurry_hit_fraction: float = 0.25
+## m/s he presses forward while swinging.
+@export_range(0.0, 8.0, 0.1) var pirate_flurry_advance_speed: float = 2.6
+## Below this health fraction: faster recovery and an energy arc on the last swing of each set.
+@export_range(0.05, 1.0, 0.05) var pirate_rage_hp_threshold: float = 0.5
+## Recovery time multiplier in rage.
+@export_range(0.2, 1.0, 0.05) var pirate_rage_recovery_multiplier: float = 0.75
+## Rage energy arc speed (m/s).
+@export_range(4.0, 40.0, 0.5) var pirate_arc_speed: float = 14.0
+## Rage energy arc range (m).
+@export_range(3.0, 40.0, 0.5) var pirate_arc_range: float = 13.0
+## Rage energy arc damage, as a fraction of a full boss hit.
+@export_range(0.05, 2.0, 0.05) var pirate_arc_fraction: float = 0.5
+## Harpoon flight speed (m/s).
+@export_range(6.0, 60.0, 1.0) var harpoon_speed: float = 24.0
+## Harpoon range (m).
+@export_range(5.0, 40.0, 0.5) var harpoon_range: float = 20.0
+## How fast a caught Space Nomad is reeled in (m/s).
+@export_range(2.0, 30.0, 0.5) var harpoon_reel_speed: float = 10.0
+## Harpoon hit damage (the follow-up cutlass strike is a full hit).
+@export_range(0.0, 1.0, 0.05) var harpoon_fraction: float = 0.25
+## Peg-Leg Slam: seconds in the air; the landing follows Space Nomad until just before touchdown.
+@export_range(0.3, 2.0, 0.05) var slam_leap_air_time: float = 0.75
+## Peg-Leg Slam direct impact radius (m). The shockwave ring then runs out to 2.2 x pirate_slam_radius.
+@export_range(1.0, 6.0, 0.1) var slam_impact_radius: float = 2.6
+## Shockwave ring speed (m/s). Roll through it.
+@export_range(3.0, 30.0, 0.5) var shockwave_speed: float = 10.0
+## Hazard Toss: canister flight time; it leads Space Nomad's movement.
+@export_range(0.3, 2.5, 0.05) var canister_flight_time: float = 0.9
+## Plasma pool radius (m).
+@export_range(0.5, 6.0, 0.1) var hazard_radius: float = 2.6
+## Seconds the plasma pool burns.
+@export_range(0.5, 15.0, 0.5) var hazard_time: float = 5.0
+## Seconds between plasma pool hits.
+@export_range(0.2, 3.0, 0.05) var hazard_tick: float = 0.6
+## Plasma pool hit damage, as a fraction of a full boss hit.
+@export_range(0.0, 1.0, 0.05) var hazard_fraction: float = 0.25
+## Relics of the Cyborg Pirate Captain's set dropped on defeat (relics_live.gd; goes to the Relics Slot on pickup).
+@export_range(0, 5) var pirate_boss_relic_drop_count: int = 1
+## Data Chips paid out when he dies (random between min and max). Replaces boss_chip_reward.
+@export_range(0, 500) var pirate_boss_chip_reward_min: int = 35
+@export_range(0, 500) var pirate_boss_chip_reward_max: int = 45
 @export_group("Crab Bubbles")
 ## Seconds between a Tide Crab's bubble shots (0 = crabs never shoot).
 @export var crab_bubble_interval: float = 4.0
@@ -199,7 +263,7 @@ func _start_prompt() -> String:
 
 func _counter_text() -> String:
 	if boss_spawned:
-		return CheatState.display_name("DEFEAT PIRATE BOSS TO LEAVE")
+		return _helper(CheatState.display_name("DEFEAT PIRATE BOSS TO LEAVE"), "EXIT LOCKED")
 	return "EXIT LOCKED // THREATS LEFT %d | ISLANDS %d" % [_mobs_left(), islands.size()]
 
 # ---------------------------------------------------------------- layout
@@ -773,6 +837,9 @@ func _spawn_pirate_boss() -> void:
 	boss.set("model_scale", pirate_boss_3d_scale)
 	boss.set("bounds", arena["bounds"])
 	boss.set("arena_start", center)
+	for k: String in PIRATE_MOVESET_VARS:
+		boss.set(k, get(k))
+	boss.set("relic_drop_count", pirate_boss_relic_drop_count)
 	if _ship_pos != Vector3.INF:
 		boss.set("deck_start", _ship_pos + Vector3(0.0, 1.5 * pirate_ship_3d_scale + 0.05, -2.6 * pirate_ship_3d_scale))
 	else:
@@ -786,7 +853,7 @@ func _spawn_pirate_boss() -> void:
 	if boss_bar_box != null:
 		create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8)
 	_set_prompt(CheatState.display_name("DEFEAT PIRATE BOSS TO LEAVE"))
-	_show_banner(CheatState.display_name("PIRATE CAPTAIN") + " BOARDS")
+	_show_banner(CheatState.display_name("CYBORG PIRATE CAPTAIN") + " BOARDS")
 	_update_counter()
 
 func _on_boss_hp_changed(hp: float, max_hp: float) -> void:
@@ -820,10 +887,12 @@ func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 
 func _on_boss_defeated(b: Node3D) -> void:
 	BossMusic.stop()
-	_show_banner(CheatState.display_name("PIRATE CAPTAIN") + " DEFEATED")
+	_show_banner(CheatState.display_name("CYBORG PIRATE CAPTAIN") + " DEFEATED")
 	if boss_bar_box != null:
 		boss_bar_box.visible = false
-	_spawn_chip_burst(b.global_position + Vector3(0.0, 1.0, 0.0), maxi(boss_chip_reward, 0))
+	var lo := maxi(mini(pirate_boss_chip_reward_min, pirate_boss_chip_reward_max), 0)
+	var hi := maxi(pirate_boss_chip_reward_min, pirate_boss_chip_reward_max)
+	_spawn_chip_burst(b.global_position + Vector3(0.0, 1.0, 0.0), randi_range(lo, hi))
 	boss_spawned = false
 	_unlock_exit()
 
@@ -838,7 +907,7 @@ func _build_boss_bar() -> void:
 	boss_bar_box.modulate.a = 0.0
 	hud.add_child(boss_bar_box)
 	var name_l := Label.new()
-	name_l.text = CheatState.display_name("PIRATE CAPTAIN")
+	name_l.text = CheatState.display_name("CYBORG PIRATE CAPTAIN")
 	name_l.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	name_l.offset_bottom = 38.0
 	_style_label(name_l, 30, Color(0.6, 1.0, 1.0), Color(0.15, 0.02, 0.2))

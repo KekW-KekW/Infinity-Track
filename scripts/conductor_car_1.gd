@@ -1,12 +1,17 @@
 extends Node3D
-## Conductor Boss Car (conductor_car_1), element FIRE. Soot-black engine-yard train car: scorched steel walls, rail tracks down the
-## deck, amber/cyan neon, drifting steam, active train_car_wobble, and a locked EXIT bulkhead at the far end.
-## One boss, THE CONDUCTOR ENGINE (conductor_boss.gd, tagged Fire): an original hovering runaway locomotive. Each boss attack deals
-## boss_attack_damage_fraction of the player's max health, multiplied by Elements (Fire > Earth: x1.5 while the player's element is
-## Earth). Water weapons deal 1.5x to it through Elements.blade_hit. Defeating it hides the boss bar, crashes it, drops
-## conductor_boss_chip_min..max Data Chips and unlocks EXIT. Room-entry banner comes from the Elements autoload (car_elements).
+## Conductor Boss Car (conductor_car_1), element FIRE. A ruined engine shed: rusted steel columns and X-braced wall bays, roof
+## trusses under a corrugated roof torn open to a smoke-filled sky, three rail tracks, worn hazard paint, an overhead crane,
+## leaking steam, spitting cables, caged amber floor beacons and a breached wall (conductor_shed.gd builds it, with real
+## collision on every wall, column and solid prop). train_car_wobble stays active; the locked EXIT shed door is at the far end.
+## One boss, THE CONDUCTOR // CINDERMAW ENGINE 13 (conductor_boss.gd, tagged Fire): an original possessed steam locomotive with
+## a bone-iron skull face, a furnace mouth, burning boiler breaches, six spider legs and two claw arms. It sleeps on the centre
+## track until the player comes within boss_wake_distance. Each boss hit deals boss_attack_damage_fraction of the player's max
+## health times the attack's own fraction, multiplied by Elements (Fire > Earth: x1.5 while the player's element is Earth).
+## Water weapons deal 1.5x to it through Elements.blade_hit. Defeating it hides the boss bar, wrecks it on the rails, drops
+## conductor_boss_chip_reward_min..max Data Chips and unlocks EXIT; relics_live.gd drops conductor_boss_relic_drop_count Cindermaw
+## totems (Relics Slot on pickup). Room-entry banner comes from the Elements autoload. Dec 15: moveset dials live in the
+## "Cindermaw // Engine 13" group (pushed into the boss by name, CINDERMAW_MOVESET_VARS); old dial names still work as aliases.
 ## Contains one hidden chest (hidden_chest.gd). Same laser light blade as the other cars.
-## Optional boss model: assets/enemies/conductor_engine*.glb (placeholder shapes are used when absent).
 
 const CheatState := preload("res://scripts/cheats.gd")
 const BladeSfx := preload("res://scripts/blade_sfx.gd")
@@ -16,38 +21,141 @@ const HealthHUDScript := preload("res://scripts/health_hud.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
 const BossScript := preload("res://scripts/conductor_boss.gd")
 const HiddenChest := preload("res://scripts/hidden_chest.gd")
+const Shed := preload("res://scripts/conductor_shed.gd")
+const Kit := preload("res://scripts/conductor_kit.gd")
+const Mats := preload("res://scripts/conductor_materials.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
+## "Cindermaw // Engine 13" exports pushed into conductor_boss.gd by name.
+const CINDERMAW_MOVESET_VARS := ["show_attack_destination_indicators", "auto_bind_best_available_animations", "cindermaw_tracking_turn_rate", "track_lock_lead", "cindermaw_enrage_speed_multiplier", "enrage_followup_chance", "rail_charge_align_speed", "claw_stagger_knockback", "leg_shot_cycle_duration", "leg_shot_launch_ratio", "leg_stun_duration_ratio", "leg_projectile_speed", "leg_projectile_range", "leg_projectile_hit_radius", "leg_shot_damage"]
 
-const CORRIDOR_HALF_WIDTH := 6.5
-const Z_MIN := -27.7
-const Z_MAX := 17.6
-const WALL_H := 7.0
-const EXIT_Z := -25.0
+## Shed footprint: half width, exit end, entry end, eave and ridge heights (metres).
+const SHED_HALF_WIDTH := 11.0
+const Z_MIN := -30.0
+const Z_MAX := 18.0
+const EAVE_H := 9.0
+const RIDGE_H := 12.6
+const DOOR_W := 4.4
+const DOOR_H := 4.4
+## Plane of the EXIT door is EXIT_Z + 1.2 (kept from the old car's exit maths).
+const EXIT_Z := Z_MIN - 1.05
 const SLASH_HALF_ANGLE_DEG := 70.0
 const CYAN := Color(0.22, 1.95, 2.35)
 const MAGENTA := Color(2.35, 0.32, 1.85)
 const AMBER := Color(2.4, 1.1, 0.25)
 
+@export_group("Helper Text")
+## Objective / hint lines at the bottom of the screen. Off = hidden; only prompts marked necessary (_set_key_prompt)
+## still show. The ATTACK HINTS cheat also turns them back on.
+@export var show_helper_prompts: bool = false
+@export_group("Cindermaw // Engine 13")
+@export var cindermaw_max_hp: float = 40.0
+## Size multiplier of the whole engine (1.0 = about 10.6 m long, 6.6 m to the top of the stack).
+@export_range(0.5, 2.0, 0.05) var cindermaw_scale: float = 1.0
+## Below this share of its health the engine overheats (Low-HP Enrage).
+@export_range(0.05, 1.0, 0.05) var cindermaw_enrage_hp_threshold: float = 0.5
+## Overheated speed-up: wind-ups, pacing and recovery run this many times faster, and it walks this much faster.
+@export_range(1.0, 3.0, 0.05) var cindermaw_enrage_speed_multiplier: float = 1.3
+## Chance an overheated Claw Slam / Furnace Breath / Leg Stomp chains straight into another attack.
+@export_range(0.0, 1.0, 0.05) var enrage_followup_chance: float = 0.5
+## Degrees per second it turns (and the claw / foot follow) toward Space Nomad while lining up an attack.
+@export_range(30.0, 900.0, 5.0) var cindermaw_tracking_turn_rate: float = 220.0
+## Seconds before each strike when it stops following Space Nomad (0 = tracks right up to the hit).
+@export_range(0.0, 0.6, 0.01) var track_lock_lead: float = 0.1
+## Floor rings / cones / lanes showing where attacks land. Off = read the engine's pose, glow and sound.
+@export var show_attack_destination_indicators: bool = false
+## Anticipation, overshoot and settle layered on its keyed IK moves (it has no skeleton, so no Mixamo clip fits it).
+@export var auto_bind_best_available_animations: bool = true
+## Rail Charge top speed in m/s (player sprints at about 10).
+@export_range(5.0, 60.0, 0.5) var rail_charge_speed: float = 22.0
+## How fast it scuttles sideways to stay on Space Nomad's track while lining up the charge (m/s).
+@export_range(2.0, 40.0, 0.5) var rail_charge_align_speed: float = 12.0
+## How far the Leg Stomp shockwave ring rolls out (m).
+@export_range(2.0, 20.0, 0.5) var leg_stomp_shockwave_radius: float = 8.0
+## Knockback (m/s) of a Claw Slam / Leg Shot hit (Rail Charge throws 1.15x this). Other hits shove at 7.
+@export_range(0.0, 30.0, 0.5) var claw_stagger_knockback: float = 13.0
+@export_subgroup("Leg Shot")
+## leg_shot_stun_cycle: launch -> fall and stun -> leg flies home -> fighting again, all inside this many seconds.
+@export_range(1.0, 8.0, 0.1) var leg_shot_cycle_duration: float = 3.0
+## Share of the cycle spent rearing, tracking and firing the leg (0.27 x 3.0 s = 0.8 s).
+@export_range(0.05, 0.6, 0.01) var leg_shot_launch_ratio: float = 0.27
+## Share of the cycle it lies stunned before the leg flies back (0.46 x 3.0 s = 1.4 s; the rest is the return).
+@export_range(0.05, 0.8, 0.01) var leg_stun_duration_ratio: float = 0.46
+@export_range(5.0, 80.0, 1.0) var leg_projectile_speed: float = 32.0
+@export_range(5.0, 40.0, 0.5) var leg_projectile_range: float = 24.0
+## How close the flying leg must pass to Space Nomad to hit (m).
+@export_range(0.3, 3.0, 0.05) var leg_projectile_hit_radius: float = 0.95
+## Leg hit damage, as a fraction of a main boss attack.
+@export_range(0.0, 3.0, 0.05) var leg_shot_damage: float = 1.0
+@export_subgroup("Rewards")
+## Cindermaw totems dropped on defeat (relics_live.gd; they go to the Relics Slot on pickup).
+@export_range(0, 5) var conductor_boss_relic_drop_count: int = 1
+@export_range(0, 500) var conductor_boss_chip_reward_min: int = 15
+@export_range(0, 500) var conductor_boss_chip_reward_max: int = 25
 @export_group("Boss")
-@export var conductor_boss_max_hp: float = 40.0
+## Name on the boss bar (project font).
+@export var boss_title: String = "CINDERMAW // ENGINE 13"
+## Painted on the cab sides / cast on the brass nameplate.
+@export var boss_engine_number: String = "13"
+@export var boss_engine_name: String = "CINDERMAW"
 @export_enum("Fire", "Water", "Earth") var conductor_boss_element: String = "Fire"
-## Glacial Slide speed in m/s (player sprints at about 10).
-@export var conductor_charge_speed: float = 16.0
-## Blizzard Slam shockwave / danger ring radius in metres.
-@export var conductor_whistle_radius: float = 6.0
-## Fraction of the player's max health removed by each main boss attack (before the element multiplier).
+## The engine wakes when the player is this close (metres), or when it is hit.
+@export var boss_wake_distance: float = 22.0
+## Walking speed on its legs in m/s.
+@export var boss_move_speed: float = 2.6
+## Turning speed in radians per second.
+@export var boss_turn_speed: float = 1.4
+## Distance it tries to keep from the player between attacks.
+@export var boss_preferred_distance: float = 9.0
+## Fraction of the player's max health removed by a main boss attack (before the attack's own fraction and the element multiplier).
 @export_range(0.01, 1.0, 0.01) var boss_attack_damage_fraction: float = 0.2
-@export var boss_move_speed: float = 3.0
-@export var boss_charge_time: float = 1.3
-## Attack charge / wind-up speed multiplier (1.5 = charges take 1/1.5 as long).
-@export var charge_speed_multiplier: float = 1.5
-@export var boss_scale: float = 2.6
-## Hover height of the engine above the deck in metres.
-@export var boss_hover_height: float = 1.0
-@export var boss_model_yaw_degrees: float = 0.0
-@export_group("Rewards")
-@export var conductor_boss_chip_min: int = 25
-@export var conductor_boss_chip_max: int = 40
+## Base wind-up of every attack in seconds (the telegraph time).
+@export var boss_windup_time: float = 1.15
+## Attack wind-up speed multiplier (1.5 = wind-ups take 1/1.5 as long).
+@export var charge_speed_multiplier: float = 1.0
+## Seconds it paces between attacks (random between the two).
+@export var boss_pace_time_min: float = 1.0
+@export var boss_pace_time_max: float = 1.9
+@export var boss_recover_time: float = 1.1
+@export_subgroup("Claw Slam")
+@export var claw_slam_radius: float = 2.6
+@export var claw_slam_damage: float = 1.0
+@export_subgroup("Leg Stomp")
+@export var leg_stomp_radius: float = 2.4
+@export var leg_stomp_damage: float = 1.0
+## Shockwave speed and damage (jump or roll over it; its reach is leg_stomp_shockwave_radius).
+@export var leg_stomp_wave_speed: float = 9.0
+@export var leg_stomp_wave_damage: float = 0.6
+@export_subgroup("Furnace Breath")
+@export var furnace_breath_range: float = 12.0
+@export var furnace_breath_half_angle_degrees: float = 20.0
+@export var furnace_breath_duration: float = 2.0
+## How fast the fire stream can follow the player (radians per second).
+@export var furnace_breath_turn_speed: float = 0.55
+## Damage per tick while standing in the fire, and seconds between ticks.
+@export var furnace_breath_damage: float = 0.35
+@export var furnace_breath_tick: float = 0.4
+@export_subgroup("Rail Charge")
+@export var rail_charge_damage: float = 1.25
+## Half width of the danger zone along the track.
+@export var rail_charge_lane_half_width: float = 2.3
+@export_group("Shed")
+## Share of the roof sheets that are torn away (0 = intact roof, 0.6 = mostly open sky).
+@export_range(0.0, 0.7, 0.01) var roof_hole_fraction: float = 0.34
+## Changes which sheets are missing and how the rubble fell.
+@export var shed_layout_seed: int = 13
+@export var amber_lamp_energy: float = 1.5
+@export var amber_lamp_range: float = 7.0
+## Overcast daylight falling through the torn roof.
+@export var skylight_energy: float = 0.95
+@export var light_shaft_strength: float = 0.13
+## Thin haze that catches the furnace light (volumetric fog). Turn off on slow machines.
+@export var volumetric_haze: bool = true
+@export var haze_density: float = 0.008
+@export var steam_amount: int = 26
+## Seconds between spark showers from the snapped cables (random around this).
+@export var spark_interval: float = 2.6
+## The furnace in the engine's mouth casts shadows (the legs throw long shadows across the shed).
+@export var boss_fire_casts_shadows: bool = true
 @export_group("Laser Light Blade")
 @export var blade_attack_cooldown: float = 0.45
 @export var blade_damage: float = 1.0
@@ -64,11 +172,40 @@ const AMBER := Color(2.4, 1.1, 0.25)
 @export var next_level_scene: String = ""
 @export var exit_transition_delay: float = 0.65
 @export var player_start: Vector3 = Vector3(0.0, 0.05, 14.0)
+## Where the engine sleeps (on the centre track, nose toward the entry).
+@export var boss_start: Vector3 = Vector3(0.0, 0.0, -15.0)
+
+# Old names of the dials above, kept so anything that still sets them keeps working.
+var conductor_boss_max_hp: float:
+	get: return cindermaw_max_hp
+	set(v): cindermaw_max_hp = v
+var boss_scale: float:
+	get: return cindermaw_scale
+	set(v): cindermaw_scale = v
+var boss_enrage_hp_fraction: float:
+	get: return cindermaw_enrage_hp_threshold
+	set(v): cindermaw_enrage_hp_threshold = v
+var boss_enrage_windup_multiplier: float:
+	get: return 1.0 / maxf(cindermaw_enrage_speed_multiplier, 0.01)
+	set(v): cindermaw_enrage_speed_multiplier = 1.0 / maxf(v, 0.01)
+var leg_stomp_wave_radius: float:
+	get: return leg_stomp_shockwave_radius
+	set(v): leg_stomp_shockwave_radius = v
+var conductor_charge_speed: float:
+	get: return rail_charge_speed
+	set(v): rail_charge_speed = v
+var conductor_boss_chip_min: int:
+	get: return conductor_boss_chip_reward_min
+	set(v): conductor_boss_chip_reward_min = v
+var conductor_boss_chip_max: int:
+	get: return conductor_boss_chip_reward_max
+	set(v): conductor_boss_chip_reward_max = v
 
 var player: CharacterBody3D
 var project_font: Font
 var arc_shader: Shader
 var boss: Node3D
+var shed: RefCounted
 var exit_locked: bool = true
 var is_exiting: bool = false
 var next_slash_time_msec: int = 0
@@ -77,17 +214,25 @@ var exit_trigger: Area3D
 var exit_blocker: StaticBody3D
 var exit_sub_label: Label3D
 var exit_doors: Array[Node3D] = []
+var exit_lamps: Array[StandardMaterial3D] = []
 var hud: CanvasLayer
 var prompt_label: Label
 var banner_label: Label
 var hit_label: Label
 var entry_flash: ColorRect
-var boss_bar_fill: ColorRect
-var boss_bar_trail: ColorRect
+var boss_bar_fill: Control
+var boss_bar_trail: Control
 var boss_bar_box: Control
+var boss_name_label: Label
 var complete_label: Label
 var hit_tween: Tween
 var banner_tween: Tween
+var _floor_lights: Array[OmniLight3D] = []
+var _pendants: Array[SpotLight3D] = []
+var _sparkers: Array[CPUParticles3D] = []
+var _spark_lights: Array[OmniLight3D] = []
+var _spark_wait: Array[float] = []
+var _fx_clock: float = 0.0
 
 func _ready() -> void:
 	BladeSfx.configure(slash_sound_volume, hit_marker_volume, slash_pitch_variation)
@@ -109,7 +254,7 @@ func _ready() -> void:
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
 	_spawn_boss()
 	create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8).set_delay(0.6)
-	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE CONDUCTOR ENGINE"))
+	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE CONDUCTOR"))
 	entry_flash.color = Color(0.06, 0.02, 0.01, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.8)
 
@@ -122,146 +267,224 @@ func _std(col: Color, rough: float = 0.6, metal: float = 0.3) -> StandardMateria
 	m.metallic = metal
 	return m
 
-func _neon(col: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = col
-	return m
-
-func _add_box(parent: Node, pos: Vector3, size: Vector3, mat: Material, solid: bool) -> Node3D:
-	var holder: Node3D
-	if solid:
-		var sb := StaticBody3D.new()
-		var cs := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = size
-		cs.shape = shape
-		sb.add_child(cs)
-		holder = sb
-	else:
-		holder = Node3D.new()
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if solid else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	holder.add_child(mi)
-	holder.position = pos
-	parent.add_child(holder)
-	return holder
-
 func _build_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.05, 0.03, 0.04)
-	sky_mat.sky_horizon_color = Color(0.3, 0.14, 0.08)
 	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	sky.sky_material = Mats.sky()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.8, 0.5, 0.35)
-	env.ambient_light_energy = 0.7
+	env.ambient_light_color = Color(0.42, 0.46, 0.55)
+	env.ambient_light_energy = 0.34
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 6.0
 	env.glow_enabled = true
-	env.glow_bloom = 0.1
+	env.glow_intensity = 0.9
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.0
+	env.ssao_enabled = true
+	env.ssao_radius = 1.4
+	env.ssao_intensity = 2.2
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.5, 0.28, 0.2)
-	env.fog_density = 0.008
+	env.fog_light_color = Color(0.3, 0.3, 0.33)
+	env.fog_density = 0.011
+	env.fog_sky_affect = 0.25
+	if volumetric_haze:
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = haze_density
+		env.volumetric_fog_albedo = Color(0.75, 0.75, 0.8)
+		env.volumetric_fog_length = 70.0
+		env.volumetric_fog_anisotropy = 0.5
+		env.volumetric_fog_ambient_inject = 0.4
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	# Overcast daylight raking in through the torn roof.
 	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-60.0, 30.0, 0.0)
-	key.light_color = Color(1.0, 0.8, 0.6)
-	key.light_energy = 0.6
+	key.name = "Skylight"
+	key.rotation_degrees = Vector3(-62.0, 24.0, 0.0)
+	key.light_color = Color(0.78, 0.86, 1.0)
+	key.light_energy = skylight_energy
 	key.shadow_enabled = true
+	key.shadow_blur = 1.4
+	key.directional_shadow_max_distance = 70.0
+	key.light_volumetric_fog_energy = 1.6
 	add_child(key)
-	for z in [10.0, -2.0, -14.0]:
-		var l := OmniLight3D.new()
-		l.light_color = Color(0.4, 0.85, 1.0) if z == -2.0 else Color(1.0, 0.55, 0.2)
-		l.light_energy = 1.6
-		l.omni_range = 14.0
-		l.position = Vector3(0.0, 5.5, z)
-		add_child(l)
 
 func _build_world() -> void:
 	var root := Node3D.new()
 	root.name = "ConductorCarWorld"
 	add_child(root)
-	var wall_mat := _std(Color(0.2, 0.2, 0.24), 0.45, 0.7)
-	var ice_mat := _std(Color(0.35, 0.18, 0.1), 0.5, 0.6) # rusty plating zones
-	var deck_mat := _std(Color(0.1, 0.1, 0.13), 0.5, 0.6)
-	var snow_mat := _std(Color(0.25, 0.2, 0.18), 0.9, 0.2) # coal heaps
+	var s: RefCounted = Shed.new()
+	s.set("hw", SHED_HALF_WIDTH)
+	s.set("z0", Z_MIN)
+	s.set("z1", Z_MAX)
+	s.set("eave", EAVE_H)
+	s.set("ridge", RIDGE_H)
+	s.set("door_w", DOOR_W)
+	s.set("door_h", DOOR_H)
+	s.set("layout_seed", shed_layout_seed)
+	s.set("roof_hole_fraction", roof_hole_fraction)
+	s.call("build", root)
+	shed = s
+	_build_lights(root)
+	_build_steam(root)
+	_build_sparks(root)
+	_build_shafts(root)
+	_build_embers(root)
+	HiddenChest.spawn(self, Vector3(-8.6, 0.0, -20.5), 0.6, Rect2(-SHED_HALF_WIDTH + 2.6, Z_MIN + 3.0, (SHED_HALF_WIDTH - 2.6) * 2.0, (Z_MAX - 4.0) - (Z_MIN + 3.0))) # one hidden chest, random spot
 
-	# Deck: dark steel base with rusty plating zones, coal heaps and two rail tracks running the length of the car.
-	var ground := StaticBody3D.new()
-	ground.name = "Ground"
-	var gmi := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(64.0, 64.0)
-	gmi.mesh = pm
-	gmi.material_override = deck_mat
-	ground.add_child(gmi)
-	var gcs := CollisionShape3D.new()
-	var gshape := BoxShape3D.new()
-	gshape.size = Vector3(64.0, 0.4, 64.0)
-	gcs.shape = gshape
-	gcs.position = Vector3(0.0, -0.2, 0.0)
-	ground.add_child(gcs)
-	root.add_child(ground)
-	for z in [10.0, -3.0, -16.0]:
-		_add_box(root, Vector3(0.0, 0.01, z), Vector3(CORRIDOR_HALF_WIDTH * 1.6, 0.02, 7.0), ice_mat, false) # plating zone
-	for d in [Vector3(-5.2, 0.12, 12.0), Vector3(4.9, 0.14, 2.0), Vector3(-4.6, 0.12, -9.0), Vector3(5.1, 0.16, -18.0), Vector3(-5.4, 0.14, -21.5)]:
-		_add_box(root, d, Vector3(2.2, 0.24, 3.2), snow_mat, false) # coal heaps along the walls (decor)
+## Hidden chest camouflage: the shed's concrete.
+func _hidden_chest_material() -> Material:
+	return (shed.get("M") as Dictionary).get("concrete") as Material if shed != null else null
 
-	var length := Z_MAX - Z_MIN
-	var zc := (Z_MAX + Z_MIN) * 0.5
-	for side in [-1.0, 1.0]:
-		var s: float = side
-		_add_box(root, Vector3(s * (CORRIDOR_HALF_WIDTH + 0.15), WALL_H * 0.5, zc), Vector3(0.3, WALL_H, length), wall_mat, true)
-		_add_box(root, Vector3(s * (CORRIDOR_HALF_WIDTH - 0.03), 0.4, zc), Vector3(0.05, 0.08, length), _neon(AMBER * 0.8), false)
-		_add_box(root, Vector3(s * (CORRIDOR_HALF_WIDTH - 0.03), 4.6, zc), Vector3(0.05, 0.08, length), _neon(MAGENTA * 0.8), false)
-		for z in [-22.0, -12.0, -2.0, 8.0, 15.0]: # riveted scorched ribs
-			_add_box(root, Vector3(s * (CORRIDOR_HALF_WIDTH - 0.12), WALL_H * 0.5, z), Vector3(0.25, WALL_H, 0.5), _std(Color(0.3, 0.2, 0.18), 0.4, 0.7), false)
-	_add_box(root, Vector3(0.0, WALL_H * 0.5, Z_MAX + 0.15), Vector3(CORRIDOR_HALF_WIDTH * 2.0 + 0.6, WALL_H, 0.3), wall_mat, true)
-	_add_box(root, Vector3(0.0, WALL_H * 0.5, Z_MIN - 0.15), Vector3(CORRIDOR_HALF_WIDTH * 2.0 + 0.6, WALL_H, 0.3), wall_mat, true)
-	_add_box(root, Vector3(0.0, WALL_H + 0.15, zc), Vector3(CORRIDOR_HALF_WIDTH * 2.0 + 0.6, 0.3, length + 0.6), wall_mat, false)
-	# Rail tracks down the deck (decor) with sleepers.
-	var rail_mat := _std(Color(0.45, 0.45, 0.5), 0.3, 0.9)
-	for rx in [-1.3, 1.3]:
-		_add_box(root, Vector3(rx, 0.06, zc), Vector3(0.14, 0.12, length - 1.0), rail_mat, false)
-	for sz in range(int(Z_MIN) + 2, int(Z_MAX) - 1, 2):
-		_add_box(root, Vector3(0.0, 0.03, float(sz)), Vector3(3.2, 0.06, 0.3), _std(Color(0.2, 0.12, 0.08), 0.9, 0.0), false)
-	# Hanging lamps and pipes along the ceiling (decor).
-	for i in 8:
-		_add_box(root, Vector3(0.0, WALL_H - 0.2, Z_MIN + 2.0 + float(i) * 5.4), Vector3(CORRIDOR_HALF_WIDTH * 1.6, 0.12, 0.12), _std(Color(0.2, 0.2, 0.24), 0.4, 0.8), false)
-		_add_box(root, Vector3(0.0, WALL_H - 0.35, Z_MIN + 2.0 + float(i) * 5.4), Vector3(0.7, 0.1, 0.25), _neon(AMBER * 0.7), false)
-	# Drifting steam.
-	var snow := CPUParticles3D.new()
-	snow.amount = 80
-	snow.lifetime = 5.0
-	snow.preprocess = 5.0
-	snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	snow.emission_box_extents = Vector3(CORRIDOR_HALF_WIDTH, 0.1, length * 0.5)
-	snow.position = Vector3(0.0, 0.2, zc)
-	snow.direction = Vector3(0.0, 1.0, 0.0)
-	snow.spread = 10.0
-	snow.initial_velocity_min = 0.3
-	snow.initial_velocity_max = 0.8
-	snow.gravity = Vector3.ZERO
+func _build_lights(root: Node3D) -> void:
+	for p in (shed.get("floor_lamps") as Array):
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.55, 0.14)
+		l.light_energy = amber_lamp_energy
+		l.omni_range = amber_lamp_range
+		l.omni_attenuation = 1.3
+		l.position = p
+		root.add_child(l)
+		_floor_lights.append(l)
+	for p in (shed.get("pendant_lamps") as Array):
+		var sp := SpotLight3D.new()
+		sp.light_color = Color(1.0, 0.82, 0.58)
+		sp.light_energy = 5.0
+		sp.spot_range = 13.0
+		sp.spot_angle = 48.0
+		sp.spot_attenuation = 1.2
+		sp.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+		sp.position = p
+		sp.light_volumetric_fog_energy = 2.0
+		root.add_child(sp)
+		_pendants.append(sp)
+
+func _particle_ramp(cols: Array) -> Gradient:
+	var g := Gradient.new()
+	g.set_color(0, cols[0])
+	g.set_color(1, cols[cols.size() - 1])
+	for i in range(1, cols.size() - 1):
+		g.add_point(float(i) / float(cols.size() - 1), cols[i])
+	return g
+
+func _grow_curve(a: float, b: float) -> Curve:
+	var cv := Curve.new()
+	cv.add_point(Vector2(0.0, a))
+	cv.add_point(Vector2(1.0, b))
+	return cv
+
+func _build_steam(root: Node3D) -> void:
+	var ramp := _particle_ramp([Color(0.85, 0.86, 0.9, 0.0), Color(0.8, 0.82, 0.86, 0.15), Color(0.75, 0.77, 0.82, 0.0)])
+	for sp in (shed.get("steam_points") as Array):
+		var d: Dictionary = sp
+		var k: float = d["strength"]
+		var p := CPUParticles3D.new()
+		p.amount = maxi(int(float(steam_amount) * k), 4)
+		p.lifetime = 3.2
+		p.preprocess = 3.0
+		p.direction = d["dir"]
+		p.spread = 14.0
+		p.initial_velocity_min = 1.0 * k
+		p.initial_velocity_max = 2.4 * k
+		p.gravity = Vector3(0.0, 0.5, 0.0)
+		p.color_ramp = ramp
+		p.scale_amount_min = 0.7
+		p.scale_amount_max = 1.4
+		p.scale_amount_curve = _grow_curve(0.3, 2.2)
+		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		p.emission_box_extents = Vector3(0.4, 0.02, 0.6) if (d["dir"] as Vector3).y > 0.9 else Vector3(0.03, 0.03, 0.03)
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.3, 1.3)
+		qm.material = Mats.sprite(false)
+		p.mesh = qm
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.position = d["pos"]
+		root.add_child(p)
+
+func _build_sparks(root: Node3D) -> void:
+	var ramp := _particle_ramp([Color(1.0, 0.97, 0.8, 1.0), Color(1.0, 0.6, 0.15, 1.0), Color(0.9, 0.2, 0.02, 0.0)])
+	for pos in (shed.get("spark_points") as Array):
+		var p := CPUParticles3D.new()
+		p.emitting = false
+		p.one_shot = true
+		p.explosiveness = 0.85
+		p.amount = 36
+		p.lifetime = 1.1
+		p.local_coords = false
+		p.direction = Vector3(0.0, -0.3, 0.0)
+		p.spread = 80.0
+		p.initial_velocity_min = 1.0
+		p.initial_velocity_max = 5.5
+		p.gravity = Vector3(0.0, -9.0, 0.0)
+		p.color_ramp = ramp
+		p.particle_flag_align_y = true
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.035, 0.22)
+		qm.material = Mats.sprite(true, true)
+		p.mesh = qm
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.position = pos
+		root.add_child(p)
+		var l := OmniLight3D.new()
+		l.light_color = Color(0.75, 0.85, 1.0)
+		l.light_energy = 0.0
+		l.omni_range = 7.0
+		l.position = pos
+		root.add_child(l)
+		_sparkers.append(p)
+		_spark_lights.append(l)
+		_spark_wait.append(randf_range(0.5, spark_interval))
+
+## Dusty light shafts under the roof holes, leaning along the skylight.
+func _build_shafts(root: Node3D) -> void:
+	if light_shaft_strength <= 0.0:
+		return
+	var holes: Array = shed.get("roof_holes")
+	var dir := (Basis.from_euler(Vector3(deg_to_rad(-62.0), deg_to_rad(24.0), 0.0)) * Vector3(0.0, 0.0, -1.0)).normalized()
+	var mat := Mats.shaft(Color(0.72, 0.8, 0.95), light_shaft_strength)
+	var step := maxi(holes.size() / 9, 1)
+	for i in range(0, holes.size(), step):
+		var top: Vector3 = holes[i]
+		var length := top.y / maxf(-dir.y, 0.2)
+		var mid := top + dir * length * 0.5
+		for yaw in [0.0, PI * 0.5]:
+			var mi := MeshInstance3D.new()
+			var qm := QuadMesh.new()
+			qm.size = Vector2(2.2, length)
+			mi.mesh = qm
+			mi.material_override = mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# Quad +Y runs back up the shaft, so UV.y = 0 sits at the roof.
+			var y := -dir
+			var x := Vector3(cos(float(yaw)), 0.0, sin(float(yaw)))
+			x = (x - y * x.dot(y)).normalized()
+			mi.transform = Transform3D(Basis(x, y, x.cross(y)), mid)
+			root.add_child(mi)
+
+## Embers and ash drifting through the whole shed.
+func _build_embers(root: Node3D) -> void:
+	var zc := (Z_MIN + Z_MAX) * 0.5
+	var p := CPUParticles3D.new()
+	p.amount = 90
+	p.lifetime = 7.0
+	p.preprocess = 7.0
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(SHED_HALF_WIDTH - 1.0, 0.2, (Z_MAX - Z_MIN) * 0.5 - 1.0)
+	p.position = Vector3(0.0, 0.4, zc)
+	p.direction = Vector3(0.2, 1.0, 0.1)
+	p.spread = 25.0
+	p.initial_velocity_min = 0.3
+	p.initial_velocity_max = 1.1
+	p.gravity = Vector3(0.0, 0.05, 0.0)
+	p.color_ramp = _particle_ramp([Color(1.0, 0.6, 0.15, 0.0), Color(1.0, 0.5, 0.1, 0.9), Color(0.8, 0.2, 0.03, 0.0)])
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.5, 0.5)
-	var sm := StandardMaterial3D.new()
-	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sm.albedo_color = Color(1.0, 0.85, 0.75, 0.12)
-	qm.material = sm
-	snow.mesh = qm
-	root.add_child(snow)
-	HiddenChest.spawn(self, Vector3(-5.2, 0.0, -20.0), 0.6, Rect2(-CORRIDOR_HALF_WIDTH + 1.5, Z_MIN + 3.0, (CORRIDOR_HALF_WIDTH - 1.5) * 2.0, (Z_MAX - 4.0) - (Z_MIN + 3.0))) # one hidden chest, random spot
+	qm.size = Vector2(0.05, 0.05)
+	qm.material = Mats.sprite(true)
+	p.mesh = qm
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(p)
 
 # ---------------------------------------------------------------- exit
 
@@ -270,17 +493,32 @@ func _build_exit() -> void:
 	ex.name = "ExitBulkhead"
 	ex.position = Vector3(0.0, 0.0, EXIT_Z + 1.2)
 	add_child(ex)
-	var metal := _std(Color(0.35, 0.45, 0.58), 0.4, 0.7)
-	_add_box(ex, Vector3(-2.35, 2.0, 0.0), Vector3(0.4, 4.0, 0.5), metal, false)
-	_add_box(ex, Vector3(2.35, 2.0, 0.0), Vector3(0.4, 4.0, 0.5), metal, false)
-	_add_box(ex, Vector3(0.0, 4.12, 0.0), Vector3(5.1, 0.34, 0.54), metal, false)
-	for sx in [-1.0, 1.0]: # two bulkhead door halves that slide apart when unlocked
-		var half := _add_box(ex, Vector3(sx * 0.95, 1.95, 0.0), Vector3(1.9, 3.9, 0.3), _std(Color(0.5, 0.62, 0.74), 0.3, 0.7), false)
-		_add_box(half, Vector3(-sx * 0.6, 0.0, 0.17), Vector3(0.1, 3.4, 0.05), _neon(MAGENTA * 0.8), false)
-		exit_doors.append(half)
+	var M: Dictionary = shed.get("M")
+	# Two riveted shed-door leaves that slide apart into the wall when the boss is down.
+	for sx in [-1.0, 1.0]:
+		var side: float = sx
+		var leaf := Node3D.new()
+		leaf.position = Vector3(side * DOOR_W * 0.25, 0.0, 0.0)
+		ex.add_child(leaf)
+		var k: RefCounted = Kit.new()
+		var w := DOOR_W * 0.5
+		k.call("bevel_box", M["door"], Vector3(0.0, DOOR_H * 0.5, 0.0), Vector3(w - 0.02, DOOR_H, 0.16), 0.03)
+		for gy in [0.25, DOOR_H * 0.5, DOOR_H - 0.25]:
+			k.call("box", M["frame"], Vector3(0.0, float(gy), 0.1), Vector3(w - 0.1, 0.16, 0.06), 0.02)
+		k.call("beam", M["frame"], Vector3(-w * 0.5 + 0.1, 0.35, 0.11), Vector3(w * 0.5 - 0.1, DOOR_H * 0.5 - 0.1, 0.11), 0.1, 0.05, 0.01, Vector3(0.0, 0.0, 1.0))
+		k.call("beam", M["frame"], Vector3(-w * 0.5 + 0.1, DOOR_H - 0.35, 0.11), Vector3(w * 0.5 - 0.1, DOOR_H * 0.5 + 0.1, 0.11), 0.1, 0.05, 0.01, Vector3(0.0, 0.0, 1.0))
+		k.call("box", M["hazard"], Vector3(-side * (w * 0.5 - 0.16), DOOR_H * 0.5, 0.1), Vector3(0.26, DOOR_H - 0.3, 0.04))
+		var strip := _std(Color(0.2, 0.02, 0.01), 0.3, 0.0)
+		strip.emission_enabled = true
+		strip.emission = Color(1.0, 0.12, 0.05)
+		strip.emission_energy_multiplier = 2.2
+		k.call("box", strip, Vector3(-side * (w * 0.5 - 0.36), DOOR_H * 0.5, 0.125), Vector3(0.05, DOOR_H - 0.9, 0.02))
+		exit_lamps.append(strip)
+		k.call("commit", leaf, "LeafGeo")
+		exit_doors.append(leaf)
 	var title := Label3D.new()
-	title.position = Vector3(0.0, 4.95, 0.12)
-	title.pixel_size = 0.0062
+	title.position = Vector3(0.0, DOOR_H + 1.55, 0.3)
+	title.pixel_size = 0.0075
 	title.modulate = Color(1.9, 0.6, 1.7)
 	title.outline_modulate = Color(0.35, 0.15, 0.6)
 	title.text = "EXIT"
@@ -290,8 +528,8 @@ func _build_exit() -> void:
 		title.font = project_font
 	ex.add_child(title)
 	exit_sub_label = Label3D.new()
-	exit_sub_label.position = Vector3(0.0, 4.3, 0.2)
-	exit_sub_label.pixel_size = 0.0042
+	exit_sub_label.position = Vector3(0.0, DOOR_H + 0.86, 0.36)
+	exit_sub_label.pixel_size = 0.005
 	exit_sub_label.modulate = Color(0.32, 1.85, 2.25)
 	exit_sub_label.text = "LOCKED // BOSS"
 	exit_sub_label.font_size = 44
@@ -299,20 +537,20 @@ func _build_exit() -> void:
 		exit_sub_label.font = project_font
 	ex.add_child(exit_sub_label)
 	exit_trigger = Area3D.new()
-	exit_trigger.position = Vector3(0.0, 1.9, EXIT_Z + 1.2)
+	exit_trigger.position = Vector3(0.0, 1.9, EXIT_Z + 0.5)
 	var tcs := CollisionShape3D.new()
 	var tshape := BoxShape3D.new()
-	tshape.size = Vector3(3.6, 3.8, 2.2)
+	tshape.size = Vector3(DOOR_W - 0.6, 3.8, 1.6)
 	tcs.shape = tshape
 	exit_trigger.add_child(tcs)
 	add_child(exit_trigger)
 	exit_blocker = StaticBody3D.new()
 	var bcs := CollisionShape3D.new()
 	var bshape := BoxShape3D.new()
-	bshape.size = Vector3(4.6, 4.2, 0.6)
+	bshape.size = Vector3(DOOR_W + 0.2, DOOR_H, 0.5)
 	bcs.shape = bshape
 	exit_blocker.add_child(bcs)
-	exit_blocker.position = Vector3(0.0, 2.1, EXIT_Z + 2.4)
+	exit_blocker.position = Vector3(0.0, DOOR_H * 0.5, EXIT_Z + 1.2)
 	add_child(exit_blocker)
 
 func _unlock_exit() -> void:
@@ -323,7 +561,9 @@ func _unlock_exit() -> void:
 	for i in exit_doors.size():
 		var d := exit_doors[i]
 		var dir := -1.0 if d.position.x < 0.0 else 1.0
-		create_tween().tween_property(d, "position:x", d.position.x + dir * 1.7, 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		create_tween().tween_property(d, "position:x", d.position.x + dir * (DOOR_W * 0.5 - 0.1), 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	for m in exit_lamps:
+		m.emission = Color(0.2, 1.0, 0.45)
 	if exit_sub_label != null:
 		exit_sub_label.text = "NEXT CAR" if _resolve_next_level_path() != "" else "RETURN TO STATION"
 	_set_prompt("WALK INTO THE EXIT")
@@ -334,23 +574,43 @@ func _unlock_exit() -> void:
 func _spawn_boss() -> void:
 	boss = BossScript.new()
 	boss.name = "enemy_conductor_engine"
-	boss.set("player", player)
-	boss.set("enemy_element", conductor_boss_element)
-	boss.set("max_hp", conductor_boss_max_hp)
-	boss.set("move_speed", boss_move_speed)
-	boss.set("charge_time", boss_charge_time / maxf(charge_speed_multiplier, 0.1))
-	boss.set("charge_speed", conductor_charge_speed)
-	boss.set("whistle_radius", conductor_whistle_radius)
-	boss.set("model_scale", boss_scale)
-	boss.set("hover_height", boss_hover_height)
-	boss.set("model_yaw_deg", boss_model_yaw_degrees)
-	boss.set("bounds_x", CORRIDOR_HALF_WIDTH - 0.8)
-	boss.position = Vector3(0.0, 0.0, -20.0)
+	var body_half := 5.7 * cindermaw_scale
+	var settings := {
+		"player": player, "enemy_element": conductor_boss_element, "max_hp": cindermaw_max_hp, "model_scale": cindermaw_scale,
+		"engine_number": boss_engine_number, "engine_name": boss_engine_name,
+		"move_speed": boss_move_speed, "turn_speed": boss_turn_speed, "wake_distance": boss_wake_distance,
+		"preferred_distance": boss_preferred_distance,
+		"windup_time": boss_windup_time / maxf(charge_speed_multiplier, 0.1),
+		"pace_time_min": boss_pace_time_min, "pace_time_max": boss_pace_time_max, "recover_time": boss_recover_time,
+		"enrage_hp_fraction": cindermaw_enrage_hp_threshold,
+		"claw_radius": claw_slam_radius, "claw_fraction": claw_slam_damage,
+		"stomp_radius": leg_stomp_radius, "stomp_fraction": leg_stomp_damage, "stomp_wave_radius": leg_stomp_shockwave_radius,
+		"stomp_wave_speed": leg_stomp_wave_speed, "wave_fraction": leg_stomp_wave_damage,
+		"breath_range": furnace_breath_range, "breath_half_angle_deg": furnace_breath_half_angle_degrees,
+		"breath_duration": furnace_breath_duration, "breath_turn_speed": furnace_breath_turn_speed,
+		"breath_fraction": furnace_breath_damage, "breath_tick": furnace_breath_tick,
+		"charge_speed": rail_charge_speed, "charge_fraction": rail_charge_damage, "charge_lane_half_width": rail_charge_lane_half_width,
+		"bounds_x": 5.5, "bounds_z_min": Z_MIN + 2.2 + body_half, "bounds_z_max": Z_MAX - 4.2 - body_half,
+		"arena_rect": Rect2(-SHED_HALF_WIDTH + 1.6, Z_MIN + 1.0, (SHED_HALF_WIDTH - 1.6) * 2.0, (Z_MAX - 2.5) - (Z_MIN + 1.0)),
+		"limb_rect": Rect2(-SHED_HALF_WIDTH + 0.8, Z_MIN + 0.8, (SHED_HALF_WIDTH - 0.8) * 2.0, (Z_MAX - Z_MIN) - 1.6),
+		"light_shadows": boss_fire_casts_shadows,
+	}
+	for key in settings:
+		boss.set(key, settings[key])
+	for k: String in CINDERMAW_MOVESET_VARS:
+		boss.set(k, get(k))
+	boss.set("relic_drop_count", conductor_boss_relic_drop_count)
+	var lanes: Array[float] = []
+	lanes.assign(Shed.TRACK_X)
+	boss.set("lanes", lanes)
+	boss.position = boss_start
 	add_child(boss)
 	boss.connect("defeated", _on_boss_defeated)
 	boss.connect("hit_player", _on_boss_hit_player)
 	boss.connect("hp_changed", _on_boss_hp_changed)
 	boss.connect("attack_started", _on_boss_attack_started)
+	boss.connect("awakened", _on_boss_awakened)
+	boss.connect("enraged", _on_boss_enraged)
 	BossMusic.play()
 
 func _on_boss_hp_changed(hp: float, max_hp: float) -> void:
@@ -362,9 +622,17 @@ func _on_boss_hp_changed(hp: float, max_hp: float) -> void:
 		tw.tween_interval(0.25)
 		tw.tween_property(boss_bar_trail, "anchor_right", f, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
-func _on_boss_attack_started(attack_name: String) -> void:
+func _on_boss_attack_started(attack_name: String, dodge_tip: String = "") -> void:
 	if CheatState.show_attack_hints(): # boss attack captions: tutorial only unless the ATTACK HINTS cheat is on
-		_set_prompt("%s // DODGE: SHIFT-SPRINT OR JUMP" % attack_name)
+		_set_prompt("%s // %s" % [attack_name, dodge_tip if dodge_tip != "" else "DODGE: SHIFT-SPRINT OR JUMP"])
+
+func _on_boss_awakened() -> void:
+	_show_banner(CheatState.display_name("THE CONDUCTOR") + " AWAKENS")
+
+func _on_boss_enraged() -> void:
+	_show_banner("THE BOILER IS OVERHEATING")
+	if boss_name_label != null:
+		boss_name_label.add_theme_color_override("font_color", Color(1.0, 0.5, 0.3))
 
 func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 	if is_exiting or player == null or PlayerHealth.is_dead:
@@ -375,24 +643,25 @@ func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 	if not PlayerHealth.damage(dmg):
 		return
 	_show_banner("HIT // -%d HP" % int(round(dmg)))
-	var away := player.global_position - boss.global_position
+	var away := player.global_position - (boss.call("get_hit_center") as Vector3)
 	away.y = 0.0
+	var knock := float(boss.get("last_hit_knockback")) if boss.get("last_hit_knockback") != null else 0.0
 	if away.length_squared() > 0.0001:
-		player.velocity += away.normalized() * 7.0
+		player.velocity += away.normalized() * (knock if knock > 0.0 else 7.0) # Claw Slam / Leg Shot / Rail Charge stagger harder
 	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
 		player.call("play_action_clip", &"hit_chest", 1.0)
 
 func _on_boss_defeated(b: Node3D) -> void:
 	BossMusic.stop()
-	_show_banner(CheatState.display_name("CONDUCTOR ENGINE") + " DEFEATED")
+	_show_banner(CheatState.display_name("THE CONDUCTOR") + " DEFEATED")
 	if boss_bar_box != null:
 		boss_bar_box.visible = false
 	_spawn_chip_reward(b.global_position + Vector3(0.0, 1.0, 0.0))
 	_unlock_exit()
 
 func _spawn_chip_reward(origin: Vector3) -> void:
-	var lo := mini(conductor_boss_chip_min, conductor_boss_chip_max)
-	var hi := maxi(conductor_boss_chip_min, conductor_boss_chip_max)
+	var lo := maxi(mini(conductor_boss_chip_reward_min, conductor_boss_chip_reward_max), 0)
+	var hi := maxi(conductor_boss_chip_reward_min, conductor_boss_chip_reward_max)
 	var count := randi_range(lo, hi)
 	for i in count:
 		var chip := Node3D.new()
@@ -428,6 +697,18 @@ func _make_label(top: float, bottom: float, size: int, col: Color, outline: Colo
 	hud.add_child(l)
 	return l
 
+func _skew_panel(col: Color, border: Color = Color(0, 0, 0, 0), border_w: int = 0) -> Panel:
+	var p := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.skew = Vector2(0.55, 0.0)
+	sb.border_color = border
+	sb.set_border_width_all(border_w)
+	sb.anti_aliasing = true
+	p.add_theme_stylebox_override("panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
+
 func _build_hud() -> void:
 	hud = CanvasLayer.new()
 	hud.name = "ConductorHUD"
@@ -438,49 +719,62 @@ func _build_hud() -> void:
 	entry_flash.color = Color(0, 0, 0, 0)
 	entry_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(entry_flash)
-	# Boss bar: wide, top centre, clear of the top-right AGE / DATA CHIPS counters.
+	# Boss bar: wide, top centre, clear of the top-right AGE / DATA CHIPS counters. Slanted red bar in a steel frame with
+	# the name above it and a short heat gauge strip below, as in the concept.
 	boss_bar_box = Control.new()
 	boss_bar_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	boss_bar_box.offset_left = -240.0
-	boss_bar_box.offset_right = 240.0
-	boss_bar_box.offset_top = 22.0
+	boss_bar_box.offset_left = -330.0
+	boss_bar_box.offset_right = 330.0
+	boss_bar_box.offset_top = 16.0
 	boss_bar_box.offset_bottom = 96.0
 	boss_bar_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_bar_box.modulate.a = 0.0
 	hud.add_child(boss_bar_box)
-	var name_l := Label.new()
-	name_l.text = CheatState.display_name("CONDUCTOR ENGINE")
-	name_l.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	name_l.offset_bottom = 38.0
-	_style_label(name_l, 30, Color(1.0, 0.82, 0.55), Color(0.35, 0.1, 0.02))
-	boss_bar_box.add_child(name_l)
-	var frame := ColorRect.new()
-	frame.color = Color(1.0, 0.65, 0.3, 0.9)
+	boss_name_label = Label.new()
+	boss_name_label.text = CheatState.display_name(boss_title)
+	boss_name_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	boss_name_label.offset_bottom = 36.0
+	_style_label(boss_name_label, 26, Color(1.0, 0.93, 0.86), Color(0.2, 0.04, 0.02))
+	boss_bar_box.add_child(boss_name_label)
+	var frame := _skew_panel(Color(0.05, 0.03, 0.035, 0.92), Color(0.62, 0.66, 0.72, 0.95), 2)
 	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
-	frame.offset_top = 42.0
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.offset_top = 40.0
+	frame.offset_bottom = -22.0
 	boss_bar_box.add_child(frame)
-	var back := ColorRect.new()
-	back.color = Color(0.08, 0.03, 0.02, 0.95)
+	var back := Control.new()
 	back.set_anchors_preset(Control.PRESET_FULL_RECT)
-	back.offset_top = 45.0
-	back.offset_left = 3.0
-	back.offset_right = -3.0
-	back.offset_bottom = -3.0
+	back.offset_top = 44.0
+	back.offset_left = 8.0
+	back.offset_right = -8.0
+	back.offset_bottom = -26.0
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_bar_box.add_child(back)
-	boss_bar_trail = ColorRect.new()
-	boss_bar_trail.color = Color(1.0, 0.95, 0.8, 0.9)
+	boss_bar_trail = _skew_panel(Color(1.0, 0.9, 0.75, 0.9))
 	boss_bar_trail.anchor_right = 1.0
 	boss_bar_trail.anchor_bottom = 1.0
-	boss_bar_trail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	back.add_child(boss_bar_trail)
-	boss_bar_fill = ColorRect.new()
-	boss_bar_fill.color = Color(1.0, 0.4, 0.1)
+	boss_bar_fill = _skew_panel(Color(0.92, 0.13, 0.1))
 	boss_bar_fill.anchor_right = 1.0
 	boss_bar_fill.anchor_bottom = 1.0
-	boss_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	back.add_child(boss_bar_fill)
+	var shine := _skew_panel(Color(1.0, 0.55, 0.45, 0.45))
+	shine.anchor_right = 1.0
+	shine.anchor_bottom = 0.34
+	boss_bar_fill.add_child(shine)
+	var gauge := _skew_panel(Color(0.05, 0.03, 0.035, 0.92), Color(0.62, 0.66, 0.72, 0.95), 2)
+	gauge.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gauge.offset_top = 62.0
+	gauge.offset_bottom = -6.0
+	gauge.offset_left = 190.0
+	gauge.offset_right = -190.0
+	boss_bar_box.add_child(gauge)
+	var gauge_fill := _skew_panel(Color(1.0, 0.36, 0.3))
+	gauge_fill.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gauge_fill.offset_top = 3.0
+	gauge_fill.offset_bottom = -3.0
+	gauge_fill.offset_left = 6.0
+	gauge_fill.offset_right = -6.0
+	gauge.add_child(gauge_fill)
 	prompt_label = _make_label(-230.0, -170.0, 26, Color(1.0, 0.75, 0.4), Color(0.12, 0.05, 0.02), Control.PRESET_CENTER_BOTTOM)
 	banner_label = _make_label(-180.0, -120.0, 38, Color(1.0, 0.85, 0.6), Color(0.25, 0.1, 0.05), Control.PRESET_CENTER)
 	banner_label.modulate.a = 0.0
@@ -493,8 +787,17 @@ func _build_hud() -> void:
 	complete_label.text = "AREA COMPLETE // RETURNING TO STATION" if _resolve_next_level_path() == "" else "AREA COMPLETE // NEXT CAR"
 	complete_label.visible = false
 
+## Helper / objective prompt: hidden unless show_helper_prompts (or the ATTACK HINTS cheat) is on.
 func _set_prompt(text: String) -> void:
-	prompt_label.text = text
+	_set_key_prompt(text if _helpers_on() else "")
+
+## A prompt the player truly needs: always shown.
+func _set_key_prompt(text: String) -> void:
+	if prompt_label != null:
+		prompt_label.text = text
+
+func _helpers_on() -> bool:
+	return show_helper_prompts or preload("res://scripts/cheats.gd").cheat_attack_hints
 
 func _show_banner(text: String) -> void:
 	banner_label.text = text
@@ -507,11 +810,28 @@ func _show_banner(text: String) -> void:
 
 # ---------------------------------------------------------------- exit flow
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_update_ambience(delta)
 	if player == null or is_exiting or exit_locked or PlayerHealth.is_dead:
 		return
 	if exit_trigger != null and exit_trigger.overlaps_body(player):
 		_complete_car()
+
+## Flickering beacons and pendants, and the snapped cables spitting sparks.
+func _update_ambience(delta: float) -> void:
+	_fx_clock += delta
+	for i in _floor_lights.size():
+		_floor_lights[i].light_energy = amber_lamp_energy * (0.82 + 0.18 * sin(_fx_clock * 3.1 + float(i) * 1.7))
+	for i in _pendants.size():
+		var f := sin(_fx_clock * (11.0 + float(i) * 3.0)) * sin(_fx_clock * 2.3 + float(i))
+		_pendants[i].light_energy = 5.0 * (1.0 if f > -0.55 else 0.25)
+	for i in _sparkers.size():
+		_spark_lights[i].light_energy = move_toward(_spark_lights[i].light_energy, 0.0, delta * 14.0)
+		_spark_wait[i] -= delta
+		if _spark_wait[i] <= 0.0:
+			_spark_wait[i] = maxf(spark_interval, 0.3) * randf_range(0.4, 1.6)
+			_sparkers[i].restart()
+			_spark_lights[i].light_energy = 3.5
 
 func _complete_car() -> void:
 	is_exiting = true
@@ -575,6 +895,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_slash()
 
 func _try_slash() -> void:
+	if preload("res://scripts/weapon_archetype_combat.gd").intercept(self): # archetype weapons (weapon_archetypes_manager.gd) fight their own way
+		return
 	if player == null or is_exiting:
 		return
 	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):

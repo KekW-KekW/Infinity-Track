@@ -8,8 +8,10 @@ extends Node3D
 ##      the Mixamo zombies sealed in ice) claw up out of the circle. Laser Light Blade, Over Charge, the element 1.5x rule and the
 ##      1-3 Data Chip drops all work on them as on every other car enemy.
 ##   3. When the last one falls he wakes (frost_boss.gd): the ice bursts off, the car shakes, he rises, walks down the dais and roars;
-##      then the wide LORD OF SNOW bar appears top centre. Melee and ground slam only, every hit an area; each hit Chills and Slows.
-##   4. At 0 HP: the bar goes, CONDUCTOR SLAIN (RunManager, for any *_boss.gd), boss_chip_reward_min..max Data Chips, a Rare or
+##      then the wide LORD OF SNOW bar appears top centre. Dec 15 moveset (frost_boss.gd): cleave, 360 sweep, slam + shockwave,
+##      spike burst, permafrost pillars, frost nova, ice-skate lunge; no floor markers; each hit Chills and Slows.
+##   4. At 0 HP: the bar goes, CONDUCTOR SLAIN (RunManager, for any *_boss.gd), frost_boss_chip_reward_min..max Data Chips,
+##      frost_boss_relic_drop_count Lord of Snow totems (relics_live.gd), a Rare or
 ##      better Rime Dagger (luck scaled, see _drop_dagger) and EXIT unlocks.
 
 const CheatState := preload("res://scripts/cheats.gd")
@@ -41,27 +43,40 @@ const CYAN := Color(0.22, 1.95, 2.35)
 const MAGENTA := Color(2.35, 0.32, 1.85)
 
 enum Phase { SLEEPING, GUARD, WAKING, BOSS, CLEARED }
+## Moveset exports pushed into frost_boss.gd under the same name.
+const BOSS_MOVESET_VARS: PackedStringArray = ["frost_attack_speed_multiplier", "frost_tracking_turn_rate",
+	"show_attack_destination_indicators", "spear_length", "auto_bind_best_available_animations", "cleave_windup", "sweep_windup", "slam_windup",
+	"spike_windup", "pillar_windup", "nova_windup", "lunge_windup", "hit_stop_time", "heavy_knockback", "shockwave_radius",
+	"shockwave_speed", "ice_spike_count", "ice_spike_volleys", "ice_spike_spread_deg", "ice_spike_speed", "pillar_lines",
+	"pillar_count", "pillar_spacing", "pillar_fan_deg", "pillar_stagger", "pillar_radius", "pillar_height", "pillar_linger",
+	"nova_radius", "skate_distance", "skate_time", "cleave_damage", "sweep_damage", "slam_damage", "shockwave_damage",
+	"spike_damage", "pillar_damage", "nova_damage", "lunge_damage"]
 ## zombie_enemy.gd kinds.
 const KIND_SHAMBLER := 0
 const KIND_RUNNER := 1
 const KIND_BRUTE := 2
 
+@export_group("Helper Text")
+## Objective / hint lines at the bottom of the screen. Off = hidden; only prompts marked necessary (_set_key_prompt)
+## still show. The ATTACK HINTS cheat also turns them back on.
+@export var show_helper_prompts: bool = false
 @export_group("Lord of Snow")
 ## Frost thralls guarding the sleeping Lord of Snow.
 @export_range(0, 12) var small_minion_count: int = 4
 ## Wardens: bigger, tougher, harder-hitting thralls.
 @export_range(0, 4) var big_minion_count: int = 1
-@export var lord_of_snow_max_hp: float = 60.0
+## Lord of Snow max health (Dec 15: was lord_of_snow_max_hp).
+@export var frost_throne_max_hp: float = 60.0
 ## Height of the Lord of Snow in metres (the throne is sized to him).
 @export var lord_of_snow_scale: float = 4.2
 ## Reach of his halberd cleave / sweep areas in metres.
 @export var melee_aoe_radius: float = 5.5
-## Reach of the ground slam shockwave in metres.
+## Ground slam: the blast under his landing is 0.42 x this (metres).
 @export var slam_aoe_radius: float = 7.5
 ## Seconds the Chilled + Slow from each of his hits lasts (refreshed by each hit).
-@export var chill_duration: float = 3.0
-## Player movement speed multiplier while slowed by him (0.5 = half speed).
-@export_range(0.1, 1.0, 0.05) var slow_multiplier: float = 0.5
+@export var chill_slow_duration: float = 3.0
+## Player movement speed multiplier while Chilled + Slowed by him (0.5 = half speed).
+@export_range(0.1, 1.0, 0.05) var chilled_slow_multiplier: float = 0.5
 @export_enum("Fire", "Water", "Earth", "Frozen") var frost_boss_element: String = "Frozen"
 ## Fraction of the player's max health removed by a full-strength hit (before the element multiplier).
 @export_range(0.01, 1.0, 0.01) var boss_attack_damage_fraction: float = 0.2
@@ -71,10 +86,66 @@ const KIND_BRUTE := 2
 @export_range(0, 10) var frost_chill_stacks_per_hit: int = 1
 ## Light-blue screen flash when the player is chilled.
 @export var frost_flash_color: Color = Color(0.6, 0.9, 1.0, 0.6)
-@export var boss_move_speed: float = 2.4
-@export var boss_charge_time: float = 1.3
-## Attack wind-up speed multiplier (1.5 = wind-ups take 1/1.5 as long).
-@export var charge_speed_multiplier: float = 1.5
+@export var boss_move_speed: float = 2.8
+## His double-bladed ice spear, tip to tip, in metres (at lord_of_snow_scale 4.2; scales with him).
+@export var spear_length: float = 5.6
+@export_group("Lord of Snow Moveset")
+## Scales every wind-up, glide and recovery (1.3 = 30% faster, 0.8 = slower).
+@export_range(0.3, 3.0, 0.05) var frost_attack_speed_multiplier: float = 1.0
+## Degrees per second he turns to face Space Nomad while tracking.
+@export var frost_tracking_turn_rate: float = 420.0
+## He stops tracking this many seconds before each blow lands (0.1 = right before the swing).
+@export_range(0.0, 1.0, 0.01) var frost_track_lock_lead: float = 0.1
+## Off: no floor rings, wedges or lines before an attack (only his stance, frost build-up and sound give it away).
+@export var show_attack_destination_indicators: bool = false
+## On: each move uses the best clip found in his library (Mixamo Power Slash, 360 sweep, casting, ...); off: plain fallbacks.
+@export var auto_bind_best_available_animations: bool = true
+@export var cleave_windup: float = 0.75
+@export var sweep_windup: float = 0.8
+@export var slam_windup: float = 0.95
+@export var spike_windup: float = 0.7
+@export var pillar_windup: float = 0.8
+@export var nova_windup: float = 0.6
+@export var lunge_windup: float = 0.45
+## Seconds he stands between blows (random in this range) and after a blow.
+@export var boss_pace_time_min: float = 0.3
+@export var boss_pace_time_max: float = 0.7
+@export var boss_recover_time: float = 0.5
+## Freeze-frame on every impact for weight (seconds).
+@export_range(0.0, 0.3, 0.01) var hit_stop_time: float = 0.09
+## Knockback speed of his heavy hits (cleave, slam, lunge).
+@export var heavy_knockback: float = 11.0
+## Ground Slam: how far the shockwave ring travels (metres) and how fast.
+@export var shockwave_radius: float = 10.0
+@export var shockwave_speed: float = 13.0
+## Glacial Spike Burst: shards per volley, volleys, fan width (degrees), shard speed.
+@export_range(1, 24) var ice_spike_count: int = 7
+@export_range(1, 5) var ice_spike_volleys: int = 2
+@export var ice_spike_spread_deg: float = 54.0
+@export var ice_spike_speed: float = 22.0
+## Permafrost Pillars: lines, pillars per line, gap, fan (degrees), delay between pillars, size, seconds they stand.
+@export_range(1, 7) var pillar_lines: int = 3
+@export_range(1, 16) var pillar_count: int = 7
+@export var pillar_spacing: float = 1.7
+@export var pillar_fan_deg: float = 24.0
+@export var pillar_stagger: float = 0.06
+@export var pillar_radius: float = 1.1
+@export var pillar_height: float = 3.2
+@export var pillar_linger: float = 1.2
+## Frost Nova Pulse radius (metres).
+@export var nova_radius: float = 4.8
+## Ice-Skate Lunge: longest glide (metres) and its duration.
+@export var skate_distance: float = 10.0
+@export var skate_time: float = 0.5
+## Damage of each move as a fraction of a full-strength hit (boss_attack_damage_fraction).
+@export var cleave_damage: float = 1.15
+@export var sweep_damage: float = 0.9
+@export var slam_damage: float = 1.3
+@export var shockwave_damage: float = 0.75
+@export var spike_damage: float = 0.45
+@export var pillar_damage: float = 0.8
+@export var nova_damage: float = 0.85
+@export var lunge_damage: float = 1.0
 @export_group("Guard")
 @export var small_minion_hp: float = 3.0
 @export var big_minion_hp: float = 10.0
@@ -83,8 +154,11 @@ const KIND_BRUTE := 2
 @export var big_minion_damage_multiplier: float = 1.3
 @export_range(0, 10) var minion_chill_stacks_per_hit: int = 1
 @export_group("Rewards")
-@export var boss_chip_reward_min: int = 25
-@export var boss_chip_reward_max: int = 40
+## Data Chips burst out of him on defeat (random in this range).
+@export var frost_boss_chip_reward_min: int = 25
+@export var frost_boss_chip_reward_max: int = 40
+## Totems (relics) from the Lord of Snow set dropped on defeat (relics_live.gd reads the boss's relic_drop_count).
+@export_range(0, 3) var frost_boss_relic_drop_count: int = 1
 ## Rime Dagger drop chances, checked Legendary first, then Epic, then Rare. Each cleared Boss Car adds +5% to all three.
 @export_range(0.0, 1.0, 0.01) var dagger_rare_chance: float = 0.30
 @export_range(0.0, 1.0, 0.01) var dagger_epic_chance: float = 0.10
@@ -383,7 +457,7 @@ func _raise_guard() -> void:
 			e.set("emerge_delay", 0.15 + 0.35 * float(k) + (0.5 if bool(e.get("big")) else 0.0))
 	_add_shake(0.35)
 	_show_banner("HIS GUARD RISES")
-	exit_sub_label.text = "LOCKED // DEFEAT HIS GUARD"
+	exit_sub_label.text = "LOCKED // DEFEAT HIS GUARD" if _helpers_on() else "LOCKED"
 	_update_guard_prompt()
 
 func _update_guard_prompt() -> void:
@@ -422,12 +496,18 @@ func _spawn_boss() -> void:
 	boss.name = "enemy_lord_of_snow"
 	boss.set("player", player)
 	boss.set("enemy_element", frost_boss_element)
-	boss.set("max_hp", lord_of_snow_max_hp)
+	boss.set("max_hp", frost_throne_max_hp)
 	boss.set("model_scale", lord_of_snow_scale)
 	boss.set("melee_aoe_radius", melee_aoe_radius)
 	boss.set("slam_aoe_radius", slam_aoe_radius)
 	boss.set("move_speed", boss_move_speed)
-	boss.set("charge_time", boss_charge_time / maxf(charge_speed_multiplier, 0.1))
+	boss.set("track_lock_lead", frost_track_lock_lead)
+	boss.set("pace_time_min", boss_pace_time_min)
+	boss.set("pace_time_max", boss_pace_time_max)
+	boss.set("recover_time", boss_recover_time)
+	boss.set("relic_drop_count", frost_boss_relic_drop_count)
+	for v: String in BOSS_MOVESET_VARS:
+		boss.set(v, get(v))
 	boss.set("bounds", _field(1.6))
 	boss.set("obstacles", _obstacles())
 	boss.set("descend_to", room.get("descend_to"))
@@ -478,7 +558,7 @@ func _on_boss_attack_started(attack_name: String) -> void:
 	if CheatState.show_attack_hints(): # boss attack captions: tutorial only unless the ATTACK HINTS cheat is on
 		_set_prompt("%s // ROLL, JUMP OR GET CLEAR" % attack_name)
 
-## Every hit of his is an area: damage, then Chilled (chill stacks + Over Charge costs up) and Slowed for chill_duration.
+## Every hit of his is an area: damage, then Chilled (chill stacks + Over Charge costs up) and Slowed for chill_slow_duration (chilled_slow_multiplier).
 func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 	if is_exiting or player == null or PlayerHealth.is_dead:
 		return
@@ -488,8 +568,8 @@ func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 		return # rolling i-frames
 	_show_banner("HIT // -%d HP // CHILLED + SLOWED" % int(round(dmg)))
 	if player.has_method("apply_slow"):
-		player.call("apply_slow", slow_multiplier, chill_duration)
-	PlayerOvercharge.apply_drain_multiplier(frost_stamina_cost_multiplier, chill_duration)
+		player.call("apply_slow", chilled_slow_multiplier, chill_slow_duration)
+	PlayerOvercharge.apply_drain_multiplier(frost_stamina_cost_multiplier, chill_slow_duration)
 	if frost_chill_stacks_per_hit > 0:
 		Elements.chill_player(player, frost_chill_stacks_per_hit)
 	if chill_flash != null:
@@ -498,8 +578,11 @@ func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 	_add_shake(0.3)
 	var away := player.global_position - boss.global_position
 	away.y = 0.0
+	var kb := 7.0
+	if boss.get("last_hit_knockback") != null:
+		kb = float(boss.get("last_hit_knockback"))
 	if away.length_squared() > 0.0001:
-		player.velocity += away.normalized() * 7.0
+		player.velocity += away.normalized() * kb
 	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
 		player.call("play_action_clip", &"hit_chest", 1.0)
 
@@ -516,8 +599,8 @@ func _on_boss_defeated(b: Node3D) -> void:
 	tw.tween_method(func(v: float) -> void: room.call("set_awake", v), 1.0, 0.25, 3.0)
 
 func _spawn_chip_reward(origin: Vector3) -> void:
-	var lo := mini(boss_chip_reward_min, boss_chip_reward_max)
-	var hi := maxi(boss_chip_reward_min, boss_chip_reward_max)
+	var lo := mini(frost_boss_chip_reward_min, frost_boss_chip_reward_max)
+	var hi := maxi(frost_boss_chip_reward_min, frost_boss_chip_reward_max)
 	var count := randi_range(lo, hi)
 	for i in count:
 		var chip := Node3D.new()
@@ -736,8 +819,17 @@ func _build_boss_bar() -> void:
 		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		back.add_child(n)
 
+## Helper / objective prompt: hidden unless show_helper_prompts (or the ATTACK HINTS cheat) is on.
 func _set_prompt(text: String) -> void:
-	prompt_label.text = text
+	_set_key_prompt(text if _helpers_on() else "")
+
+## A prompt the player truly needs: always shown.
+func _set_key_prompt(text: String) -> void:
+	if prompt_label != null:
+		prompt_label.text = text
+
+func _helpers_on() -> bool:
+	return show_helper_prompts or preload("res://scripts/cheats.gd").cheat_attack_hints
 
 func _show_banner(text: String) -> void:
 	banner_label.text = text
@@ -827,6 +919,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_slash()
 
 func _try_slash() -> void:
+	if preload("res://scripts/weapon_archetype_combat.gd").intercept(self): # archetype weapons (weapon_archetypes_manager.gd) fight their own way
+		return
 	if player == null or is_exiting:
 		return
 	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):

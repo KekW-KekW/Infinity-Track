@@ -84,6 +84,11 @@ func _in_hole(x: float, z: float, pad: float = 0.0) -> bool:
 # ---------------------------------------------------------------- floor + channels
 
 func _floor() -> void:
+	# Dark earth bed under the paving (like the courtyard's), so joints, missing slabs and the floor under the cell grilles and
+	# the portcullis show dirt instead of the bare void. Kept off the water channels so it never covers the water.
+	_bed(-CH_IN, CH_IN, CZ_N - 1.0 - 2.6, CZ_S)
+	for s: float in [-1.0, 1.0]:
+		_bed(CH_OUT if s > 0 else -(CW + WALL_T_C + 0.1), CW + WALL_T_C + 0.1 if s > 0 else -CH_OUT, CZ_N, CZ_S)
 	_paving(-CH_IN + 0.02, CH_IN - 0.02, CZ_N, CZ_S, fy, Vector2(1.0, 1.8), Vector2(0.9, 1.3), 1.4)
 	for s: float in [-1.0, 1.0]:
 		var xa := CH_OUT + 0.02 if s > 0 else -CW
@@ -120,6 +125,17 @@ func _floor() -> void:
 		cs.shape = sh
 		cs.position = Vector3(s * (CH_IN + CH_OUT) * 0.5, fy - 0.048, (CZ_N + CZ_S) * 0.5)
 		wet.add_child(cs)
+
+func _bed(x0: float, x1: float, z0: float, z1: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = "CanalBed"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(x1 - x0, z1 - z0)
+	mi.mesh = pm
+	mi.material_override = M.get_mat(M.DIRT)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3((x0 + x1) * 0.5, fy - 0.06, (z0 + z1) * 0.5)
+	hall.add_child(mi)
 
 func _water() -> void:
 	var noise := FastNoiseLite.new()

@@ -1,13 +1,21 @@
 extends Node3D
-## CAPTAIN DREADNOUGHT (boss_pirate_captain): Water-element (configurable) cyber-corsair captain of the pirate galleon in island_car_1.
+## CYBORG PIRATE CAPTAIN (boss_pirate_captain): Water-element (configurable) cyber-corsair captain of the pirate galleon in island_car_1.
 ## Looks: Mixamo's Ganfaul with Mixamo combat clips (assets/pirate/crew/ganfaul.res), dressed by hand with a gold-laced tricorn, a magenta
 ## cyber-eye, an energy cutlass and a six-barrel plasma cannon over his left forearm. Without those files the older code-built captain is used.
-## He appears on the ship's deck, leaps down to the arena island, then cycles three TELEGRAPHED attacks:
-##   1. CUTLASS CHARGE - lock-on bar on the deck, glint, then a rapid dash along the bar (roll or sidestep).
-##   2. BROADSIDE      - fan of firing lanes, then a volley of slow-ish cannonballs along each lane (roll / sprint between lanes).
-##   3. DECK SLAM      - leaps at your position, a ring marks the impact, shockwave on landing (jump it or stay outside the ring).
+## He appears on the ship's deck, leaps down to the arena island, then fights with (Dec 15 rework):
+##   CUTLASS FLURRY  signature: blade gleam + stance, then pirate_flurry_repeat_count sets of pirate_flurry_swings_per_set quick
+##                   swings, pressing forward; between sets he re-tracks Space Nomad and closes the gap. In rage the last swing of
+##                   every set throws a magenta energy arc.
+##   BROADSIDE       arm cannon fires a fan of plasma balls across the lanes (sidestep, dash or roll between them).
+##   HARPOON PULL    arm-cannon harpoon on a cable; if it catches Space Nomad it reels him in into a cutlass strike. Roll to dodge it.
+##   PEG-LEG SLAM    leaps at Space Nomad (re-aims in the air), stomps: impact + a shockwave ring that runs out (roll through it).
+##   HAZARD TOSS     lobs a plasma canister ahead of Space Nomad; it bursts into a burning plasma pool for a few seconds.
+## No floor markers show where attacks go (show_attack_destination_indicators): read his stance, blade glow, eye and sound.
+## He tracks Space Nomad (pirate_tracking_turn_rate) until track_lock_lead seconds before each attack, and never uses the
+## same move twice in a row. Under pirate_rage_hp_threshold he recovers faster and adds the energy arcs.
 ## Joins "blade_target" (alive / get_hit_center() / take_hit()) so the laser blade hits him through Elements.blade_hit.
 ## Skipped by enemy_health_bars.gd (the car shows a top-of-screen boss bar). The car pushes the tunables in BEFORE add_child.
+## relics_live.gd drops relic_drop_count relics of his set when he dies.
 ## Optional model: assets/enemies/pirate_captain.glb replaces the placeholder visual (normalised to model_scale x 1.9 m).
 
 signal defeated(enemy: Node3D)
@@ -16,7 +24,7 @@ signal hp_changed(hp: float, max_hp: float)
 signal attack_started(attack_name: String)
 
 enum State { INTRO, LEAP, PACE, TELEGRAPH, ACT, RECOVER, DEAD }
-enum Atk { CHARGE, BROADSIDE, SLAM }
+enum Atk { FLURRY, BROADSIDE, HARPOON, SLAM, CANISTER }
 
 const MODEL_PATH := "res://assets/enemies/pirate_captain.glb"
 const CYAN := Color(0.3, 1.9, 2.3)
@@ -29,6 +37,7 @@ const Props := preload("res://scripts/pirate_props.gd")
 const CREW_PATH := "res://assets/pirate/crew/ganfaul.res"
 const BODY_HEIGHT := 1.9
 const WARN := Color(2.2, 0.5, 0.25)
+const ATK_NAMES := ["CUTLASS FLURRY", "BROADSIDE", "HARPOON PULL", "PEG-LEG SLAM", "HAZARD TOSS"]
 
 var player: Node3D
 var enemy_element: String = "Water"
@@ -36,11 +45,11 @@ var max_hp: float = 45.0
 var hp: float = 45.0
 var alive: bool = true
 var move_speed: float = 3.2
-## Telegraph time (s) of the Cutlass Charge; the other attacks scale off it. The car divides by charge_speed_multiplier.
+## Base wind-up (s) of every attack (the car divides it by charge_speed_multiplier).
 var charge_time: float = 1.0
-var charge_speed: float = 15.0
+var charge_speed: float = 15.0 ## gap-closing dash speed between flurry sets (m/s)
 var charge_length: float = 15.0
-var slam_radius: float = 5.0
+var slam_radius: float = 5.0 ## how far the peg-leg shockwave ring runs (x 2) and the base for the impact radius
 var broadside_lanes: int = 5
 var broadside_arc_deg: float = 64.0
 var ball_speed: float = 9.5
@@ -50,15 +59,45 @@ var recover_time: float = 1.4
 var intro_time: float = 2.2
 var leap_time: float = 1.6
 var bounds: Rect2 = Rect2(-8.0, -40.0, 16.0, 24.0)
-## Where he stands for his intro (the ship's deck) and the spot he leaps down to. Same point = no leap.
+## Where he waits on the ship's deck during the intro, and the arena spot he leaps down to.
 var deck_start: Vector3 = Vector3.ZERO
 var arena_start: Vector3 = Vector3.ZERO
+# --- Dec 15 moveset (pushed in by island_car_1.gd, see its "Pirate Boss Moveset" exports)
+var auto_bind_best_available_animations: bool = true
+var show_attack_destination_indicators: bool = false
+var pirate_tracking_turn_rate: float = 280.0 ## degrees per second he turns to follow Space Nomad
+var track_lock_lead: float = 0.1 ## seconds before an attack starts when he stops turning
+var pirate_flurry_swings_per_set: int = 5
+var pirate_flurry_repeat_count: int = 3
+var pirate_flurry_swing_interval: float = 0.22
+var pirate_flurry_cycle_pause: float = 0.45
+var pirate_flurry_reach: float = 2.7
+var pirate_flurry_hit_fraction: float = 0.25 ## damage of one flurry swing (fraction of a full boss hit)
+var pirate_flurry_advance_speed: float = 2.6 ## m/s he presses forward while swinging
+var pirate_rage_hp_threshold: float = 0.5
+var pirate_rage_recovery_multiplier: float = 0.75
+var pirate_arc_speed: float = 14.0
+var pirate_arc_range: float = 13.0
+var pirate_arc_fraction: float = 0.5
+var harpoon_speed: float = 24.0
+var harpoon_range: float = 20.0
+var harpoon_reel_speed: float = 10.0
+var harpoon_fraction: float = 0.25
+var slam_leap_air_time: float = 0.75
+var slam_impact_radius: float = 2.6
+var shockwave_speed: float = 10.0
+var canister_flight_time: float = 0.9
+var hazard_radius: float = 2.6
+var hazard_time: float = 5.0
+var hazard_tick: float = 0.6
+var hazard_fraction: float = 0.25
+var relic_drop_count: int = 1 ## read by relics_live.gd when he dies
 
 var state: int = State.INTRO
 var _t: float = 0.0
 var _time: float = 0.0
-var _next_atk: int = Atk.CHARGE
-var _atk: int = Atk.CHARGE
+var _atk: int = Atk.FLURRY
+var _last_atk: int = -1
 var _pace_time: float = 1.5
 var _strafe: float = 1.0
 var _lock_dir: Vector3 = Vector3.FORWARD
@@ -67,7 +106,11 @@ var _from: Vector3 = Vector3.ZERO
 var _traveled: float = 0.0
 var _hit_done: bool = false
 var _fired: bool = false
-
+var _phase: int = 0
+var _set: int = 0
+var _swing: int = 0
+var _swing_t: float = 0.0
+var _raged: bool = false
 var _rig: Node3D
 var _arm_r: Node3D
 var _arm_l: Node3D
@@ -78,6 +121,11 @@ var _flash_tween: Tween
 var _tele: Array[MeshInstance3D] = []
 var _tele_mat: StandardMaterial3D
 var _balls: Array = []
+var _arcs: Array = [] ## {node, pos, dir, dist, hit}
+var _waves: Array = [] ## {node, at, r, hit}
+var _pools: Array = [] ## {node, fx, mat, at, t, tick}
+var _cans: Array = [] ## {node, from, to, t}
+var _harpoon: Dictionary = {} ## {node, cable, pos, dir, dist, latched, back}
 var _anim: AnimationPlayer
 var _lib: AnimationLibrary
 var _skel: Skeleton3D
@@ -298,7 +346,15 @@ func _play(clip: StringName, speed: float = 1.0, restart: bool = false) -> void:
 func _strike_of(clip: StringName) -> float:
 	return float(_lib.get_animation(clip).get_meta("strike", 0.8)) if _lib != null else 0.8
 
-## Picks the clip for what the captain is doing, steps it, then points the cannon arm while he lines up a broadside.
+## First clip of `names` that Ganfaul's library has (auto_bind_best_available_animations), else the first name.
+func _pick(names: Array) -> StringName:
+	if _lib != null and auto_bind_best_available_animations:
+		for n in names:
+			if _lib.has_animation(StringName(n)):
+				return StringName(n)
+	return StringName(names[0])
+
+## Picks the clip for what the captain is doing, steps it, then points the cannon arm while he aims (broadside / harpoon).
 func _animate(delta: float) -> void:
 	if _anim == null:
 		return
@@ -308,33 +364,35 @@ func _animate(delta: float) -> void:
 		State.LEAP:
 			_play(&"leap", _strike_of(&"leap") / maxf(leap_time, 0.1))
 		State.PACE:
-			_play(&"walk", move_speed / (1.3 * model_scale) * 1.2)
+			_play(_pick(["walk", "run"]), move_speed / (1.3 * model_scale) * 1.2)
 		State.TELEGRAPH:
 			match _atk:
-				Atk.CHARGE:
-					_play(&"slash_wide", _strike_of(&"slash_wide") * 0.62 / _tele_time()) # winds up, then holds
-				Atk.BROADSIDE:
-					_play(&"idle")
+				Atk.FLURRY: # stance: blade drawn back, holds at the top of the wind-up
+					var c := _pick(["slash_wide", "combo", "slash_in"])
+					_play(c, _strike_of(c) * 0.62 / _tele_time())
+				Atk.BROADSIDE, Atk.HARPOON:
+					_play(_pick(["aim", "idle"]))
 				Atk.SLAM:
 					_play(&"leap", _strike_of(&"leap") * 0.42 / _tele_time())
+				Atk.CANISTER: # overhand lob wind-up
+					var c := _pick(["slash_down", "slash_wide"])
+					_play(c, _strike_of(c) * 0.55 / _tele_time())
 		State.ACT:
 			match _atk:
-				Atk.CHARGE:
-					_play(&"run_armed", 1.9)
 				Atk.SLAM:
-					_play(&"leap", _strike_of(&"leap") * 0.58 / 0.6)
+					_play(&"leap", _strike_of(&"leap") * 0.58 / maxf(slam_leap_air_time, 0.1))
+				Atk.BROADSIDE, Atk.CANISTER:
+					if _clip != &"shoot" and _atk == Atk.BROADSIDE:
+						_play(_pick(["shoot", "aim"]), 1.4, true)
 		State.RECOVER:
-			if _atk == Atk.CHARGE and _clip == &"run_armed":
-				_play(&"slash_out", 1.3)
-				_anim.seek(_strike_of(&"slash_out") * 0.6)
-			elif _atk == Atk.SLAM:
+			if _atk == Atk.SLAM:
 				_anim.speed_scale = 1.0
 			if not _anim.is_playing():
 				_play(&"idle")
 	_anim.advance(delta)
-	var want := 1.0 if _atk == Atk.BROADSIDE and (state == State.TELEGRAPH or state == State.ACT or (state == State.RECOVER and _t < 0.5)) else 0.0
-	_aim = move_toward(_aim, want, delta * 3.5)
-	if _aim > 0.0:
+	var aiming := (_atk == Atk.BROADSIDE or _atk == Atk.HARPOON) and (state == State.TELEGRAPH or state == State.ACT or (state == State.RECOVER and _t < 0.5))
+	_aim = move_toward(_aim, 1.0 if aiming else 0.0, delta * 3.5)
+	if _aim > 0.0 and _skel != null:
 		var dir := Vector3(sin(rotation.y), -0.06, cos(rotation.y)).normalized()
 		_point_bone("LeftArm", dir.rotated(Vector3.UP, 0.18), _aim)
 		_point_bone("LeftForeArm", dir, _aim)
@@ -562,15 +620,62 @@ func _tele_time() -> float:
 			return charge_time * 1.2
 		Atk.SLAM:
 			return charge_time * 1.1
+		Atk.HARPOON:
+			return charge_time * 0.9
+		Atk.CANISTER:
+			return charge_time * 0.8
 	return charge_time
 
 func _attack_name() -> String:
-	return ["CUTLASS CHARGE", "BROADSIDE", "DECK SLAM"][_atk]
+	return ATK_NAMES[_atk]
+
+func _forward() -> Vector3:
+	return Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+
+func _turn_to(dir: Vector3, delta: float, deg_per_s: float) -> void:
+	if dir.length_squared() < 0.0001:
+		return
+	var a := wrapf(atan2(dir.x, dir.z) - rotation.y, -PI, PI)
+	var m := deg_to_rad(deg_per_s) * delta
+	rotation.y += clampf(a, -m, m)
+
+func _flat_dist(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+func _player_vel() -> Vector3:
+	if player == null or not is_instance_valid(player):
+		return Vector3.ZERO
+	var v = player.get("velocity")
+	return Vector3(v.x, 0.0, v.z) if v is Vector3 else Vector3.ZERO
+
+## Rolling or off the ground: dodges the shockwave ring and the harpoon.
+func _dodging() -> bool:
+	return bool(player.get("is_rolling")) or _ppos().y > global_position.y + 0.7
+
+func _hurt(fraction: float) -> void:
+	if _targetable():
+		hit_player.emit(self, fraction)
+
+func _unshaded(col: Color, alpha: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = Color(col.r, col.g, col.b, alpha)
+	return m
+
+func _world(n: Node3D) -> Node3D:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	get_parent().add_child(n)
+	return n
 
 # ---------------------------------------------------------------- update
 
 func _process(delta: float) -> void:
 	_update_balls(delta)
+	_update_hazards(delta)
 	if not alive:
 		if _anim != null:
 			_anim.advance(delta)
@@ -607,34 +712,46 @@ func _think(delta: float) -> void:
 		State.ACT:
 			_update_act(delta)
 		State.RECOVER:
+			_turn_to(_flat_to_player(), delta, pirate_tracking_turn_rate * 0.5)
 			_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -0.2, clampf(6.0 * delta, 0.0, 1.0)) if _arm_r != null else 0.0
-			if _t >= recover_time:
+			if _t >= recover_time * (pirate_rage_recovery_multiplier if _raged else 1.0):
 				state = State.PACE
 				_t = 0.0
-				_pace_time = randf_range(1.0, 1.7)
+				_pace_time = randf_range(0.6, 1.1) if _raged else randf_range(0.9, 1.5)
+
+## Range-weighted pick that never repeats the last move.
+func _pick_attack(dist: float) -> int:
+	var pool: Array = [Atk.FLURRY, Atk.BROADSIDE, Atk.HARPOON, Atk.SLAM, Atk.CANISTER]
+	if dist < 6.0:
+		pool.append_array([Atk.FLURRY, Atk.FLURRY, Atk.SLAM])
+	else:
+		pool.append_array([Atk.HARPOON, Atk.BROADSIDE, Atk.CANISTER])
+	pool = pool.filter(func(a): return a != _last_atk)
+	return pool[randi() % pool.size()]
 
 func _update_pace(delta: float) -> void:
 	var to_p := _flat_to_player()
 	var dist := to_p.length()
-	_face(to_p, 5.0, delta)
+	_turn_to(to_p, delta, pirate_tracking_turn_rate)
 	if _arm_r != null:
 		_arm_r.rotation.x = -0.3 + sin(_time * 4.0) * 0.1
 	if _targetable() and dist > 0.1:
 		var dir := to_p.normalized()
 		var tangent := Vector3(-dir.z, 0.0, dir.x) * _strafe
-		var radial := dir * clampf((dist - 5.5) * 0.4, -1.0, 1.0)
+		var radial := dir * clampf((dist - 5.0) * 0.4, -1.0, 1.0)
 		position += (tangent * 0.7 + radial).normalized() * move_speed * delta
 		_clamp_field()
 	if _t >= _pace_time and _targetable():
-		_atk = _next_atk
-		_next_atk = (_next_atk + 1) % 3
+		_atk = _pick_attack(dist)
+		_last_atk = _atk
 		_strafe = 1.0 if randf() < 0.5 else -1.0
 		state = State.TELEGRAPH
 		_t = 0.0
 		_hit_done = false
 		_fired = false
 		_traveled = 0.0
-		_lock_dir = to_p.normalized() if dist > 0.01 else Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+		_phase = 0
+		_lock_dir = to_p.normalized() if dist > 0.01 else _forward()
 		_lock_target = _ppos()
 		_lock_target.y = global_position.y
 		_make_tele()
@@ -644,70 +761,464 @@ func _update_telegraph(delta: float) -> void:
 	var tt := _tele_time()
 	var to_p := _flat_to_player()
 	var k := clampf(_t / tt, 0.0, 1.0)
-	if k < 0.65 and to_p.length() > 0.05: # tracks you, then commits
-		_lock_dir = to_p.normalized()
-		if _atk == Atk.SLAM:
-			_lock_target = _ppos()
-			_lock_target.y = global_position.y
-	_face(_lock_dir, 12.0, delta)
+	# tracks Space Nomad, then commits just before the attack
+	if _t < tt - track_lock_lead:
+		_turn_to(to_p, delta, pirate_tracking_turn_rate)
+		_lock_target = _ppos()
+		_lock_target.y = global_position.y
+	_lock_dir = _forward()
 	_tele_mat.albedo_color.a = 0.2 + 0.35 * absf(sin(_t * 14.0)) * (0.5 + k)
 	_update_tele_shapes()
 	if _eye_mat != null:
 		_eye_mat.emission_energy_multiplier = 2.5 + 5.0 * absf(sin(_t * 22.0))
-	if _blade_mat != null and _atk == Atk.CHARGE:
-		_blade_mat.emission_energy_multiplier = 2.4 + 6.0 * k # glint
+	if _blade_mat != null and (_atk == Atk.FLURRY or _atk == Atk.HARPOON):
+		_blade_mat.emission_energy_multiplier = 2.4 + 7.0 * k # blade gleam
 	if _arm_r != null:
 		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.3 if _atk != Atk.BROADSIDE else -1.3, clampf(10.0 * delta, 0.0, 1.0))
 	if _t >= tt:
 		state = State.ACT
 		_t = 0.0
 		_from = position
+		_set = 0
+		_swing = 0
+		_swing_t = 0.0
 		if _eye_mat != null:
 			_eye_mat.emission_energy_multiplier = 2.5
-		if _blade_mat != null:
+		if _atk == Atk.FLURRY:
+			_start_swing()
+		elif _blade_mat != null:
 			_blade_mat.emission_energy_multiplier = 2.4
 
 func _update_act(delta: float) -> void:
 	match _atk:
-		Atk.CHARGE:
-			var step := charge_speed * delta
-			position += _lock_dir * step
-			_clamp_field()
-			_traveled += step
-			if _arm_r != null:
-				_arm_r.rotation.x = -1.4
-			if not _hit_done and _targetable() and _flat_to_player().length() < 1.9 and _ppos().y < global_position.y + 1.6:
-				_hit_done = true
-				hit_player.emit(self, 1.0)
-			if _traveled >= charge_length or _t > 1.5:
-				_end_attack()
+		Atk.FLURRY:
+			_act_flurry(delta)
 		Atk.BROADSIDE:
 			if not _fired:
 				_fired = true
 				_fire_volley()
 			if _t >= 0.45:
 				_end_attack()
+		Atk.HARPOON:
+			_act_harpoon(delta)
 		Atk.SLAM:
-			var k := clampf(_t / 0.6, 0.0, 1.0)
-			var tgt := _in_arena(_lock_target)
-			var flat := _from.lerp(tgt, k)
-			position = Vector3(flat.x, _from.y + sin(k * PI) * 3.0, flat.z)
-			if _arm_r != null:
-				_arm_r.rotation.x = lerpf(-2.3, 0.6, k)
-			if k >= 1.0:
-				position.y = _from.y
-				var d := Vector2(_ppos().x - global_position.x, _ppos().z - global_position.z).length()
-				if _targetable() and d <= slam_radius and _ppos().y < global_position.y + 1.1:
-					hit_player.emit(self, 1.0)
-				_shockwave_fx(global_position, slam_radius)
+			_act_slam(delta)
+		Atk.CANISTER:
+			if not _fired and _t >= 0.15:
+				_fired = true
+				_throw_canister()
+			if _t >= 0.5:
 				_end_attack()
 
 func _end_attack() -> void:
 	_clear_tele()
+	if _blade_mat != null:
+		_blade_mat.emission_energy_multiplier = 2.4
 	state = State.RECOVER
 	_t = 0.0
 
-# ---------------------------------------------------------------- telegraph visuals
+# ---------------------------------------------------------------- CUTLASS FLURRY
+
+func _start_swing() -> void:
+	_hit_done = false
+	_swing_t = 0.0
+	var c := _pick(["slash_in", "slash_out"] if _swing % 2 == 0 else ["slash_out", "slash_in"])
+	if _anim != null:
+		# the strike of the clip lands 60% into the swing interval
+		_play(c, _strike_of(c) / maxf(pirate_flurry_swing_interval * 0.6, 0.05), true)
+	if _blade_mat != null:
+		_blade_mat.emission_energy_multiplier = 7.0
+	if _arm_r != null:
+		_arm_r.rotation.x = -2.2 if _swing % 2 == 0 else -0.4
+
+func _act_flurry(delta: float) -> void:
+	if _phase == 0: # swinging a set
+		_swing_t += delta
+		var to_p := _flat_to_player()
+		_turn_to(to_p, delta, pirate_tracking_turn_rate * 0.25) # small corrections only inside a set
+		if to_p.length() > pirate_flurry_reach * 0.6:
+			position += _forward() * pirate_flurry_advance_speed * delta
+			_clamp_field()
+		if _arm_r != null:
+			_arm_r.rotation.x = lerpf(_arm_r.rotation.x, 0.4 if _swing % 2 == 0 else -2.2, clampf(14.0 * delta, 0.0, 1.0))
+		if not _hit_done and _swing_t >= pirate_flurry_swing_interval * 0.6:
+			_hit_done = true
+			if _targetable():
+				var ang := absf(wrapf(atan2(to_p.x, to_p.z) - rotation.y, -PI, PI))
+				if to_p.length() < pirate_flurry_reach and ang < deg_to_rad(75.0) and _ppos().y < global_position.y + 1.8:
+					_hurt(pirate_flurry_hit_fraction)
+			if _raged and _swing == pirate_flurry_swings_per_set - 1:
+				_spawn_arc()
+		if _swing_t >= pirate_flurry_swing_interval:
+			_swing += 1
+			if _swing < pirate_flurry_swings_per_set:
+				_start_swing()
+			else:
+				_set += 1
+				if _set >= pirate_flurry_repeat_count:
+					_end_attack()
+				else:
+					_phase = 1
+					_t = 0.0
+					_play(_pick(["idle"]))
+					if _blade_mat != null:
+						_blade_mat.emission_energy_multiplier = 3.0
+	else: # brief re-track between sets, closing the gap if Space Nomad backed off
+		var to_p := _flat_to_player()
+		if _t < pirate_flurry_cycle_pause - track_lock_lead:
+			_turn_to(to_p, delta, pirate_tracking_turn_rate * 1.5)
+		if to_p.length() > pirate_flurry_reach:
+			position += _forward() * minf(charge_speed, to_p.length() / maxf(pirate_flurry_cycle_pause, 0.1)) * delta
+			_clamp_field()
+			_play(_pick(["run_armed", "run"]), 1.6)
+		if _blade_mat != null:
+			_blade_mat.emission_energy_multiplier = 3.0 + 5.0 * clampf(_t / pirate_flurry_cycle_pause, 0.0, 1.0)
+		if _t >= pirate_flurry_cycle_pause:
+			_phase = 0
+			_swing = 0
+			_start_swing()
+
+func _spawn_arc() -> void:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 1.15
+	tm.outer_radius = 1.35
+	tm.rings = 32
+	mi.mesh = tm
+	mi.material_override = _unshaded(MAGENTA, 0.9)
+	_world(mi)
+	var dir := _forward()
+	var pos := global_position + Vector3(0.0, 1.1, 0.0) + dir * 1.2
+	mi.global_transform = Transform3D(Basis(Vector3.UP, atan2(dir.x, dir.z)).scaled(Vector3(1.0, 0.25, 0.55)), pos)
+	_arcs.append({"node": mi, "pos": pos, "dir": dir, "dist": 0.0, "hit": false})
+
+# ---------------------------------------------------------------- HARPOON PULL
+
+func _act_harpoon(delta: float) -> void:
+	match _phase:
+		0: # fire the harpoon where Space Nomad is heading
+			var from := _muzzle.global_position if _muzzle != null else global_position + Vector3(0.0, 1.3, 0.0) + _lock_dir * 0.8
+			var aim := _ppos() + _player_vel() * 0.25 + Vector3(0.0, 0.9, 0.0)
+			var dir := (aim - from).normalized()
+			_harpoon = {"node": _make_harpoon(), "cable": _make_cable(), "pos": from, "dir": dir, "dist": 0.0, "latched": false, "back": false}
+			if _anim != null:
+				_play(_pick(["shoot", "aim"]), 1.4, true)
+			_phase = 1
+			_t = 0.0
+		1: # flying
+			var pos: Vector3 = _harpoon.pos
+			pos += (_harpoon.dir as Vector3) * harpoon_speed * delta
+			_harpoon.pos = pos
+			_harpoon.dist = float(_harpoon.dist) + harpoon_speed * delta
+			if _targetable() and not _dodging() and pos.distance_to(_ppos() + Vector3(0.0, 0.9, 0.0)) < 1.0:
+				_harpoon.latched = true
+				_hurt(harpoon_fraction)
+				_phase = 2
+				_t = 0.0
+			elif float(_harpoon.dist) >= harpoon_range:
+				_phase = 3
+				_t = 0.0
+		2: # reel Space Nomad in
+			var to := global_position - _ppos()
+			to.y = 0.0
+			_harpoon.pos = _ppos() + Vector3(0.0, 0.9, 0.0)
+			if player is CharacterBody3D and to.length() > 2.2:
+				(player as CharacterBody3D).move_and_collide(to.normalized() * harpoon_reel_speed * delta)
+			_turn_to(-to, delta, pirate_tracking_turn_rate)
+			if to.length() <= 2.4 or _t > 0.8:
+				_free_harpoon()
+				var c := _pick(["slash_down", "slash_wide"])
+				if _anim != null:
+					_play(c, _strike_of(c) / 0.3, true)
+				if _blade_mat != null:
+					_blade_mat.emission_energy_multiplier = 7.0
+				_phase = 4
+				_t = 0.0
+		3: # missed: reel the empty line back
+			var home := _muzzle.global_position if _muzzle != null else global_position + Vector3(0.0, 1.3, 0.0)
+			var pos: Vector3 = _harpoon.pos
+			pos = pos.move_toward(home, harpoon_speed * 1.3 * delta)
+			_harpoon.pos = pos
+			if pos.distance_to(home) < 0.6:
+				_free_harpoon()
+				_end_attack()
+		4: # the follow-up cutlass strike
+			if not _hit_done and _t >= 0.3:
+				_hit_done = true
+				var to_p := _flat_to_player()
+				if to_p.length() < pirate_flurry_reach + 0.4 and _ppos().y < global_position.y + 1.8:
+					_hurt(1.0)
+			if _t >= 0.6:
+				_end_attack()
+	if not _harpoon.is_empty():
+		_update_harpoon_visual()
+
+func _make_harpoon() -> Node3D:
+	var root := Node3D.new()
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.45, 0.47, 0.5)
+	steel.metallic = 0.9
+	steel.roughness = 0.3
+	var shaft := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.035
+	cm.bottom_radius = 0.035
+	cm.height = 1.1
+	shaft.mesh = cm
+	shaft.material_override = steel
+	shaft.rotation.x = PI * 0.5
+	root.add_child(shaft)
+	var tip := MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.0
+	pm.bottom_radius = 0.11
+	pm.height = 0.3
+	tip.mesh = pm
+	tip.material_override = _unshaded(CYAN, 0.95)
+	tip.rotation.x = PI * 0.5
+	tip.position = Vector3(0.0, 0.0, 0.68)
+	root.add_child(tip)
+	for s in [-1.0, 1.0]:
+		var barb := MeshInstance3D.new()
+		var bm := PrismMesh.new()
+		bm.size = Vector3(0.18, 0.22, 0.03)
+		barb.mesh = bm
+		barb.material_override = steel
+		barb.position = Vector3(s * 0.08, 0.0, 0.48)
+		barb.rotation = Vector3(-PI * 0.5, 0.0, s * 0.6)
+		root.add_child(barb)
+	return _world(root)
+
+func _make_cable() -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.018
+	cm.bottom_radius = 0.018
+	cm.height = 1.0
+	mi.mesh = cm
+	mi.material_override = _unshaded(Color(0.4, 1.2, 1.6), 0.8)
+	return _world(mi) as MeshInstance3D
+
+func _update_harpoon_visual() -> void:
+	var node: Node3D = _harpoon.node
+	var cable: MeshInstance3D = _harpoon.cable
+	var pos: Vector3 = _harpoon.pos
+	var from := _muzzle.global_position if _muzzle != null else global_position + Vector3(0.0, 1.3, 0.0)
+	var d := pos - from
+	if is_instance_valid(node) and d.length() > 0.05:
+		node.look_at_from_position(pos, pos + d, Vector3.UP)
+		node.rotate_object_local(Vector3.UP, PI)
+	if is_instance_valid(cable) and d.length() > 0.05:
+		var mid := from + d * 0.5
+		cable.look_at_from_position(mid, pos, Vector3.UP)
+		cable.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+		cable.scale = Vector3(1.0, d.length(), 1.0)
+
+func _free_harpoon() -> void:
+	for k in ["node", "cable"]:
+		if _harpoon.has(k) and is_instance_valid(_harpoon[k]):
+			(_harpoon[k] as Node).queue_free()
+	_harpoon = {}
+
+# ---------------------------------------------------------------- PEG-LEG SLAM
+
+func _act_slam(delta: float) -> void:
+	var k := clampf(_t / maxf(slam_leap_air_time, 0.1), 0.0, 1.0)
+	if _t < slam_leap_air_time - 0.15: # the landing keeps following Space Nomad
+		_lock_target = _in_arena(Vector3(_ppos().x, _from.y, _ppos().z))
+	var flat := _from.lerp(_lock_target, smoothstep(0.0, 1.0, k))
+	position = Vector3(flat.x, _from.y + sin(k * PI) * 3.0, flat.z)
+	var d := _lock_target - _from
+	if d.length_squared() > 0.01:
+		_face(d, 12.0, delta)
+	if _arm_r != null:
+		_arm_r.rotation.x = lerpf(-2.3, 0.6, k)
+	if k >= 1.0:
+		position.y = _from.y
+		var direct := _targetable() and _flat_dist(_ppos(), global_position) <= slam_impact_radius and _ppos().y < global_position.y + 1.1
+		if direct:
+			_hurt(1.0)
+		_shockwave_fx(global_position, slam_impact_radius)
+		_spawn_wave(global_position, direct)
+		_end_attack()
+
+func _spawn_wave(at: Vector3, already_hit: bool) -> void:
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.86
+	tm.outer_radius = 1.0
+	tm.rings = 48
+	ring.mesh = tm
+	ring.material_override = _unshaded(CYAN, 0.9)
+	_world(ring)
+	ring.global_position = at + Vector3(0.0, 0.12, 0.0)
+	_waves.append({"node": ring, "at": at, "r": 0.5, "hit": already_hit})
+
+# ---------------------------------------------------------------- HAZARD TOSS
+
+func _throw_canister() -> void:
+	var root := Node3D.new()
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.28, 0.3, 0.32)
+	steel.metallic = 0.85
+	steel.roughness = 0.35
+	var body := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.2
+	cm.bottom_radius = 0.2
+	cm.height = 0.55
+	body.mesh = cm
+	body.material_override = steel
+	root.add_child(body)
+	for y in [-0.22, 0.0, 0.22]:
+		var band := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.19
+		tm.outer_radius = 0.235
+		band.mesh = tm
+		band.material_override = _m(Color(0.7, 0.52, 0.18), 0.35, 0.8) if y != 0.0 else _m(Color(0.1, 0.02, 0.1), 0.3, 0.2, Color(1.0, 0.18, 0.9), 4.0)
+		band.position.y = y
+		root.add_child(band)
+	var cap := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.12
+	sm.height = 0.24
+	cap.mesh = sm
+	cap.material_override = _unshaded(MAGENTA, 0.95)
+	cap.position.y = 0.32
+	root.add_child(cap)
+	_world(root)
+	var from := global_position + Vector3(0.0, 2.0, 0.0) + _forward() * 0.6
+	var to := _in_arena(_ppos() + _player_vel() * canister_flight_time * 0.8)
+	to.y = global_position.y
+	root.global_position = from
+	_cans.append({"node": root, "from": from, "to": to, "t": 0.0})
+
+func _spawn_pool(at: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = hazard_radius
+	cm.bottom_radius = hazard_radius * 1.05
+	cm.height = 0.04
+	cm.radial_segments = 40
+	mi.mesh = cm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.1, 0.02, 0.1)
+	m.roughness = 0.2
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.18, 0.9)
+	m.emission_energy_multiplier = 2.5
+	mi.material_override = m
+	_world(mi)
+	mi.global_position = at + Vector3(0.0, 0.03, 0.0)
+	var fx := CPUParticles3D.new()
+	fx.amount = 60
+	fx.lifetime = 0.9
+	fx.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	fx.emission_ring_axis = Vector3.UP
+	fx.emission_ring_radius = hazard_radius * 0.9
+	fx.emission_ring_inner_radius = 0.0
+	fx.emission_ring_height = 0.05
+	fx.direction = Vector3.UP
+	fx.spread = 15.0
+	fx.initial_velocity_min = 0.8
+	fx.initial_velocity_max = 2.2
+	fx.gravity = Vector3(0.0, 0.8, 0.0)
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.16, 0.16)
+	var pm := StandardMaterial3D.new()
+	pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	pm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pm.albedo_color = MAGENTA
+	qm.material = pm
+	fx.mesh = qm
+	_world(fx)
+	fx.global_position = at + Vector3(0.0, 0.05, 0.0)
+	fx.emitting = true
+	_pools.append({"node": mi, "fx": fx, "mat": m, "at": at, "t": 0.0, "tick": 0.0})
+
+# ---------------------------------------------------------------- hazards that outlive the attack
+
+func _update_hazards(delta: float) -> void:
+	var live := alive and _targetable()
+	for w: Dictionary in _waves.duplicate():
+		var r: float = float(w.r) + shockwave_speed * delta
+		w.r = r
+		var maxr := slam_radius * 2.2
+		var ring: MeshInstance3D = w.node
+		if is_instance_valid(ring):
+			ring.scale = Vector3(r, 0.5, r)
+			(ring.material_override as StandardMaterial3D).albedo_color.a = 0.9 * (1.0 - r / maxr)
+		if live and not bool(w.hit):
+			var pd := _flat_dist(_ppos(), w.at)
+			if absf(pd - r) < 0.6 and not _dodging():
+				w.hit = true
+				_hurt(1.0)
+		if r >= maxr:
+			if is_instance_valid(ring):
+				ring.queue_free()
+			_waves.erase(w)
+	for a: Dictionary in _arcs.duplicate():
+		var step := pirate_arc_speed * delta
+		var pos: Vector3 = (a.pos as Vector3) + (a.dir as Vector3) * step
+		a.pos = pos
+		a.dist = float(a.dist) + step
+		var node: Node3D = a.node
+		if is_instance_valid(node):
+			node.global_position = pos
+		if live and not bool(a.hit):
+			var rel := _ppos() - pos
+			var along := rel.x * (a.dir as Vector3).x + rel.z * (a.dir as Vector3).z
+			var side := Vector2(rel.x - (a.dir as Vector3).x * along, rel.z - (a.dir as Vector3).z * along).length()
+			if absf(along) < 0.6 and side < 1.4 and _ppos().y < pos.y + 0.6:
+				a.hit = true
+				_hurt(pirate_arc_fraction)
+		if float(a.dist) >= pirate_arc_range:
+			if is_instance_valid(node):
+				node.queue_free()
+			_arcs.erase(a)
+	for c: Dictionary in _cans.duplicate():
+		c.t = float(c.t) + delta
+		var u := clampf(float(c.t) / maxf(canister_flight_time, 0.1), 0.0, 1.0)
+		var node: Node3D = c.node
+		var a: Vector3 = c.from
+		var b: Vector3 = c.to
+		if is_instance_valid(node):
+			node.global_position = a.lerp(b, u) + Vector3(0.0, sin(u * PI) * 4.0, 0.0)
+			node.rotation += Vector3(6.0, 0.0, 3.0) * delta
+		if u >= 1.0:
+			if is_instance_valid(node):
+				node.queue_free()
+			_shockwave_fx(b, hazard_radius * 0.8)
+			if alive:
+				_spawn_pool(b)
+			_cans.erase(c)
+	for p: Dictionary in _pools.duplicate():
+		p.t = float(p.t) + delta
+		p.tick = float(p.tick) - delta
+		var left := hazard_time - float(p.t)
+		(p.mat as StandardMaterial3D).emission_energy_multiplier = 2.5 * clampf(left, 0.0, 1.0) * (0.85 + 0.15 * sin(float(p.t) * 9.0))
+		if live and float(p.tick) <= 0.0 and _flat_dist(_ppos(), p.at) < hazard_radius and _ppos().y < (p.at as Vector3).y + 0.5:
+			p.tick = hazard_tick
+			_hurt(hazard_fraction)
+		if left <= 0.0:
+			for k in ["node", "fx"]:
+				if is_instance_valid(p[k]):
+					(p[k] as Node).queue_free()
+			_pools.erase(p)
+
+func _clear_hazards() -> void:
+	for list in [_waves, _arcs, _cans, _pools]:
+		for e: Dictionary in list:
+			for k in ["node", "fx"]:
+				if e.has(k) and is_instance_valid(e[k]):
+					(e[k] as Node).queue_free()
+		list.clear()
+	if not _harpoon.is_empty():
+		_free_harpoon()
+
+# ---------------------------------------------------------------- telegraph visuals (off unless show_attack_destination_indicators)
 
 func _clear_tele() -> void:
 	for m in _tele:
@@ -717,17 +1228,19 @@ func _clear_tele() -> void:
 
 func _make_tele() -> void:
 	_clear_tele()
+	if not show_attack_destination_indicators:
+		return
 	var scene_root := get_parent()
 	match _atk:
-		Atk.CHARGE:
-			_tele.append(_flat_mesh(scene_root, BoxMesh.new(), Vector3(1.6, 0.04, charge_length)))
+		Atk.FLURRY, Atk.HARPOON:
+			_tele.append(_flat_mesh(scene_root, BoxMesh.new(), Vector3(1.6, 0.04, pirate_flurry_reach * 2.0 if _atk == Atk.FLURRY else harpoon_range)))
 		Atk.BROADSIDE:
 			for i in maxi(broadside_lanes, 1):
 				_tele.append(_flat_mesh(scene_root, BoxMesh.new(), Vector3(0.45, 0.04, 22.0)))
-		Atk.SLAM:
+		Atk.SLAM, Atk.CANISTER:
 			var cm := CylinderMesh.new()
-			cm.top_radius = slam_radius
-			cm.bottom_radius = slam_radius
+			cm.top_radius = slam_impact_radius if _atk == Atk.SLAM else hazard_radius
+			cm.bottom_radius = cm.top_radius
 			cm.height = 0.04
 			var mi := MeshInstance3D.new()
 			mi.mesh = cm
@@ -751,11 +1264,14 @@ func _lane_dir(i: int, n: int) -> Vector3:
 	return _lock_dir.rotated(Vector3.UP, deg_to_rad(a))
 
 func _update_tele_shapes() -> void:
+	if _tele.is_empty():
+		return
 	var y := global_position.y + 0.06
 	match _atk:
-		Atk.CHARGE:
-			if _tele.size() > 0 and is_instance_valid(_tele[0]):
-				var c := global_position + _lock_dir * (charge_length * 0.5)
+		Atk.FLURRY, Atk.HARPOON:
+			if is_instance_valid(_tele[0]):
+				var len := (_tele[0].mesh as BoxMesh).size.z
+				var c := global_position + _lock_dir * (len * 0.5)
 				_tele[0].global_position = Vector3(c.x, y, c.z)
 				_tele[0].rotation.y = atan2(_lock_dir.x, _lock_dir.z)
 		Atk.BROADSIDE:
@@ -766,8 +1282,8 @@ func _update_tele_shapes() -> void:
 				var c := global_position + d * 11.0
 				_tele[i].global_position = Vector3(c.x, y, c.z)
 				_tele[i].rotation.y = atan2(d.x, d.z)
-		Atk.SLAM:
-			if _tele.size() > 0 and is_instance_valid(_tele[0]):
+		Atk.SLAM, Atk.CANISTER:
+			if is_instance_valid(_tele[0]):
 				_tele[0].global_position = Vector3(_lock_target.x, y, _lock_target.z)
 
 # ---------------------------------------------------------------- cannonballs / shockwave
@@ -889,6 +1405,11 @@ func take_hit(damage: float) -> void:
 	_sparks(false)
 	if hp <= 0.0:
 		_die()
+	elif not _raged and hp <= max_hp * pirate_rage_hp_threshold:
+		_raged = true # faster recovery + energy arcs on the last swing of each flurry set
+		if _eye_mat != null:
+			_eye_mat.emission_energy_multiplier = 6.0
+		_shockwave_fx(global_position, 2.5)
 
 const DataChips := preload("res://scripts/data_chips.gd")
 
@@ -939,6 +1460,7 @@ func _die() -> void:
 	state = State.DEAD
 	remove_from_group("blade_target")
 	_clear_tele()
+	_clear_hazards()
 	for b in _balls:
 		if is_instance_valid(b["node"]):
 			(b["node"] as Node).queue_free()

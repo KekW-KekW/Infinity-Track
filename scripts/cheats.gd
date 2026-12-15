@@ -20,6 +20,25 @@ static var lucky_chance: Array[int] = [50, 50, 50, 50, 50]
 static var cheat_infinite_overcharge: bool = false
 ## Free Door: any car's locked EXIT unlocks as soon as it is seen locked (no need to clear the enemies).
 static var cheat_free_door: bool = false
+## Get Anything: while on, the CHEATS tab shows weapon / rarity / element dropdowns and a GET button that puts that
+## exact weapon (any shop / drop blade or any of the 46 archetype weapons) straight into the inventory.
+static var cheat_get_anything: bool = false
+## Element choices in the Get Anything element dropdown ("" = the weapon's own colours; ignored by the fixed-element blades).
+static var get_anything_elements: Array[String] = ["", "Fire", "Water", "Earth", "Frozen", "Poison"]
+## Free Shop: every Shop Car / vending machine listing costs 0 Data Chips (ShopManager.price_of() asks free_shop()).
+static var cheat_free_shop: bool = false
+## Unlimited Shop Purchases: sub-toggle under FREE SHOP (only shown / only works while Free Shop is on). Lifts the
+## per-visit stock limit (max_purchases_per_item) so nothing sells out and the shop never closes. The Stim-Pack carry
+## cap and a full inventory still apply (those are not shop limits).
+static var cheat_unlimited_shop: bool = false
+## Stock number ShopManager reports while Unlimited Shop Purchases is on (never counts down).
+static var unlimited_shop_stock_value: int = 999
+
+static func free_shop() -> bool:
+	return cheat_free_shop
+
+static func unlimited_shop() -> bool:
+	return cheat_free_shop and cheat_unlimited_shop
 ## Speed: multiplies the player's walk / sprint / swim speed (and its acceleration, so the ramp-up feels the same). 1x - 5x.
 static var cheat_speed: bool = false
 ## Deborah Wilson: every DISPLAYED stage / item / boss name reads "Deborah Wilson" (display time only, data is untouched).
@@ -63,7 +82,7 @@ var _rescan_left: float = 0.0
 var _door_check_left: float = 0.0
 
 static func any_active() -> bool:
-	return cheat_godmode or cheat_one_punch_man or cheat_lucky or cheat_infinite_overcharge or cheat_free_door or cheat_speed or cheat_deborah_wilson or cheat_tp_room
+	return cheat_godmode or cheat_one_punch_man or cheat_lucky or cheat_infinite_overcharge or cheat_free_door or cheat_free_shop or cheat_get_anything or cheat_speed or cheat_deborah_wilson or cheat_tp_room
 
 static func reset_cheats() -> void:
 	cheat_godmode = false
@@ -71,6 +90,9 @@ static func reset_cheats() -> void:
 	cheat_lucky = false
 	cheat_infinite_overcharge = false
 	cheat_free_door = false
+	cheat_free_shop = false
+	cheat_unlimited_shop = false
+	cheat_get_anything = false
 	cheat_speed = false
 	cheat_tp_room = false
 	# cheat_deborah_wilson is deliberately not reset by a new run: it is a Main Menu-only setting.
@@ -89,6 +111,10 @@ static func status_text() -> String:
 		parts.append("DEBORAH WILSON")
 	if cheat_free_door:
 		parts.append("FREE DOOR")
+	if cheat_get_anything:
+		parts.append("GET ANYTHING")
+	if cheat_free_shop:
+		parts.append("FREE SHOP" + (" (UNLIMITED)" if cheat_unlimited_shop else ""))
 	if cheat_speed:
 		parts.append("SPEED x%.1f" % speed_multiplier_value)
 	if cheat_tp_room:
@@ -307,12 +333,31 @@ static func make_panel(font: Font, on_changed: Callable = Callable()) -> VBoxCon
 		if on_changed.is_valid():
 			on_changed.call()
 	))
+	# FREE SHOP: toggle + an UNLIMITED SHOP PURCHASES sub-toggle that only shows while Free Shop is on.
+	var shop_sub := VBoxContainer.new()
+	shop_sub.visible = cheat_free_shop
+	var shop_indent := MarginContainer.new()
+	shop_indent.add_theme_constant_override("margin_left", 28)
+	shop_indent.add_child(_toggle(font, "UNLIMITED SHOP PURCHASES", "NO STOCK LIMIT: BUY ANY ITEM AS MANY TIMES AS YOU LIKE", cheat_unlimited_shop, func(on: bool) -> void:
+		cheat_unlimited_shop = on
+		if on_changed.is_valid():
+			on_changed.call()
+	))
+	shop_sub.add_child(shop_indent)
+	box.add_child(_toggle(font, "FREE SHOP", "SHOP CAR AND VENDING MACHINE ITEMS COST 0 CREDITS", cheat_free_shop, func(on: bool) -> void:
+		cheat_free_shop = on
+		shop_sub.visible = on
+		if on_changed.is_valid():
+			on_changed.call()
+	))
+	box.add_child(shop_sub)
 	box.add_child(_toggle(font, "ATTACK HINTS", "SHOW BOSS ATTACK / DODGE CAPTIONS OUTSIDE THE TUTORIAL (TESTING)", cheat_attack_hints, func(on: bool) -> void:
 		cheat_attack_hints = on
 		if on_changed.is_valid():
 			on_changed.call()
 	))
 	box.add_child(_tp_room_section(font, on_changed))
+	box.add_child(_get_anything_section(font, on_changed))
 	var names := ["COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY"]
 	var cols := [Color(0.5, 0.5, 0.5), Color(0.0, 1.0, 0.4), Color(1.0, 0.16, 0.29), Color(0.69, 0.15, 1.0), Color(1.0, 0.84, 0.0)]
 	for i in 5:
@@ -362,6 +407,105 @@ static func _tp_room_section(font: Font, on_changed: Callable) -> Control:
 	))
 	section.add_child(row)
 	return section
+
+## GET ANYTHING: toggle + weapon / rarity / element dropdowns and a GET button. Builds the item the same way the drop
+## pool does (ShopManager blades or WeaponDrops.make_item), forces the picked rarity through ItemRarity.roll_item (the
+## Lucky cheat's 100% slot, restored right after) and adds it with ShopManager.add_item_to_inventory().
+static func _get_anything_section(font: Font, on_changed: Callable) -> Control:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sm: Node = tree.root.get_node_or_null("ShopManager") if tree != null else null
+	var weapon_drops: Script = load("res://scripts/weapon_drops.gd")
+	# Each entry: {"label", "blade": Dictionary} or {"label", "arch": id}.
+	var entries: Array[Dictionary] = []
+	if sm != null:
+		for b in (sm.get("elemental_weapon_pool") as Array) + (sm.get("drop_only_weapon_pool") as Array):
+			entries.append({"label": "%s (%s)" % [str(b.get("name", "BLADE")).to_upper(), str(b.get("element", "")).to_upper()], "blade": b})
+	if weapon_drops != null:
+		var mgr: Node = weapon_drops.call("manager")
+		for id in weapon_drops.call("archetype_ids"):
+			entries.append({"label": str(mgr.call("element_name", id, "")).to_upper(), "arch": str(id)})
+	var section := VBoxContainer.new()
+	section.add_theme_constant_override("separation", 4)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 6)
+	body.visible = cheat_get_anything
+	var weapon_drop := OptionButton.new()
+	weapon_drop.custom_minimum_size = Vector2(320, 30)
+	for e in entries:
+		weapon_drop.add_item(str(e["label"]))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var rarity_drop := OptionButton.new()
+	rarity_drop.custom_minimum_size = Vector2(130, 30)
+	for i in 5:
+		rarity_drop.add_item(["COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY"][i])
+	rarity_drop.select(4)
+	var element_drop := OptionButton.new()
+	element_drop.custom_minimum_size = Vector2(110, 30)
+	for el in get_anything_elements:
+		element_drop.add_item("NO ELEMENT" if el == "" else el.to_upper())
+	var get_btn := Button.new()
+	get_btn.text = "GET"
+	get_btn.custom_minimum_size = Vector2(70, 30)
+	var msg := Label.new()
+	msg.add_theme_font_size_override("font_size", 12)
+	msg.add_theme_color_override("font_color", Color(0.72, 0.82, 0.95))
+	for c in [weapon_drop, rarity_drop, element_drop, get_btn]:
+		(c as Control).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		if font != null:
+			(c as Control).add_theme_font_override("font", font)
+	get_btn.pressed.connect(func() -> void:
+		var idx := weapon_drop.selected
+		if sm == null or idx < 0 or idx >= entries.size():
+			return
+		var scene := tree.current_scene
+		if scene == null or scene.get_node_or_null("Player") == null:
+			msg.text = "LOAD INTO THE HUB OR A CAR FIRST"
+			return
+		var e: Dictionary = entries[idx]
+		var item: Dictionary
+		if e.has("arch"):
+			item = weapon_drops.call("make_item", str(e["arch"]), get_anything_elements[element_drop.selected])
+		else:
+			item = (e["blade"] as Dictionary).duplicate(true)
+			item["type"] = "weapon"
+			item["id"] = "%s_%d_%d" % [item.get("id", "weapon"), Time.get_ticks_msec(), randi() % 1000]
+			item["model_path"] = "res://assets/weapons/laser_light_blade.glb"
+			item["icon_path"] = "res://assets/weapons/laser_light_blade.jpg"
+			item["category"] = "RIGHT HAND // %s" % str(item.get("element", "")).to_upper()
+		if item.is_empty():
+			return
+		_roll_forced_rarity(item, rarity_drop.selected)
+		if bool(sm.call("add_item_to_inventory", item)):
+			msg.text = "ADDED: %s %s" % [rarity_drop.get_item_text(rarity_drop.selected), str(item.get("name", "WEAPON")).to_upper()]
+		else:
+			msg.text = "INVENTORY FULL"
+	)
+	row.add_child(rarity_drop)
+	row.add_child(element_drop)
+	row.add_child(get_btn)
+	body.add_child(weapon_drop)
+	body.add_child(row)
+	body.add_child(msg)
+	section.add_child(_toggle(font, "GET ANYTHING", "PICK ANY WEAPON IN THE GAME AT ANY RARITY AND ADD IT TO YOUR INVENTORY", cheat_get_anything, func(on: bool) -> void:
+		cheat_get_anything = on
+		body.visible = on
+		if on_changed.is_valid():
+			on_changed.call()
+	))
+	section.add_child(body)
+	return section
+
+## Rolls item's rarity stats at exactly `tier` by borrowing the Lucky cheat's "100 = always" slot, then restores Lucky.
+static func _roll_forced_rarity(item: Dictionary, tier: int) -> void:
+	var was_on := cheat_lucky
+	var was_chance := lucky_chance.duplicate()
+	cheat_lucky = true
+	for i in 5:
+		lucky_chance[i] = 100 if i == tier else 1
+	load("res://scripts/item_rarity.gd").call("roll_item", item)
+	cheat_lucky = was_on
+	lucky_chance = was_chance
 
 ## AGE: slider + [-] / [+] buttons that set the run's age through RunManager.add_age() (HUD label refreshes there).
 ## Reaching the death age kills the player the normal old-age way unless a never-die-of-old-age necklace is worn.

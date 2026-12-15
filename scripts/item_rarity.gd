@@ -33,6 +33,9 @@ static var overshield_epic: int = 16
 static var overshield_legend: int = 20
 static var overshield_roll_spread: int = 2
 const OVERSHIELD_CAP := 20
+## Weapons always roll BLADE DAMAGE as one of their bonus effects (value grows with rarity, see EFFECT_VALUES), and a Common
+## weapon gets that one; the other effects are picked at random as before.
+static var weapon_always_damage_bonus: bool = true
 ## Bonus effects, in the order they are picked; a tier gets that many (Common 0 ... Legendary 4).
 const EFFECT_KEYS: Array[String] = ["damage_reduction", "damage_bonus", "oc_regen", "iframes"]
 ## Value of each effect by tier (percent, or seconds for iframes).
@@ -244,7 +247,13 @@ static func roll_item(item: Dictionary, max_tier: int = -1) -> Dictionary:
 			stats["max_age"] = float(randi_range(necklace_age_bonus_min, necklace_age_bonus_max))
 	var keys: Array = EFFECT_KEYS.duplicate()
 	keys.shuffle()
-	for i in mini(tier, keys.size()):
+	var effect_count := tier
+	if str(item.get("type", "")) == "weapon" and weapon_always_damage_bonus:
+		# Weapons always carry BLADE DAMAGE (EFFECT_VALUES: bigger every rarity); the other slots stay random.
+		keys.erase("damage_bonus")
+		keys.push_front("damage_bonus")
+		effect_count = maxi(tier, 1)
+	for i in mini(effect_count, keys.size()):
 		var k: String = keys[i]
 		stats[k] = (EFFECT_VALUES[k] as Array)[tier]
 	item["stats"] = stats

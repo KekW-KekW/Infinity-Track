@@ -11,6 +11,9 @@ const PlayerHealth := preload("res://scripts/player_health.gd")
 const ShopMenu := preload("res://scripts/shop_menu.gd")
 const CheatState := preload("res://scripts/cheats.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
+const StimPacks := preload("res://scripts/stim_packs.gd")
+const WeaponDrops := preload("res://scripts/weapon_drops.gd")
+const ItemPickupScript := preload("res://scripts/item_pickup.gd")
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const GRID_CELLS := 64
@@ -29,6 +32,7 @@ const ARMOR_ICONS := {
 ## Shop car scene RunManager inserts on every shop_car_interval-th car.
 @export var shop_car_scene: String = "res://scenes/shop_car_1.tscn"
 @export_group("Prices (credits)")
+## No longer used: the shop's first listing is the HP Stim-Pack, priced by stim_shop_cost (health_hud.gd, "HP Stim-Pack" group).
 @export var health_potion_cost: int = 5
 @export var random_armor_cost: int = 20
 @export var random_weapon_cost: int = 20
@@ -36,7 +40,7 @@ const ARMOR_ICONS := {
 ## Max purchases of EACH item per shop visit. When every item is sold out the shop closes.
 @export var max_purchases_per_item: int = 3
 @export_group("Items")
-## Health restored by a Health Potion (applied immediately on purchase).
+## No longer used: the shop sells HP Stim-Packs now (heal per injection = stim_heal_amount on health_hud.gd).
 @export var health_potion_heal_amount: float = 50.0
 ## Armor the shop can roll. Each: id, name, slot (head/neck/body/wrist/foot), description, stats.
 @export var armor_pool: Array[Dictionary] = [
@@ -59,11 +63,27 @@ const ARMOR_ICONS := {
 	{"id": "weapon_rime_blade", "name": "Rime Blade", "element": "Frozen", "description": "A blade of supercooled light. Frozen deals x1.5 to Earth, chills foes, and shatters frozen targets."},
 ]
 
+@export_group("Weapon Drop Pool")
+## Weapons that only drop (chests, bosses, special enemies), never sold: added to elemental_weapon_pool for drops.
+@export var drop_only_weapon_pool: Array[Dictionary] = [
+	{"id": "weapon_venom_blade", "name": "Venom Blade", "element": "Poison", "description": "A blade dripping neon toxin. Poison keeps eating at a foe after the hit."},
+]
+## Drops also roll the 46 archetype weapons (weapon_archetypes_manager.gd), each in a random element.
+@export var include_archetype_weapons_in_drops: bool = true
+## Elements an archetype drop can roll.
+@export var archetype_drop_elements: PackedStringArray = PackedStringArray(["Fire", "Water", "Earth", "Frozen", "Poison"])
+## Chance (0-1) of an extra weapon after every boss / special enemy kill and every chest opening.
+@export_range(0.0, 1.0, 0.01) var bonus_weapon_drop_chance: float = 0.25
+## Shop weapon purchases draw from every weapon in the game (shop blades, Venom Blade, all archetype weapons in
+## every element), same as roll_weapon_item, with the normal rarity rates. Off = only elemental_weapon_pool.
+@export var shop_sells_all_weapons: bool = true
+
 var _font: Font
 var _scene: Node
 var _player: Node3D
 var _bound_inv_ui: Object
 ## Purchases made this shop visit, per item kind ("potion" | "armor" | "weapon"). Reset whenever a new car loads.
+## "potion" is the HP Stim-Pack listing (the kind keeps its old name so stock / menu code is unchanged).
 var purchases: Dictionary = {}
 
 func _ready() -> void:
@@ -144,6 +164,8 @@ func buy(kind: String, max_tier: int = -1) -> Dictionary:
 	return res
 
 func stock_left(kind: String) -> int:
+	if CheatState.unlimited_shop():
+		return CheatState.unlimited_shop_stock_value # cheat: stock never runs out
 	return maxi(max_purchases_per_item - int(purchases.get(kind, 0)), 0)
 
 func is_sold_out() -> bool:
@@ -153,13 +175,18 @@ func is_sold_out() -> bool:
 	return true
 
 func _buy_inner(kind: String, cost: int, max_tier: int = -1) -> Dictionary:
+	if kind == "potion" and StimPacks.is_full():
+		# Already carrying the maximum: nothing is charged and no stock is used.
+		return {"ok": false, "msg": "STIMS FULL // %d/%d" % [StimPacks.count(), StimPacks.stim_pack_max]}
 	if DataChips.balance < cost:
 		return {"ok": false, "msg": "NOT ENOUGH CREDITS"}
 	match kind:
 		"potion":
+			# HP Stim-Pack: goes into the stim count (press V to inject) instead of healing on the spot.
 			DataChips.spend(cost)
-			PlayerHealth.heal(health_potion_heal_amount)
-			return {"ok": true, "msg": "HEALTH POTION // +%d HP" % int(health_potion_heal_amount)}
+			StimPacks.add(1)
+			StimPacks.toast("HP Stim-Pack  %d/%d" % [StimPacks.count(), StimPacks.stim_pack_max])
+			return {"ok": true, "msg": "HP STIM-PACK // STIMS %d/%d" % [StimPacks.count(), StimPacks.stim_pack_max]}
 		"armor":
 			if armor_pool.is_empty():
 				return {"ok": false, "msg": "OUT OF STOCK"}
@@ -169,15 +196,21 @@ func _buy_inner(kind: String, cost: int, max_tier: int = -1) -> Dictionary:
 			DataChips.spend(cost)
 			return {"ok": true, "msg": "%s %s // OVERSHIELD +%d" % [ItemRarity.name_of(int(a.get("rarity", 0))).to_upper(), CheatState.display_name(str(a.get("name", "ARMOR"))).to_upper(), int((a.get("stats", {}) as Dictionary).get("overshield", 0))]}
 		"weapon":
-			if elemental_weapon_pool.is_empty():
-				return {"ok": false, "msg": "OUT OF STOCK"}
-			var w: Dictionary = elemental_weapon_pool[randi() % elemental_weapon_pool.size()].duplicate(true)
-			w["type"] = "weapon"
-			w["id"] = "%s_%d" % [w.get("id", "weapon"), Time.get_ticks_msec()]
-			w["model_path"] = "res://assets/weapons/laser_light_blade.glb"
-			w["icon_path"] = "res://assets/weapons/laser_light_blade.jpg"
-			w["category"] = "RIGHT HAND // %s" % str(w.get("element", "")).to_upper()
-			ItemRarity.roll_item(w, max_tier) # random rarity -> bonus effects
+			var w: Dictionary = {}
+			if shop_sells_all_weapons:
+				w = roll_weapon_item(max_tier) # any weapon in the game, normal rarity rates
+				if w.is_empty():
+					return {"ok": false, "msg": "OUT OF STOCK"}
+			else:
+				if elemental_weapon_pool.is_empty():
+					return {"ok": false, "msg": "OUT OF STOCK"}
+				w = elemental_weapon_pool[randi() % elemental_weapon_pool.size()].duplicate(true)
+				w["type"] = "weapon"
+				w["id"] = "%s_%d" % [w.get("id", "weapon"), Time.get_ticks_msec()]
+				w["model_path"] = "res://assets/weapons/laser_light_blade.glb"
+				w["icon_path"] = "res://assets/weapons/laser_light_blade.jpg"
+				w["category"] = "RIGHT HAND // %s" % str(w.get("element", "")).to_upper()
+				ItemRarity.roll_item(w, max_tier) # random rarity -> bonus effects
 			if not _add_to_inventory(w):
 				return {"ok": false, "msg": "INVENTORY FULL"}
 			DataChips.spend(cost)
@@ -185,8 +218,10 @@ func _buy_inner(kind: String, cost: int, max_tier: int = -1) -> Dictionary:
 	return {"ok": false, "msg": ""}
 
 func price_of(kind: String) -> int:
+	if CheatState.free_shop():
+		return 0 # cheat: everything is free
 	match kind:
-		"potion": return health_potion_cost
+		"potion": return StimPacks.stim_shop_cost
 		"armor": return random_armor_cost
 		"weapon": return random_weapon_cost
 	return 0
@@ -205,18 +240,41 @@ func roll_armor_item(max_tier: int = -1) -> Dictionary:
 	return a
 
 ## Builds one random elemental weapon with a rolled rarity (same shape as a shop purchase). Not added to the inventory.
-## Used by the Treasure Car chest. Returns {} if the pool is empty.
-func roll_weapon_item() -> Dictionary:
-	if elemental_weapon_pool.is_empty():
+## Used by the shop (shop_sells_all_weapons), chests and drops. max_tier caps rarity (-1 = no cap). Returns {} if the pool is empty.
+func roll_weapon_item(max_tier: int = -1) -> Dictionary:
+	# Drop pool: the shop blades, the drop-only blades (Venom Blade) and every archetype weapon, all equally likely.
+	var blades: Array = elemental_weapon_pool + drop_only_weapon_pool
+	var arch: Array = WeaponDrops.archetype_ids() if include_archetype_weapons_in_drops else []
+	if blades.is_empty() and arch.is_empty():
 		return {}
-	var w: Dictionary = elemental_weapon_pool[randi() % elemental_weapon_pool.size()].duplicate(true)
+	var pick := randi() % (blades.size() + arch.size())
+	if pick >= blades.size():
+		var el := archetype_drop_elements[randi() % archetype_drop_elements.size()] if not archetype_drop_elements.is_empty() else ""
+		var aw := WeaponDrops.make_item(str(arch[pick - blades.size()]), el)
+		ItemRarity.roll_item(aw, max_tier)
+		return aw
+	var w: Dictionary = (blades[pick] as Dictionary).duplicate(true)
 	w["type"] = "weapon"
 	w["id"] = "%s_%d_%d" % [w.get("id", "weapon"), Time.get_ticks_msec(), randi() % 1000]
 	w["model_path"] = "res://assets/weapons/laser_light_blade.glb"
 	w["icon_path"] = "res://assets/weapons/laser_light_blade.jpg"
 	w["category"] = "RIGHT HAND // %s" % str(w.get("element", "")).to_upper()
-	ItemRarity.roll_item(w)
+	ItemRarity.roll_item(w, max_tier)
 	return w
+
+## bonus_weapon_drop_chance (25%) roll for an extra weapon from the drop pool, dropped at `pos` under `parent`.
+## odds: "boss" (boss reward odds), "hidden_chest" (hidden chest odds) or anything else (normal odds). Returns the item or {}.
+func try_bonus_weapon_drop(parent: Node, pos: Vector3, odds: String = "") -> Dictionary:
+	if parent == null or randf() >= bonus_weapon_drop_chance:
+		return {}
+	ItemRarity.use_boss_reward_odds = odds == "boss"
+	ItemRarity.use_hidden_chest_odds = odds == "hidden_chest"
+	var item := roll_weapon_item()
+	ItemRarity.use_boss_reward_odds = false
+	ItemRarity.use_hidden_chest_odds = false
+	if not item.is_empty():
+		ItemPickupScript.spawn(parent, pos, item)
+	return item
 
 ## Public entry for world item pickups (item_pickup.gd). False if the inventory is full.
 func add_item_to_inventory(item: Dictionary) -> bool:

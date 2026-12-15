@@ -23,6 +23,7 @@ var shard_root: Node2D
 var _impacts: Array = [] # Vector4: centre uv, radius, seed
 var _impact_base_r: Array = []
 var _stress: float = 0.0
+var _growth: float = 0.0 # 0..1: how far the attacks so far have cracked the glass
 var _sound_task: int = -1
 var _rumble_stream: AudioStreamWAV
 var _shatter_stream: AudioStreamWAV
@@ -156,19 +157,26 @@ func _push_impacts() -> void:
 			arr.append(Vector4(0.0, 0.0, 0.0, 0.0))
 	crack_mat.set_shader_parameter("impacts", arr)
 	crack_mat.set_shader_parameter("impact_count", mini(_impacts.size(), MAX_IMPACTS))
-	crack_mat.set_shader_parameter("stress", _stress)
+	crack_mat.set_shader_parameter("stress", maxf(_stress, _growth * 0.5))
 	var vs := car.get_viewport().get_visible_rect().size if car != null and car.is_inside_tree() else Vector2(16.0, 9.0)
 	crack_mat.set_shader_parameter("aspect", vs.x / maxf(vs.y, 1.0))
 
 ## One attack landed on the illusion: a new impact star, bigger as the count rises, and a glassy crack.
 func add_impact(count: int, required: int, volume: float) -> void:
+	# One crack that builds up: the first hit starts a star in the middle of the view, every hit after it makes that star
+	# reach further, branches a new star off its tips and spreads the web of long cracks a little more.
 	var prog := clampf(float(count) / float(maxi(required, 1)), 0.0, 1.0)
-	var c := Vector2(0.5, 0.5) + Vector2(_rng.randf_range(-0.28, 0.28), _rng.randf_range(-0.22, 0.2)) * (0.4 + prog)
-	if _impacts.size() >= MAX_IMPACTS:
-		_impacts.pop_front()
-		_impact_base_r.pop_front()
-	_impacts.append(Vector4(c.x, c.y, 0.0, _rng.randf()))
-	_impact_base_r.append(0.07 + 0.11 * prog + _rng.randf_range(0.0, 0.04))
+	_growth = prog
+	if _impacts.is_empty():
+		_impacts.append(Vector4(0.5, 0.47, 0.0, _rng.randf()))
+		_impact_base_r.append(0.1)
+	_impact_base_r[0] = 0.1 + 0.32 * prog
+	if count > 1 and _impacts.size() < MAX_IMPACTS:
+		var ang := _rng.randf() * TAU
+		var reach: float = float(_impact_base_r[0]) * _rng.randf_range(0.55, 0.9)
+		var c := Vector2(0.5, 0.47) + Vector2(cos(ang) * reach * 0.6, sin(ang) * reach)
+		_impacts.append(Vector4(c.x, c.y, 0.0, _rng.randf()))
+		_impact_base_r.append(0.05 + 0.1 * prog)
 	_push_impacts()
 	if _sounds_ready() and not _crack_streams.is_empty():
 		_play(_crack_streams[_rng.randi() % _crack_streams.size()], volume * (0.55 + 0.45 * prog), _rng.randf_range(0.92, 1.1))

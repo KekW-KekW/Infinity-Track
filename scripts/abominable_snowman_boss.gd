@@ -1,13 +1,20 @@
 extends Node3D
 ## ABOMINABLE SNOWMAN: boss of the Broken Car (broken_car_1). Waits unseen until the car calls summon(), then runs down the train in
-## the snow outside, leaps in through the torn wall, lands and roars. After that he chases Space Nomad with four telegraphed attacks:
-##   FROST SLAM      fists go up, crash down; a ring of snow runs out over the deck        -> jump it or roll through it
-##   ICE BOULDERS    scoops a boulder up over his head and hurls it, twice                 -> leave the marked circle
-##   HOWLING CHARGE  howls with a lane marked on the deck, then barrels down it            -> roll sideways
-##   SWIPE           wide claw swing up close, wedge marked on the deck                    -> roll clear or step back
+## the snow outside, leaps in through the torn wall, lands and roars. After that he chases Space Nomad with four attacks:
+##   FROST SLAM      both fists rise overhead white with frost, then hammer the deck; a freezing ring runs out   -> jump it or roll through it
+##   ICE BOULDERS    scoops snow off the deck into a boulder, heaves it up and hurls it overhand, twice          -> keep moving / roll
+##   HOWLING CHARGE  hunched, chest-out howl with breath steaming, then barrels straight through                  -> roll sideways
+##   CLAW SWIPE      wide claw swing up close                                                                     -> roll clear or step back
+## Dec 15 overhaul: he tracks / faces Space Nomad through every wind-up and only locks his aim track_lock_lead seconds (0.1) before the
+## blow, throw or charge, so strafing alone does not bait him into empty space. Nothing is drawn on the deck before an attack
+## (show_attack_destination_indicators = false): the tells are his stance, fists or boulder going up, frost gathering on his hands and
+## fur, his breath and his voice. The ring, boulders and snow are the attacks themselves. Impacts have hit-stop, shake and Chill.
 ## Contract like the other bosses: joins "blade_target" (alive / get_hit_center() / take_hit()), emits defeated and hp_changed. The car
-## pushes the tunables in before add_child and deals the damage sent with hit_player.
-## Looks: res://assets/enemies/abominable/ (built by scripts/tools/build_abominable_snowman.gd), animated with Mixamo's Mutant clips.
+## pushes the tunables in before add_child and deals the damage sent with hit_player (knockback and Chill from last_hit_*).
+## relic_drop_count is read by relics_live.gd when he dies (totems on screen).
+## Looks: res://assets/enemies/abominable/ (built by scripts/tools/build_abominable_snowman.gd). Clips: yeti_clips.res, built by
+## scripts/tools/build_abominable_moves.gd from Mixamo clips exported on the Mutant rig (Overhead Two-Hand Attack, Pick Up And Throw,
+## Zombie Scream) plus the Mutant's own run / leap / roar / swipe / dying.
 
 signal defeated(enemy: Node3D)
 signal hit_player(source: Node3D, damage: float)
@@ -21,35 +28,29 @@ enum State { WAITING, RUN_UP, LEAP_IN, ROAR, CHASE, SLAM, BOULDERS, HOWL, CHARGE
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
 const MODEL := "res://animations/mixamo/mutant/Mutant.fbx"
 const SKIN_TEX := "res://animations/mixamo/mutant/Mutant_0.png"
-const CLIPS := "res://assets/enemies/mutant/mutant_clips.res"
 const GLOW_MASK := "res://assets/enemies/mutant/mutant_crystals.png"
 const DIR := "res://assets/enemies/abominable/"
+const CLIPS := DIR + "yeti_clips.res"
 const BASE_HEIGHT := 1.75 ## height in metres at abominable_scale 1
 const FUR_SHELLS := 26
 const HEALTH_BAR_NAME := "EnemyHealthBar" ## small floating bar from enemy_health_bars.gd; this boss has the big one on top instead
 
-# "slam" clip: fists are up at SLAM_TOP, down on the deck at SLAM_HIT.
-const SLAM_TOP := 1.38
-const SLAM_HIT := 1.72
-const SLAM_WINDUP := 1.25
-const WAVE_SPEED := 9.0
-const WAVE_REACH := 14.0
-const WAVE_HEIGHT := 0.7
-const THROW_AT := 1.56
-const THROW_WINDUP := 1.15
-const BOULDER_COUNT := 2
-const BOULDER_FLIGHT := 1.0
-const BOULDER_BLAST := 2.0
-const HOWL_TIME := 1.35
-const CHARGE_SPEED := 14.0
-const CHARGE_HALF_WIDTH := 1.7
-# "swipe" clip of the Mutant
-const SWIPE_FAST := 0.86
-const SWIPE_HIT := 1.22
-const SWIPE_WINDUP := 0.85
-const SWIPE_HALF_ANGLE := 80.0
-const ATTACK_PAUSE := 1.5
-const RECOVER_TIME := 0.9
+## Clip seconds of each blow (yeti_clips.res). slam: fists highest at SLAM_TOP, on the deck at SLAM_HIT.
+const SLAM_TOP := 1.3
+const SLAM_HIT := 1.66
+const SLAM_END := 2.7
+## throw: hands on the deck (boulder forms) at THROW_SCOOP, boulder up at THROW_LIFT, released overhand at THROW_AT.
+const THROW_SCOOP := 0.85
+const THROW_LIFT := 1.9
+const THROW_AT := 2.42
+const THROW_END := 3.4
+const THROW_AGAIN_FROM := 0.45 ## second throw starts the clip here (already bending for the next scoop)
+## howl: deepest, loudest part of the scream between these seconds.
+const HOWL_FROM := 0.9
+const HOWL_TO := 1.9
+## swipe (Mutant Swiping): claw whips through at SWIPE_HIT.
+const SWIPE_HIT := 1.28
+const SWIPE_END := 2.2
 const OUTSIDE_X := 18.3
 const RUN_UP_LENGTH := 19.0
 const OUTSIDE_Y := -1.6
@@ -66,6 +67,54 @@ var move_speed: float = 3.0
 var slam_damage: float = 20.0
 var boulder_damage: float = 16.0
 var charge_damage: float = 18.0
+var swipe_damage: float = 16.0
+## Totems (relics) relics_live.gd drops when he dies.
+var relic_drop_count: int = 1
+
+# ---- moveset tunables (the car pushes its "Abominable Snowman Moveset" exports in by name, see broken_car_1.gd BOSS_MOVESET_VARS)
+## Scales every wind-up and recovery (1.3 = 30% faster).
+var snowman_attack_speed_multiplier: float = 1.0
+## Degrees per second he turns to keep facing Space Nomad while winding up.
+var snowman_tracking_turn_rate: float = 360.0
+## He stops tracking this many seconds before each blow / throw / charge (0.1 = right before).
+var track_lock_lead: float = 0.1
+## Off: no ground rings, lanes, wedges or landing circles before an attack.
+var show_attack_destination_indicators: bool = false
+## Seconds from the start of each move until it lands (before snowman_attack_speed_multiplier).
+var slam_windup: float = 1.2
+var throw_windup: float = 1.55
+var howl_time: float = 1.25
+var swipe_windup: float = 0.8
+## Seconds he waits between attacks, and stands after one.
+var attack_pause: float = 1.1
+var recover_time: float = 0.6
+## Freeze-frame on every heavy impact (seconds).
+var hit_stop_time: float = 0.08
+## Knockback speed of his hits on Space Nomad (charge and slam use heavy).
+var heavy_knockback: float = 11.0
+var light_knockback: float = 7.0
+## Chill stacks put on Space Nomad by the frosty hits (slam, ring, boulders); 0 = none.
+var frost_chill_stacks: int = 1
+## Frost Slam: radius of the blow itself, then the freezing ring: speed, reach and height (only being in the air or rolling clears it).
+var slam_radius: float = 3.1
+var ring_speed: float = 9.5
+var ring_reach: float = 14.0
+var ring_height: float = 0.7
+## Ice Boulders: throws per attack, flight time, blast radius, and how far ahead of a running player he leads (seconds of velocity).
+var boulder_count: int = 2
+var boulder_flight: float = 0.9
+var boulder_blast: float = 2.0
+var boulder_lead_time: float = 0.3
+## Howling Charge: speed (m/s), hit half-width, how far past the player he runs (metres).
+var charge_speed: float = 15.0
+var charge_half_width: float = 1.7
+var charge_overrun: float = 4.5
+## Claw Swipe: reach (metres) and half-angle of the swing (degrees).
+var swipe_reach: float = 4.3
+var swipe_half_angle: float = 80.0
+## Set on every hit sent with hit_player: the car uses them for knockback and Chill.
+var last_hit_knockback: float = 7.0
+var last_hit_chill: int = 0
 ## Deck area he stays inside (x, z rectangle) and round obstacles on it: [Vector3 centre, radius].
 var bounds: Rect2 = Rect2(-10.4, -64.0, 20.8, 78.0)
 var obstacles: Array = []
@@ -80,6 +129,12 @@ var _pause: float = 1.0
 var _hit_done: bool = false
 var _throws_left: int = 0
 var _windup: float = 1.0
+var _wind_speed: float = 1.0 ## clip speed until the blow lands
+var _hit_at: float = 1.0     ## clip second the current blow lands
+var _locked: bool = false    ## aim locked for the current blow
+var _stop_left: float = 0.0  ## hit-stop left (seconds)
+var _throw_goal := Vector3.ZERO
+var _fist_frost: Array[CPUParticles3D] = []
 var _from := Vector3.ZERO
 var _charge_dir := Vector3.FORWARD
 var _charge_left: float = 0.0
@@ -142,7 +197,12 @@ func _build_model() -> void:
 	_anim = AnimationPlayer.new()
 	inst.add_child(_anim)
 	_anim.add_animation_library(&"", load(CLIPS) as AnimationLibrary)
-	_anim.add_animation_library(&"yeti", load(DIR + "yeti_clips.res") as AnimationLibrary)
+	if not _anim.has_animation(&"breathe"): # older yeti_clips.res (slam only): the Mutant's library fills in the rest
+		var lib := _anim.get_animation_library(&"")
+		var mut := load("res://assets/enemies/mutant/mutant_clips.res") as AnimationLibrary
+		for n in mut.get_animation_list():
+			if not lib.has_animation(n):
+				lib.add_animation(n, mut.get_animation(n))
 	_skel = MixamoModel.skeleton_of(inst)
 	_hand_l = MixamoModel.bone(_skel, "LeftHand")
 	_hand_r = MixamoModel.bone(_skel, "RightHand")
@@ -181,6 +241,19 @@ func _build_model() -> void:
 	_breath.initial_velocity_max = 13.0
 	_breath.gravity = Vector3(0.0, 0.4, 0.0)
 	add_child(_breath)
+	# Frost smoking off both fists while he winds up (his tell instead of a floor marker).
+	for k in 2:
+		var f := _particles(46, 0.7, Color(0.82, 0.95, 1.0, 0.55), 0.55, false)
+		f.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		f.emission_sphere_radius = 0.18 * _k()
+		f.direction = Vector3.UP
+		f.spread = 180.0
+		f.initial_velocity_min = 0.3
+		f.initial_velocity_max = 1.4
+		f.gravity = Vector3(0.0, -1.2, 0.0)
+		f.top_level = true
+		add_child(f)
+		_fist_frost.append(f)
 
 ## Effect mesh that stays put in the world while he moves.
 func _flat_mesh(mesh: Mesh, mat: Material) -> MeshInstance3D:
@@ -221,7 +294,12 @@ func _face(dir: Vector3, delta: float, degrees_per_s: float) -> void:
 		var m := deg_to_rad(degrees_per_s) * delta
 		rotation.y += clampf(_angle_to(dir), -m, m)
 
+## Clean fallbacks when a clip is missing from the library (e.g. an older yeti_clips.res).
+const CLIP_FALLBACK := {"slam": "slam_leap", "throw": "slam_leap", "howl": "roar", "slam_leap": "leap"}
+
 func _play(clip: String, from_second: float = 0.0, blend: float = 0.2) -> void:
+	while not _anim.has_animation(StringName(clip)) and CLIP_FALLBACK.has(clip):
+		clip = CLIP_FALLBACK[clip]
 	_anim.speed_scale = 1.0
 	_anim.play(StringName(clip), blend)
 	_anim.seek(from_second, false)
@@ -362,7 +440,16 @@ func _process(delta: float) -> void:
 	_mesh.set_instance_shader_parameter("frost", _frost)
 	_glow.light_energy = 0.5 * _frost
 	_breath.global_position = _bone_pos(_head) + _forward() * 0.2 * _k()
+	for k in _fist_frost.size():
+		_fist_frost[k].global_position = _bone_pos(_hand_l if k == 0 else _hand_r)
 	if not alive:
+		return
+	# Hit-stop: the whole body holds for a moment on a heavy impact.
+	if _stop_left > 0.0:
+		_stop_left -= delta
+		_anim.speed_scale = 0.0
+		if _stop_left <= 0.0:
+			_anim.speed_scale = 1.05
 		return
 	_t += delta
 	_pause -= delta
@@ -387,10 +474,53 @@ func _process(delta: float) -> void:
 			_update_swipe(delta)
 		State.RECOVER:
 			_keep("breathe", 1.4)
-			_face(_flat_to_player(), delta, 50.0)
-			if _t >= RECOVER_TIME:
-				_pause = ATTACK_PAUSE
+			_track(delta, 0.35)
+			if _t >= recover_time / _speed():
+				_pause = attack_pause / _speed()
 				_enter(State.CHASE)
+
+func _speed() -> float:
+	return maxf(snowman_attack_speed_multiplier, 0.1)
+
+## Turns to keep facing Space Nomad at the tracking rate (scaled by `factor`).
+func _track(delta: float, factor: float = 1.0) -> void:
+	var to := _flat_to_player()
+	if to.length_squared() < 0.0001:
+		return
+	rotation.y = rotate_toward(rotation.y, atan2(to.x, to.z), deg_to_rad(snowman_tracking_turn_rate) * factor * delta)
+
+## Starts a blow: `clip` from `from_second`, sped so the blow lands at clip second `hit_at` after `windup` real seconds.
+func _begin_blow(clip: String, hit_at: float, windup: float, from_second: float = 0.0) -> void:
+	_play(clip, from_second, 0.15)
+	_hit_at = hit_at
+	_wind_speed = clampf((hit_at - from_second) / maxf(windup / _speed(), track_lock_lead + 0.15), 0.3, 4.0)
+	_anim.speed_scale = _wind_speed
+	_locked = false
+	_hit_done = false
+
+## Every frame of a wind-up: keeps the clip speed and tracks the player until track_lock_lead seconds before the blow.
+## Returns the real seconds left until it lands.
+func _windup_tick(delta: float) -> float:
+	_anim.speed_scale = _wind_speed
+	var left := (_hit_at - _clip_t()) / _wind_speed
+	if not _locked and left > track_lock_lead:
+		_track(delta)
+	else:
+		_locked = true
+	return left
+
+func _hit_stop() -> void:
+	if hit_stop_time > 0.0:
+		_stop_left = hit_stop_time
+
+func _send_hit(damage: float, knockback: float, chill: int) -> void:
+	last_hit_knockback = knockback
+	last_hit_chill = chill
+	hit_player.emit(self, damage)
+
+func _fists_frost(on: bool) -> void:
+	for f in _fist_frost:
+		f.emitting = on
 
 func _update_chase(delta: float) -> void:
 	if not _player_ok():
@@ -403,7 +533,7 @@ func _update_chase(delta: float) -> void:
 		return
 	if dist < 1.3 * _k():
 		_keep("breathe", 1.3)
-		_face(to, delta, 130.0)
+		_track(delta, 0.5)
 		return
 	var running := dist > 9.0
 	var speed := move_speed * (2.0 if running else 1.0)
@@ -418,8 +548,8 @@ func _update_chase(delta: float) -> void:
 ## Any attack that fits the distance, never the same one twice in a row.
 func _pick_attack(dist: float) -> String:
 	var fits: Array[String] = []
-	if dist < 4.6:
-		fits = ["FROST SLAM", "SWIPE", "HOWLING CHARGE"]
+	if dist < swipe_reach + 0.4:
+		fits = ["FROST SLAM", "CLAW SWIPE", "HOWLING CHARGE"]
 	elif dist < 10.0:
 		fits = ["FROST SLAM", "ICE BOULDERS", "HOWLING CHARGE"]
 	elif dist < 18.0:
@@ -435,38 +565,45 @@ func _pick_attack(dist: float) -> String:
 func _start_attack(a: String) -> void:
 	attack_name = a
 	_hit_done = false
+	_locked = false
 	_frost_to = 1.0
 	match a:
 		"FROST SLAM":
 			_enter(State.SLAM)
-			_play("yeti/slam", 0.0, 0.15)
+			_begin_blow("slam", SLAM_HIT, slam_windup)
 			_say("growl", 0.0)
-			_show_circle(position + _forward() * 0.55 * _k(), 1.35 * _k(), 180.0)
+			if show_attack_destination_indicators:
+				_show_circle(position + _forward() * 0.55 * _k(), slam_radius, 180.0)
 		"ICE BOULDERS":
-			_throws_left = BOULDER_COUNT
-			_windup = THROW_WINDUP
+			_throws_left = maxi(boulder_count, 1)
 			_enter(State.BOULDERS)
-			_next_throw()
+			_next_throw(true)
 		"HOWLING CHARGE":
 			_enter(State.HOWL)
-			_play("roar", 0.75, 0.2)
+			_play("howl", 0.3, 0.2)
+			_wind_speed = clampf((HOWL_TO - 0.3) / maxf(howl_time / _speed(), 0.3), 0.4, 3.0)
 			_say("howl", 4.0)
-			_breath.emitting = true
-			_aim_charge()
-		"SWIPE":
+			_charge_dir = _forward()
+			if show_attack_destination_indicators:
+				_aim_charge()
+		"CLAW SWIPE":
 			_enter(State.SWIPE)
-			_play("swipe", 0.0, 0.15)
+			_begin_blow("swipe", SWIPE_HIT, swipe_windup)
 			_say("growl", 0.0)
-			_show_circle(position, 1.85 * _k(), SWIPE_HALF_ANGLE)
+			_fists_frost(true)
+			if show_attack_destination_indicators:
+				_show_circle(position, swipe_reach, swipe_half_angle)
 	attack_started.emit(a)
 
 func _recover() -> void:
 	_mark.visible = false
 	_breath.emitting = false
+	_fists_frost(false)
 	_frost_to = 0.0
+	_anim.speed_scale = 1.0
 	_enter(State.RECOVER)
 
-# ---------------------------------------------------------------- deck markers
+# ---------------------------------------------------------------- deck markers (only with show_attack_destination_indicators)
 
 func _show_circle(at: Vector3, radius: float, half_deg: float) -> void:
 	_mark_mat.set_shader_parameter("shape", 0)
@@ -482,25 +619,41 @@ func _fill(v: float) -> void:
 
 # ---------------------------------------------------------------- FROST SLAM
 
+## Where his fists meet the deck.
+func _fists_on_deck() -> Vector3:
+	var p := (_bone_pos(_hand_l) + _bone_pos(_hand_r)) * 0.5
+	var flat := p - global_position
+	flat.y = 0.0
+	if flat.length() < 0.4 * _k(): # fists still beside him: use the spot in front
+		p = global_position + _forward() * 0.6 * _k()
+	return Vector3(p.x, 0.0, p.z)
+
 func _update_slam(delta: float) -> void:
 	var t := _clip_t()
-	_anim.speed_scale = SLAM_TOP / SLAM_WINDUP if t < SLAM_TOP else 1.0
 	if _hit_done:
-		if t >= 2.7:
+		if t >= SLAM_END:
 			_recover()
 		return
-	_fill(_t / (SLAM_WINDUP + SLAM_HIT - SLAM_TOP))
-	if t < SLAM_TOP:
-		_face(_flat_to_player(), delta, 110.0)
-	var at := position + _forward() * 0.55 * _k()
-	_mark.global_position = Vector3(at.x, 0.07, at.z)
+	var left := _windup_tick(delta)
+	# Tell: frost smokes off the fists as they rise, his fur frosts over, a low growl.
+	if t > SLAM_TOP * 0.45 and not _fist_frost[0].emitting:
+		_fists_frost(true)
+	if show_attack_destination_indicators:
+		var at := position + _forward() * 0.55 * _k()
+		_mark.global_rotation = Vector3(0.0, rotation.y, 0.0)
+		_mark.global_position = Vector3(at.x, 0.07, at.z)
+		_fill(1.0 - left / maxf(slam_windup / _speed(), 0.01))
 	if t >= SLAM_HIT:
 		_hit_done = true
 		_mark.visible = false
+		_fists_frost(false)
+		_anim.speed_scale = 1.0
+		var at := _fists_on_deck()
 		_impact("slam")
-		shake.emit(0.8)
+		shake.emit(0.9)
+		_hit_stop()
 		_snow_burst(at, 90, 1.2 * _k(), 7.0)
-		_ice_chunks(at, 24)
+		_ice_chunks(at, 28)
 		_leave_snow(at, 1.0 * _k(), 8.0)
 		_start_wave(at)
 
@@ -515,40 +668,46 @@ func _start_wave(at: Vector3) -> void:
 	cm.cap_top = false
 	cm.cap_bottom = false
 	var ring := _flat_mesh(cm, mat)
-	ring.global_position = Vector3(at.x, WAVE_HEIGHT * 0.7, at.z)
-	# The blow itself covers the marked circle, then the ring runs on.
-	var w := {"node": ring, "mat": mat, "r": 0.4 * _k(), "hit": false}
+	ring.global_position = Vector3(at.x, ring_height * 0.7, at.z)
+	# The blow itself hits everything close to the fists, then the ring runs on.
+	var w := {"node": ring, "mat": mat, "r": 0.4 * _k(), "hit": false, "frost": 0.0}
 	_waves.append(w)
-	if _player_ok() and _flat_gap(at) <= 1.35 * _k() and player.global_position.y < 1.0:
+	if _player_ok() and _flat_gap(at) <= slam_radius and player.global_position.y < 1.0:
 		w.hit = true
-		hit_player.emit(self, slam_damage)
+		_send_hit(slam_damage, heavy_knockback, frost_chill_stacks)
 
 func _update_waves(delta: float) -> void:
 	for i in range(_waves.size() - 1, -1, -1):
 		var w := _waves[i]
-		var r := float(w.r) + WAVE_SPEED * delta
+		var r := float(w.r) + ring_speed * delta
 		w.r = r
 		var node: MeshInstance3D = w.node
-		node.scale = Vector3(r, WAVE_HEIGHT * 1.4, r)
-		(w.mat as ShaderMaterial).set_shader_parameter("strength", clampf((WAVE_REACH - r) / 3.0, 0.0, 1.0))
+		node.scale = Vector3(r, ring_height * 1.4, r)
+		(w.mat as ShaderMaterial).set_shader_parameter("strength", clampf((ring_reach - r) / 3.0, 0.0, 1.0))
+		# Frost crusts the deck behind the ring as it runs.
+		w.frost = float(w.frost) + delta
+		if w.frost > 0.12 and r < ring_reach - 1.0:
+			w.frost = 0.0
+			var a := randf() * TAU
+			_snow_burst(node.global_position + Vector3(cos(a), 0.0, sin(a)) * r - Vector3(0.0, ring_height * 0.7, 0.0), 8, 0.4, 2.0)
 		if not w.hit and alive and _player_ok() and absf(_flat_gap(node.global_position) - r) < 0.45:
 			# Standing on a crate is no jump: only being in the air clears the ring.
 			var grounded := player is CharacterBody3D and (player as CharacterBody3D).is_on_floor()
 			if grounded or player.global_position.y < 0.3:
 				w.hit = true
-				hit_player.emit(self, slam_damage)
-		if r >= WAVE_REACH:
+				_send_hit(slam_damage, light_knockback, frost_chill_stacks)
+		if r >= ring_reach:
 			node.queue_free()
 			_waves.remove_at(i)
 
 # ---------------------------------------------------------------- ICE BOULDERS
 
-func _next_throw() -> void:
+func _next_throw(first: bool) -> void:
 	_throws_left -= 1
 	_t = 0.0
-	_hit_done = false
-	_play("yeti/slam", 0.25, 0.15)
+	_begin_blow("throw", THROW_AT, throw_windup * (1.0 if first else 0.75), 0.0 if first else THROW_AGAIN_FROM)
 	_say("growl", -2.0)
+	_throw_goal = _aim_goal()
 	_held = MeshInstance3D.new()
 	_held.mesh = _rock_mesh()
 	_held.top_level = true
@@ -556,43 +715,64 @@ func _next_throw() -> void:
 	_held.rotation = Vector3(randf() * TAU, randf() * TAU, 0.0)
 	_held.scale = Vector3.ONE * 0.01
 
+## Where the boulder is going: Space Nomad, a little ahead of a running player.
+func _aim_goal() -> Vector3:
+	var goal := position + _forward() * 8.0
+	if player != null and is_instance_valid(player):
+		goal = player.global_position
+		if player is CharacterBody3D:
+			var v := (player as CharacterBody3D).velocity
+			goal += Vector3(v.x, 0.0, v.z) * boulder_lead_time
+	return Vector3(clampf(goal.x, bounds.position.x - 1.5, bounds.end.x + 1.2), 0.0, clampf(goal.z, bounds.position.y, bounds.end.y + 2.0))
+
 func _update_throw(delta: float) -> void:
 	var t := _clip_t()
-	_anim.speed_scale = (SLAM_TOP - 0.25) / _windup if t < SLAM_TOP else 0.9
 	if _hit_done:
-		if t < 1.95:
+		if t < THROW_END:
 			return
 		if _throws_left > 0 and _player_ok():
-			_windup = THROW_WINDUP * 0.8
-			_next_throw()
+			_next_throw(false)
 		else:
 			_recover()
 		return
-	_face(_flat_to_player(), delta, 160.0)
-	var grow := clampf(_t / (_windup * 0.6), 0.01, 1.0)
+	_windup_tick(delta)
+	if not _locked:
+		_throw_goal = _aim_goal() # aim follows him until the lock, then it is fixed
+	# The boulder packs together in his hands as he scoops the deck, rides up with them, then sits in the throwing hand.
+	var grow := clampf(inverse_lerp(THROW_SCOOP - 0.35, THROW_SCOOP + 0.4, t), 0.01, 1.0)
+	var one_hand := smoothstep(THROW_LIFT - 0.1, THROW_LIFT + 0.3, t)
+	var mid := (_bone_pos(_hand_l) + _bone_pos(_hand_r)) * 0.5
+	var hold := mid.lerp(_bone_pos(_hand_r), one_hand)
 	_held.scale = Vector3.ONE * grow
-	_held.global_position = (_bone_pos(_hand_l) + _bone_pos(_hand_r)) * 0.5 + (Vector3.UP * 0.4 + _forward() * 0.2) * grow
-	if grow < 1.0 and _tick(delta, 20.0):
-		_snow_burst(position + _forward() * 0.6 * _k(), 5, 0.6, 2.5)
+	_held.global_position = hold + (_forward() * 0.25 + Vector3.UP * 0.1) * grow + Vector3.UP * 0.45 * one_hand
+	if t > THROW_SCOOP - 0.35 and grow < 1.0 and _tick(delta, 16.0):
+		_snow_burst(Vector3(mid.x, 0.0, mid.z), 6, 0.5, 2.5)
+		_frost_to = 1.0
 	if t >= THROW_AT:
 		_hit_done = true
+		_anim.speed_scale = 1.0
 		_throw()
 
 func _throw() -> void:
 	_impact("whoosh")
-	var goal := position + _forward() * 8.0
-	if player != null and is_instance_valid(player):
-		goal = player.global_position
-		if player is CharacterBody3D: # leads a running player a little
-			goal += (player as CharacterBody3D).velocity * 0.3
-	goal = Vector3(clampf(goal.x, bounds.position.x - 1.5, bounds.end.x + 1.2), 0.0, clampf(goal.z, bounds.position.y, bounds.end.y + 2.0))
-	var mat := _mark_mat.duplicate() as ShaderMaterial
-	mat.set_shader_parameter("shape", 0)
-	mat.set_shader_parameter("half_angle", 4.0)
-	mat.set_shader_parameter("fill", 0.0)
-	var ring := _flat_mesh(_mark.mesh, mat)
-	ring.global_position = goal + Vector3(0.0, 0.08, 0.0)
-	ring.scale = Vector3(BOULDER_BLAST, 1.0, BOULDER_BLAST)
+	_say("growl", 2.0)
+	var goal := _throw_goal
+	var ring: MeshInstance3D = null
+	var mat: ShaderMaterial = null
+	if show_attack_destination_indicators:
+		mat = _mark_mat.duplicate() as ShaderMaterial
+		mat.set_shader_parameter("shape", 0)
+		mat.set_shader_parameter("half_angle", 4.0)
+		mat.set_shader_parameter("fill", 0.0)
+		ring = _flat_mesh(_mark.mesh, mat)
+		ring.global_position = goal + Vector3(0.0, 0.08, 0.0)
+		ring.scale = Vector3(boulder_blast, 1.0, boulder_blast)
+	# A trail of snow streams off the boulder in flight.
+	var trail := _particles(40, 0.6, Color(0.92, 0.97, 1.0, 0.5), 0.5, false)
+	trail.initial_velocity_max = 0.6
+	trail.gravity = Vector3(0.0, -2.0, 0.0)
+	_held.add_child(trail)
+	trail.emitting = true
 	_boulders.append({"node": _held, "ring": ring, "mat": mat, "from": _held.global_position, "to": goal, "t": 0.0,
 		"spin": Vector3(randf_range(4.0, 8.0), randf_range(-3.0, 3.0), 0.0)})
 	_held = null
@@ -601,27 +781,29 @@ func _update_boulders(delta: float) -> void:
 	for i in range(_boulders.size() - 1, -1, -1):
 		var b := _boulders[i]
 		b.t = float(b.t) + delta
-		var u := clampf(float(b.t) / BOULDER_FLIGHT, 0.0, 1.0)
+		var u := clampf(float(b.t) / maxf(boulder_flight, 0.2), 0.0, 1.0)
 		var node: MeshInstance3D = b.node
 		var p := (b.from as Vector3).lerp((b.to as Vector3) + Vector3(0.0, 0.5, 0.0), u)
 		p.y += 4.0 * u * (1.0 - u)
 		node.global_position = p
 		node.rotation += (b.spin as Vector3) * delta
-		(b.mat as ShaderMaterial).set_shader_parameter("fill", u)
+		if b.mat != null:
+			(b.mat as ShaderMaterial).set_shader_parameter("fill", u)
 		if u < 1.0:
 			continue
 		var at: Vector3 = b.to
 		node.queue_free()
-		(b.ring as Node).queue_free()
+		if b.ring != null:
+			(b.ring as Node).queue_free()
 		_boulders.remove_at(i)
 		_impact_at(at)
-		_snow_burst(at, 70, BOULDER_BLAST * 0.7, 7.0)
+		_snow_burst(at, 70, boulder_blast * 0.7, 7.0)
 		_ice_chunks(at, 22)
-		_leave_snow(at, BOULDER_BLAST * 0.8, 7.0)
+		_leave_snow(at, boulder_blast * 0.8, 7.0)
 		if alive and _player_ok():
 			shake.emit(clampf(0.75 - _flat_gap(at) * 0.05, 0.15, 0.7))
-			if _flat_gap(at) <= BOULDER_BLAST and player.global_position.y < 2.2:
-				hit_player.emit(self, boulder_damage)
+			if _flat_gap(at) <= boulder_blast and player.global_position.y < 2.2:
+				_send_hit(boulder_damage, light_knockback, frost_chill_stacks)
 
 ## Lumpy snow boulder with blue ice showing through, about 0.75 m in radius.
 static func _rock_mesh() -> ArrayMesh:
@@ -662,81 +844,96 @@ static func _rock_mesh() -> ArrayMesh:
 
 # ---------------------------------------------------------------- HOWLING CHARGE
 
+## Locks the charge: straight at where Space Nomad stands now, on past them until the deck ends.
 func _aim_charge() -> void:
 	var to := _flat_to_player()
 	_charge_dir = to.normalized() if to.length() > 0.1 else _forward()
-	# The lane ends where the deck does.
-	var want := clampf(to.length() + 4.5, 9.0, 22.0)
+	var want := clampf(to.length() + charge_overrun, 9.0, 22.0)
 	_charge_left = 0.5
 	while _charge_left < want:
 		var p := position + _charge_dir * (_charge_left + 0.25)
 		if not bounds.has_point(Vector2(p.x, p.z)):
 			break
 		_charge_left += 0.25
-	var length := _charge_left + CHARGE_HALF_WIDTH
+	if not show_attack_destination_indicators:
+		return
+	var length := _charge_left + charge_half_width
 	var mid := position + _charge_dir * length * 0.5
 	_mark_mat.set_shader_parameter("shape", 1)
 	_mark_mat.set_shader_parameter("lane_length", length)
 	_mark.global_rotation = Vector3(0.0, atan2(_charge_dir.x, _charge_dir.z), 0.0)
-	_mark.scale = Vector3(CHARGE_HALF_WIDTH, 1.0, length * 0.5)
+	_mark.scale = Vector3(charge_half_width, 1.0, length * 0.5)
 	_mark.global_position = Vector3(mid.x, 0.07, mid.z)
 	_mark.visible = true
 
 func _update_howl(delta: float) -> void:
-	_fill(_t / HOWL_TIME)
-	shake.emit(0.22)
-	# He keeps aiming for the first part, then the lane is locked: that is the moment to get out of it.
-	if _t < HOWL_TIME * 0.6:
-		_face(_flat_to_player(), delta, 220.0)
+	_anim.speed_scale = _wind_speed
+	var t := _clip_t()
+	var left := howl_time / _speed() - _t
+	# Tell: he hunches and screams, breath steaming out, frost on his fur, the car shaking with it.
+	if t >= HOWL_FROM and t <= HOWL_TO + 0.2:
+		if not _breath.emitting:
+			_breath.emitting = true
+		shake.emit(0.25)
+	if not _locked and left > track_lock_lead:
+		_track(delta, 1.2)
+		if show_attack_destination_indicators:
+			_aim_charge()
+			_fill(1.0 - left / maxf(howl_time / _speed(), 0.01))
+	elif not _locked:
+		_locked = true
 		_aim_charge()
-	else:
-		_face(_charge_dir, delta, 320.0)
-	if _t >= HOWL_TIME:
+	if left <= 0.0:
 		_breath.emitting = false
 		_mark.visible = false
 		_hit_done = false
+		rotation.y = atan2(_charge_dir.x, _charge_dir.z)
 		_enter(State.CHARGE)
 		_say("roar", 2.0)
 
 func _update_charge(delta: float) -> void:
 	_keep("run", 2.6)
 	_face(_charge_dir, delta, 500.0)
-	var step := minf(CHARGE_SPEED * delta, _charge_left)
+	var step := minf(charge_speed * delta, _charge_left)
 	position = _on_deck(position + _charge_dir * step)
 	_charge_left -= step
 	if _tick(delta, 9.0):
 		_snow_burst(position, 14, 0.9, 4.0)
 		shake.emit(0.3)
-	if not _hit_done and _player_ok() and _flat_to_player().length() < CHARGE_HALF_WIDTH + 0.2 and player.global_position.y < 2.4:
+	if not _hit_done and _player_ok() and _flat_to_player().length() < charge_half_width + 0.2 and player.global_position.y < 2.4:
 		_hit_done = true
-		hit_player.emit(self, charge_damage)
+		_send_hit(charge_damage, heavy_knockback, 0)
+		_hit_stop()
 	if _charge_left <= 0.01:
 		_impact("slam")
 		_snow_burst(position + _forward() * 0.5 * _k(), 50, 1.4, 6.0)
 		shake.emit(0.45)
 		_recover()
 
-# ---------------------------------------------------------------- SWIPE
+# ---------------------------------------------------------------- CLAW SWIPE
 
 func _update_swipe(delta: float) -> void:
 	var t := _clip_t()
-	_anim.speed_scale = SWIPE_FAST / SWIPE_WINDUP if t < SWIPE_FAST else 1.0
 	if _hit_done:
-		if t >= 2.1:
+		if t >= SWIPE_END:
 			_recover()
 		return
-	_fill(_t / (SWIPE_WINDUP + SWIPE_HIT - SWIPE_FAST))
-	if t < SWIPE_FAST:
-		_face(_flat_to_player(), delta, 120.0)
-		_mark.rotation = Vector3(0.0, rotation.y, 0.0)
+	var left := _windup_tick(delta)
+	if show_attack_destination_indicators:
+		_mark.global_rotation = Vector3(0.0, rotation.y, 0.0)
+		_mark.global_position = Vector3(position.x, 0.07, position.z)
+		_fill(1.0 - left / maxf(swipe_windup / _speed(), 0.01))
 	if t >= SWIPE_HIT:
 		_hit_done = true
 		_mark.visible = false
+		_fists_frost(false)
+		_anim.speed_scale = 1.0
 		_impact("whoosh")
 		var to := _flat_to_player()
-		var in_arc := to.length() < 1.0 or absf(rad_to_deg(_angle_to(to))) <= SWIPE_HALF_ANGLE
-		if _player_ok() and to.length() <= 1.85 * _k() and in_arc and player.global_position.y < 2.4:
-			hit_player.emit(self, charge_damage)
+		var in_arc := to.length() < 1.0 or absf(rad_to_deg(_angle_to(to))) <= swipe_half_angle
+		if _player_ok() and to.length() <= swipe_reach and in_arc and player.global_position.y < 2.4:
+			_send_hit(swipe_damage, light_knockback * 1.2, 0)
+			_hit_stop()
 		_snow_burst(position + _forward() * 1.1 * _k() + Vector3(0.0, 0.9, 0.0), 26, 1.4, 5.0)
 
 # ---------------------------------------------------------------- effects
@@ -954,13 +1151,16 @@ func _die() -> void:
 	remove_from_group("blade_target")
 	_mark.visible = false
 	_breath.emitting = false
+	_fists_frost(false)
+	_stop_left = 0.0
 	_frost_to = 0.0
 	if _held != null:
 		_held.queue_free()
 		_held = null
 	for b in _boulders:
 		(b.node as Node).queue_free()
-		(b.ring as Node).queue_free()
+		if b.ring != null:
+			(b.ring as Node).queue_free()
 	_boulders.clear()
 	for w in _waves:
 		(w.node as Node).queue_free()

@@ -36,6 +36,7 @@ const SfxSynth := preload("res://scripts/sfx_synth.gd")
 const BladeSfx := preload("res://scripts/blade_sfx.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
 const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
+const StimPacks := preload("res://scripts/stim_packs.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
 const CharacterRoster := preload("res://scripts/character_roster.gd")
 const WOBBLE_SCRIPT_PATH := "res://scripts/train_car_wobble.gd"
@@ -72,10 +73,25 @@ const SFX_BUS := &"SFX"
 ## Sprint sound effect (the Over Charge spin-up whine when Left Shift sprinting starts, and the slightly louder sprint steps).
 ## Off: sprinting plays only the normal footsteps, just quicker.
 @export var enable_sprint_sfx: bool = false
-## Seconds between swim strokes (boosting strokes are 40% quicker).
-@export var swim_stroke_interval: float = 0.85
 ## 0 = age has no effect; 1 = at death_age steps are 6% lower and 12% slower than at the starting age.
 @export_range(0.0, 2.0, 0.05) var age_foley_strength: float = 1.0
+
+@export_group("Swimming")
+## While swimming, the hub's ocean sound loops quietly (replaces the old per-stroke swim sound). Played on the "SFX" bus,
+## so the Settings "SFX & OCEAN AMBIENCE" slider applies.
+@export var swim_ocean_loop_enabled: bool = true
+@export_file("*.mp3", "*.ogg") var swim_ocean_sound_path: String = "res://songs/ocean sound.mp3"
+## Linear level of the swim loop (1.0 = full; the hub plays the same file at 0.85). Low by default.
+@export_range(0.0, 2.0, 0.01) var swim_ocean_loop_volume: float = 0.25
+## On: the loop plays only while the player is actually swimming (moving) and fades out when they stop.
+## Off: it loops the whole time the player is in the water.
+@export var swim_loop_only_while_moving: bool = true
+## Speed (m/s) above which the player counts as swimming.
+@export_range(0.0, 3.0, 0.05) var swim_min_speed: float = 0.6
+## Seconds the loop takes to fade in when swimming starts.
+@export_range(0.0, 3.0, 0.01) var swim_loop_fade_in_time: float = 0.4
+## Seconds the loop takes to fade out when swimming stops (or the player leaves the water).
+@export_range(0.0, 3.0, 0.01) var swim_loop_fade_out_time: float = 0.6
 
 @export_group("Laser Light Blade")
 ## Fed to BladeSfx (knife slash / hit marker) on every room entry. A car whose own export was changed from the stock
@@ -230,7 +246,7 @@ const ROOM_ALIASES := {
 	"pirate_car_1": "island_car_1", "pirate_map_car_1": "island_car_1",
 	"trial_car_1": "level_plane_1", "tutorial_car_1": "level_plane_1",
 	"warp_pipe_car_1": "mario_car_1", "showroom_car_1": "ikea_car_1", "cat_tree_car_1": "cat_car_1",
-	"undead_asylum_car_1": "asylum_car_1", "frost_throne_car_1": "frost_car_1",
+	"undead_asylum_car_1": "asylum_car_1", "asylum_return_car_1": "asylum_car_1", "frost_throne_car_1": "frost_car_1",
 }
 
 ## Character foley. "foley": footstep / land type (SfxSynth.FOLEY_TYPES); "hurt": hurt cue; "pitch": base foley pitch.
@@ -284,6 +300,10 @@ var _surface_override := ""
 var _surface_by_collider := {}
 var _step_timer := 0.1
 var _stroke_timer := 0.2
+var _swim_loop: AudioStreamPlayer = null
+var _swim_loop_level := 0.0
+var _swim_loop_path := ""
+var _swim_loop_bad_path := ""
 var _was_on_floor := true
 var _air_time := 0.0
 var _min_air_vy := 0.0
@@ -351,8 +371,10 @@ func _process(delta: float) -> void:
 	_update_room(delta)
 	if enable_dynamic_character_sfx and _player != null and not _dead:
 		_update_character(delta)
-	elif _heartbeat != null:
-		_set_heartbeat(0.0)
+	else:
+		_swim_loop_tick(delta, false)
+		if _heartbeat != null:
+			_set_heartbeat(0.0)
 	_update_progression(delta)
 
 
@@ -955,7 +977,7 @@ func _update_character(delta: float) -> void:
 	var swimming := _is_swimming()
 	var ref_speed: float = float(p.get("move_speed")) if "move_speed" in p else 6.5
 	var moving := controls and not sitting and hs > 0.6
-	var sprinting := moving and Input.is_physical_key_pressed(KEY_SHIFT) and PlayerOvercharge.can_boost()
+	var sprinting := moving and Input.is_physical_key_pressed(KEY_SHIFT) and PlayerOvercharge.can_boost() and not StimPacks.blocks_sprint()
 
 	# ---- Over Charge sprint cues (the sprint-start whine only when enable_sprint_sfx; the Over Charge empty / ready cues always)
 	if enable_sprint_sfx and sprinting and not _was_sprinting and Time.get_ticks_msec() - _sprint_cue_msec > 700:
@@ -974,15 +996,11 @@ func _update_character(delta: float) -> void:
 
 	if swimming:
 		var speed3 := vel.length()
-		if controls and speed3 > 0.6:
-			_stroke_timer -= delta
-			if _stroke_timer <= 0.0:
-				_stroke_timer = swim_stroke_interval * (0.6 if sprinting else 1.0) * (1.0 + 0.12 * _age_t())
-				_play_foley_cue("swim_stroke", -9.0)
-		else:
-			_stroke_timer = 0.15
+		var stroking := controls and speed3 > swim_min_speed
+		_swim_loop_tick(delta, stroking or not swim_loop_only_while_moving)
 		_was_on_floor = true
 		return
+	_swim_loop_tick(delta, false)
 
 	# ---- jump / land
 	if on_floor:
@@ -1040,6 +1058,42 @@ func _play_foley_cue(cue_name: String, db: float) -> void:
 	var st := _pick(_cue_streams(cue_name))
 	if st != null:
 		_play_2d(st, FOLEY_BUS, _foley_db(db), _foley_pitch())
+
+## Quiet looping ocean sound while swimming: fades toward `want`, pauses (keeping its place) once silent.
+func _swim_loop_tick(delta: float, want: bool) -> void:
+	want = want and swim_ocean_loop_enabled and swim_ocean_loop_volume > 0.0
+	if not want and _swim_loop == null:
+		return
+	if want and swim_ocean_sound_path != _swim_loop_bad_path and (_swim_loop == null or not is_instance_valid(_swim_loop) or _swim_loop_path != swim_ocean_sound_path):
+		if _swim_loop != null and is_instance_valid(_swim_loop):
+			_swim_loop.queue_free()
+		_swim_loop = null
+		_swim_loop_path = swim_ocean_sound_path
+		var st := _load_audio(swim_ocean_sound_path)
+		if st == null:
+			_swim_loop_bad_path = swim_ocean_sound_path
+			push_warning("RoomCharacterSfxManager: swim loop sound not found: " + swim_ocean_sound_path)
+			return
+		_swim_loop = AudioStreamPlayer.new()
+		_swim_loop.stream = _looping(st)
+		_swim_loop.bus = _bus_or_master(SFX_BUS)
+		_swim_loop.volume_db = -80.0
+		add_child(_swim_loop)
+		_swim_loop.play()
+		_swim_loop_level = 0.0
+	if _swim_loop == null or not is_instance_valid(_swim_loop):
+		_swim_loop = null
+		return
+	var fade := swim_loop_fade_in_time if want else swim_loop_fade_out_time
+	_swim_loop_level = move_toward(_swim_loop_level, 1.0 if want else 0.0, delta / maxf(fade, 0.001))
+	if _swim_loop_level <= 0.0:
+		_swim_loop.stream_paused = true
+		return
+	if _swim_loop.stream_paused:
+		_swim_loop.stream_paused = false
+	if not _swim_loop.playing:
+		_swim_loop.play()
+	_swim_loop.volume_db = linear_to_db(maxf(swim_ocean_loop_volume * _swim_loop_level, 0.0001))
 
 func _detect_surface() -> String:
 	if _surface_override != "":

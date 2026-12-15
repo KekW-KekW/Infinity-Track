@@ -225,6 +225,9 @@ func get_enemy_element(target: Node) -> String:
 	return str(enemy_elements.get(key, ""))
 
 ## Replacement for `target.take_hit(base_damage)` for the player's weapon. Returns the damage dealt.
+## A Laser Light Blade hit has just been applied (relics listen here; nothing in this file depends on it).
+signal blade_hit_landed(target: Node, damage: float)
+
 func blade_hit(target: Node, base_damage: float) -> float:
 	var def := get_enemy_element(target)
 	var poison := starting_weapon_element == ELEMENT_POISON # Poison: fixed direct multiplier + stacking damage-over-time
@@ -253,6 +256,7 @@ func blade_hit(target: Node, base_damage: float) -> float:
 		poison_target(target, poison_hit_damage)
 	if show_advantage_cue and mult > 1.0 and not poison and target is Node3D:
 		_spawn_cue(target as Node3D, center, def)
+	blade_hit_landed.emit(target, dmg)
 	return dmg
 
 func _spawn_cue(target: Node3D, center: Vector3, def: String) -> void:

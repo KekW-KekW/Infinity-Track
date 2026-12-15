@@ -11,6 +11,8 @@ const Buildings := preload("res://scripts/lost_city_buildings.gd")
 const ROAD_X := 10.5
 const WALL_X := 14.5
 const CURB_H := 0.14
+## Slope (radians) of the walk-up collision along the kerbs.
+const KERB_SLOPE := 0.33
 const START_WALL_Z := 15.0
 const GATE_Z := -96.0
 const GATE_HALF := 2.1
@@ -90,6 +92,22 @@ func _seg(z: float) -> void:
 
 func solid(pos: Vector3, size: Vector3, yaw: float = 0.0, zombies: bool = true, pitch: float = 0.0, roll: float = 0.0) -> void:
 	solids.append({"xf": Transform3D(Basis.from_euler(Vector3(pitch, yaw, roll)), pos), "size": size, "zombies": zombies})
+
+## Walk-over collision where the kerb slope turns a pavement corner: the two slopes are carried round as a hip (like the corner
+## of a hipped roof), so there is neither a bare 14 cm step nor a notch to wedge into. Built from two boxes, each lying in one
+## slope's plane with an edge along the hip line; boxes only, the player's cylinder collides badly with convex hulls.
+## apex = the pavement corner at pavement height, sx = which side of the avenue, sz = +1 when the pavement lies towards -z.
+func _kerb_corner(apex: Vector3, sx: float, sz: float) -> void:
+	var run := CURB_H / tan(KERB_SLOPE)
+	var hip := Vector3(-sx * run, -CURB_H, sz * run).normalized()
+	# [the slope's normal, the way along the kerb that leads back under that slope]
+	for q: Array in [[Vector3(-sx * sin(KERB_SLOPE), cos(KERB_SLOPE), 0.0), Vector3(0.0, 0.0, -sz)], [Vector3(0.0, cos(KERB_SLOPE), sz * sin(KERB_SLOPE)), Vector3(sx, 0.0, 0.0)]]:
+		var n: Vector3 = q[0]
+		# In the slope's plane and square to the hip line.
+		var back := n.cross(hip).normalized()
+		if back.dot(q[1]) < 0.0:
+			back = -back
+		solids.append({"xf": Transform3D(Basis(hip, n, hip.cross(n)), apex + hip * 0.45 + back * 0.45 - n * 0.3), "size": Vector3(0.9, 0.6, 0.9), "zombies": false})
 
 # ---------------------------------------------------------------- ground
 
@@ -258,11 +276,17 @@ func _pavements() -> void:
 				m.use("concrete", Color(0.86, 0.84, 0.78))
 				m.box(Vector3(s * 13.0, CURB_H * 0.5 - 0.02, ze), Vector3(5.0, CURB_H + 0.07, 0.3), 0.035)
 			solid(Vector3(s * (ROAD_X + 25.4), CURB_H - 0.5, (z0 + z1) * 0.5), Vector3(50.0, 1.0, z0 - z1), 0.0, false)
-			# Sloped lip so nobody trips on the kerb.
-			solid(Vector3(s * (ROAD_X + 0.17), CURB_H - 0.5 * cos(0.33) - 0.078, (z0 + z1) * 0.5), Vector3(0.6, 1.0, z0 - z1), 0.0, false, 0.0, s * 0.33)
+			# Sloped lip so nobody trips on the kerb. Each slope's top edge lies exactly on the pavement's edge at pavement height:
+			# the player's collider is a flat-bottomed cylinder, so a ridge even 2 cm above the paving is a wall to it (the old
+			# slopes ended 2-3 cm high and trapped the player on the pavement).
+			var x0 := ROAD_X + 0.4
+			var in_off := 0.3 * cos(KERB_SLOPE) - 0.5 * sin(KERB_SLOPE)
+			var slope_y := CURB_H - 0.3 * sin(KERB_SLOPE) - 0.5 * cos(KERB_SLOPE)
+			solid(Vector3(s * (x0 - in_off), slope_y, (z0 + z1) * 0.5), Vector3(0.6, 1.0, z0 - z1), 0.0, false, 0.0, s * KERB_SLOPE)
 			for ze: float in [z0, z1]:
 				var dir := 1.0 if ze == z0 else -1.0
-				solid(Vector3(s * 35.0, CURB_H - 0.5 * cos(0.33) - 0.07, ze + dir * 0.12), Vector3(49.0, 1.0, 0.6), 0.0, false, dir * 0.33, 0.0)
+				solid(Vector3(s * (x0 + 24.5), slope_y, ze + dir * in_off), Vector3(49.0, 1.0, 0.6), 0.0, false, dir * KERB_SLOPE, 0.0)
+				_kerb_corner(Vector3(s * x0, CURB_H, ze), s, dir)
 	# Alley floors beside the first block.
 	m.area("street1")
 	m.use("sidewalk", Color(0.75, 0.73, 0.68))

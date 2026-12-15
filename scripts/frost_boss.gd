@@ -1,13 +1,20 @@
 extends Node3D
 ## LORD OF SNOW: Frozen-element boss of frost_car_1, a towering king in frost-plate armour (the Mixamo "Paladin J Nordstrom" knight,
-## no horns) with a fur mantle, an ice crown, a navy cape and an ice halberd, asleep on his ice throne until his guard is beaten.
+## no horns) with a fur mantle, an ice crown, a navy cape and a double-bladed ice spear (an ice halberd until Dec 15), asleep on his ice throne until his guard is beaten.
 ##   DORMANT  - slumped on the throne like a statue sealed in ice: frost breath, ice glints, cannot be hurt, no health bar.
 ##   wake()   - the ice cracks off, he grips his halberd, stands, walks down the dais and roars (awakened fires: show the bar).
-##   Moves (melee and ground slam only, every hit is an area and the car adds Chilled + Slow):
-##     HALBERD CLEAVE - overhead cleave into a wedge in front of him (wedge marker fills during the wind-up).
-##     FROST SWEEP    - wide horizontal sweep around him (almost a full circle; jump it or stay outside).
-##     GROUND SLAM    - leaps at the player and smashes the deck: a blast disc, then a shockwave ring out to slam_aoe_radius
-##                      that can be jumped (or rolled through).
+## Dec 15 overhaul (snappier, heavier, no floor markers). He turns to face Space Nomad at frost_tracking_turn_rate right up to
+## track_lock_lead seconds before each blow, then commits. Nothing is drawn on the floor before an attack
+## (show_attack_destination_indicators = false): the tells are his stance, the frost gathering on the halberd, the armour glow and
+## the charge sound. Every blow lands with hit-stop, camera shake, ice bursts and frost scars, and every hit Chills + Slows (the car).
+##   HALBERD CLEAVE       - Mixamo "Great Sword Power Slash": heavy wedge in front, big knockback.
+##   FROST SWEEP          - "Standing Melee Attack 360 Low": full-circle low sweep (jump or roll it).
+##   GROUND SLAM          - "Great Sword Jump Attack": leaps at Space Nomad (landing re-aims until the lock), blast + shockwave ring.
+##   GLACIAL SPIKE BURST  - "Great Sword Casting": volleys of ice shards fanned at Space Nomad.
+##   PERMAFROST PILLARS   - "Standing 2H Magic Area Attack 01": lines of jagged ice pillars erupt out of the floor towards him.
+##   FROST NOVA PULSE     - "Standing 2H Magic Area Attack 02": close-range frost blast all round (punishes hugging him).
+##   ICE-SKATE LUNGE      - "Great Sword Slide Attack": glides across the ice and strikes at the end of the glide.
+## No move twice in a row; close / mid / far range each have their own picks.
 ## Joins "blade_target" (alive / get_hit_center() / take_hit()) so the Laser Light Blade hits him through Elements.blade_hit.
 ## The car pushes every tunable in before add_child and applies damage, Chilled and Slow when hit_player fires.
 ## Clips: assets/enemies/lord_of_snow/lord_of_snow_clips.res (built by scripts/tools/build_lord_of_snow.gd).
@@ -19,8 +26,8 @@ signal attack_started(attack_name: String)
 signal shake(strength: float)
 signal awakened
 
-enum State { DORMANT, WAKING, RISING, DESCEND, ROAR, PACE, WINDUP, STRIKE, RECOVER, DEAD }
-enum Atk { CLEAVE, SWEEP, SLAM }
+enum State { DORMANT, WAKING, RISING, DESCEND, ROAR, PACE, WINDUP, GLIDE, STRIKE, RECOVER, DEAD }
+enum Atk { CLEAVE, SWEEP, SLAM, SPIKES, PILLARS, NOVA, LUNGE }
 
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
 const Look := preload("res://scripts/frozen_look.gd")
@@ -37,8 +44,17 @@ const ICE := Color(0.6, 1.7, 2.4)
 ## Halberd in the right hand: offset (model units, hand space) and rotation (degrees) that line the shaft up with the grip.
 const GRIP_OFFSET := Vector3(0.0, 0.08, 0.02)
 const GRIP_ROT := Vector3(0.0, 0.0, 90.0)
-## Where along the shaft the hand holds it (metres from the butt).
-const GRIP_AT := 1.55
+const ATK_NAMES := ["HALBERD CLEAVE", "FROST SWEEP", "GROUND SLAM", "GLACIAL SPIKE BURST", "PERMAFROST PILLARS", "FROST NOVA PULSE", "ICE-SKATE LUNGE"]
+## Best clip first; the last one is the plain fallback (used alone when auto_bind_best_available_animations is off).
+const ROLE_WANTS := {
+	Atk.CLEAVE: ["cleave", "sweep_alt"],
+	Atk.SWEEP: ["sweep", "sweep_alt"],
+	Atk.SLAM: ["slam"],
+	Atk.SPIKES: ["cast", "nova", "sweep_alt"],
+	Atk.PILLARS: ["ground_cast", "slam"],
+	Atk.NOVA: ["nova", "roar"],
+	Atk.LUNGE: ["slide", "cleave", "sweep_alt"],
+}
 
 var player: Node3D
 var enemy_element: String = "Frozen"
@@ -51,18 +67,15 @@ var alive: bool = true
 var dormant: bool = true
 ## Body radius for the car's blade reach check.
 var hit_radius: float = 1.2
-var move_speed: float = 2.4
-## Wind-up before each blow (the marker fills over this time).
-var charge_time: float = 1.0
-var recover_time: float = 1.0
+var move_speed: float = 2.8
 ## Standing height in metres.
 var model_scale: float = 4.2
 var melee_aoe_radius: float = 5.5
 var slam_aoe_radius: float = 7.5
-var cleave_half_angle_deg: float = 65.0
-var sweep_half_angle_deg: float = 150.0
+var cleave_half_angle_deg: float = 60.0
+var sweep_half_angle_deg: float = 180.0
 ## Longest leap of the Ground Slam (metres).
-var slam_leap_max: float = 7.0
+var slam_leap_max: float = 9.0
 ## Walkable area (x, z) and solid round things to walk around: [Vector2 centre, radius].
 var bounds: Rect2 = Rect2(-4.0, -22.0, 10.5, 32.0)
 var obstacles: Array = []
@@ -70,18 +83,92 @@ var obstacles: Array = []
 var descend_to: Vector3 = Vector3.ZERO
 ## Where his halberd stands planted while he sleeps (world).
 var halberd_rest: Transform3D = Transform3D.IDENTITY
+## Length of his double-bladed ice spear tip to tip, in metres at model_scale 4.2 (scales with him).
+var spear_length: float = 5.6
+## Where along the shaft the hand holds it (metres from the bottom tip): the middle of the spear.
+var _grip_at: float = 2.8
+
+# ---------------------------------------------------------------- Dec 15 moveset tunables (pushed in by frost_car_1.gd)
+## Scales every wind-up, glide and recovery (1.3 = 30% faster).
+var frost_attack_speed_multiplier: float = 1.0
+## Degrees per second he turns to face Space Nomad while tracking.
+var frost_tracking_turn_rate: float = 420.0
+## He stops tracking this many seconds before a blow lands (0.1 = locks in right before the swing).
+var track_lock_lead: float = 0.1
+var show_attack_destination_indicators: bool = false
+var auto_bind_best_available_animations: bool = true
+## Seconds of each wind-up at multiplier 1.
+var cleave_windup: float = 0.75
+var sweep_windup: float = 0.8
+var slam_windup: float = 0.95
+var spike_windup: float = 0.7
+var pillar_windup: float = 0.8
+var nova_windup: float = 0.6
+var lunge_windup: float = 0.45
+## Seconds he stands between blows (randomised between min and max) and after each blow.
+var pace_time_min: float = 0.3
+var pace_time_max: float = 0.7
+var recover_time: float = 0.5
+## Freeze-frame on each impact (seconds) for weight.
+var hit_stop_time: float = 0.09
+## Knockback speed given to Space Nomad by a heavy hit (the car adds it).
+var heavy_knockback: float = 11.0
+var shockwave_radius: float = 10.0
+var shockwave_speed: float = 13.0
+var ice_spike_count: int = 7
+var ice_spike_volleys: int = 2
+var ice_spike_spread_deg: float = 54.0
+var ice_spike_speed: float = 22.0
+var pillar_lines: int = 3
+var pillar_count: int = 7
+var pillar_spacing: float = 1.7
+var pillar_fan_deg: float = 24.0
+var pillar_stagger: float = 0.06
+var pillar_radius: float = 1.1
+var pillar_height: float = 3.2
+var pillar_linger: float = 1.2
+var nova_radius: float = 4.8
+var skate_distance: float = 10.0
+var skate_time: float = 0.5
+## Damage fraction of each move (x the car's boss_attack_damage_fraction of max health).
+var cleave_damage: float = 1.15
+var sweep_damage: float = 0.9
+var slam_damage: float = 1.3
+var shockwave_damage: float = 0.75
+var spike_damage: float = 0.45
+var pillar_damage: float = 0.8
+var nova_damage: float = 0.85
+var lunge_damage: float = 1.0
+## Totems (relics) dropped on defeat, read by relics_live.gd _on_boss_defeated.
+var relic_drop_count: int = 1
+## Knockback the car applies for the hit that just landed (set before hit_player fires).
+var last_hit_knockback: float = 7.0
 
 var state: int = State.DORMANT
 var _t: float = 0.0
 var _atk: int = Atk.CLEAVE
-var _atk_count: int = 0
+var _last_atk: int = -1
 var _lock_dir: Vector3 = Vector3.FORWARD
+var _locked: bool = false
+var _windup: float = 1.0
+var _glide: float = 0.0
 var _leap_from: Vector3
-var _leap_vec: Vector3
+var _leap_to: Vector3
 var _hit_done: bool = false
 var _pace_time: float = 1.0
 var _start_y: float = 0.0
 var _rise_from: Vector3
+var _stop_left: float = 0.0
+var _resume_speed: float = 1.0
+var _role_clips: Dictionary = {}
+var _cur_clip: StringName = &"idle"
+var _gather: CPUParticles3D
+var _shards: Array = []
+var _pillars: Array = []
+var _pending: Array = []
+var _volleys_left: int = 0
+var _volley_t: float = 0.0
+var _trail_t: float = 0.0
 
 var _lib: AnimationLibrary
 var _anim: AnimationPlayer
@@ -103,7 +190,10 @@ var _mark_mat: ShaderMaterial
 var _waves: Array = []
 var _flash_tween: Tween
 var _voice: AudioStreamPlayer3D
+var _impact: AudioStreamPlayer3D
 static var _snd: Dictionary = {}
+static var _shard_mesh: ArrayMesh
+static var _pillar_meshes: Array[ArrayMesh] = []
 
 func _ready() -> void:
 	add_to_group("blade_target")
@@ -111,6 +201,8 @@ func _ready() -> void:
 	preload("res://scripts/enemy_body.gd").register(self, {"pinned": true})
 	hp = max_hp
 	_build_model()
+	_bind_clips()
+	_build_gather()
 	_mark_mat = ShaderMaterial.new()
 	_mark_mat.shader = load(MARK_SHADER)
 	var pm := PlaneMesh.new()
@@ -132,6 +224,10 @@ func _ready() -> void:
 	_voice.unit_size = 18.0
 	_voice.max_distance = 80.0
 	add_child(_voice)
+	_impact = AudioStreamPlayer3D.new()
+	_impact.unit_size = 22.0
+	_impact.max_distance = 90.0
+	add_child(_impact)
 	_make_sounds()
 	_start_y = position.y
 	_enter_dormant()
@@ -300,46 +396,28 @@ func _with_rest(base: ArrayMesh) -> ArrayMesh:
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	return out
 
-## Ice halberd: dark steel shaft with cyan rune bands and a leather grip, ice axe blade, top spike and back hook. Local +Y up the
-## shaft, blade edge towards +Z, butt at y = 0. While he sleeps it stands planted beside the throne.
+## Double-bladed ice spear (Dec 15, replaces the halberd): dark steel shaft with cyan rune bands, a leather grip in the middle
+## where his hand holds it, and a long leaf-shaped ice blade with a glowing fuller and swept guard lugs at each end.
+## Local +Y up the shaft, butt end at y = 0 before the grip offset; while he sleeps it stands planted beside the throne.
+## (The node keeps the name Halberd so nothing else changes.)
 func _build_halberd() -> void:
-	var L := 5.2 * model_scale / 4.2
+	var L := spear_length * model_scale / 4.2
+	_grip_at = L * 0.5
+	var blade_len := minf(1.45 * model_scale / 4.2, L * 0.3)
 	var m := Kit.new(9)
 	m.use("metal", Color(0.16, 0.2, 0.26))
-	m.cyl(Vector3(0.0, 0.25, 0.0), 0.05, L - 1.2, 8)
+	m.cyl(Vector3(0.0, blade_len - 0.05, 0.0), 0.05, L - blade_len * 2.0 + 0.1, 8)
 	m.use("leather", Color(0.18, 0.12, 0.09))
 	for k in 10:
-		m.cyl(Vector3(0.0, GRIP_AT - 0.55 + k * 0.11, 0.0), 0.062, 0.08, 8, 0.058)
+		m.cyl(Vector3(0.0, _grip_at - 0.55 + k * 0.11, 0.0), 0.062, 0.08, 8, 0.058)
 	m.use("rune")
-	for y in [0.9, 2.9, 3.35, L - 0.95]:
+	for y in [_grip_at - 0.85, _grip_at + 0.75, blade_len + 0.35, L - blade_len - 0.42]:
 		m.cyl(Vector3(0.0, y, 0.0), 0.07, 0.06, 10)
-	m.use("metal", Color(0.3, 0.36, 0.44))
-	m.cyl(Vector3(0.0, L - 0.98, 0.0), 0.09, 0.34, 8, 0.07, 0.02) # socket
-	m.cyl(Vector3(0.0, 0.0, 0.0), 0.075, 0.25, 8, 0.05) # butt cap
-	m.use("ice")
-	m.push(Transform3D(Basis.IDENTITY, Vector3(0.0, L - 0.66, 0.0)))
-	m.lathe(PackedVector2Array([Vector2(0.075, 0.0), Vector2(0.09, 0.12), Vector2(0.05, 0.5), Vector2(0.0, 0.92)]), 6) # top spike
-	m.pop()
-	m.push(Transform3D(Basis(Vector3.RIGHT, PI), Vector3(0.0, 0.0, 0.0)))
-	m.lathe(PackedVector2Array([Vector2(0.05, 0.0), Vector2(0.03, 0.18), Vector2(0.0, 0.42)]), 5) # butt spike
-	m.pop()
-	# Axe blade: crescent outline in the YZ plane, extruded thin along X.
-	var blade := PackedVector2Array()
-	for i in 13:
-		var a := lerpf(-1.05, 1.05, float(i) / 12.0)
-		blade.append(Vector2(0.18 + 0.62 * cos(a), L - 0.82 + 0.62 * sin(a)))
-	blade.append(Vector2(0.12, L - 0.62))
-	blade.append(Vector2(0.06, L - 0.75))
-	blade.append(Vector2(0.06, L - 0.95))
-	blade.append(Vector2(0.12, L - 1.06))
-	m.push(Transform3D(Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0)), Vector3(0.025, 0.0, 0.0)))
-	m.prism(blade, 0.0, 0.05, 0.012)
-	m.pop()
-	# Back hook.
-	var hook := PackedVector2Array([Vector2(-0.06, L - 0.92), Vector2(-0.28, L - 0.86), Vector2(-0.46, L - 1.08), Vector2(-0.3, L - 0.92), Vector2(-0.06, L - 0.78)])
-	m.push(Transform3D(Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0)), Vector3(0.02, 0.0, 0.0)))
-	m.prism(hook, 0.0, 0.04, 0.01)
-	m.pop()
+	# One blade head per end: the top one as built, the bottom one turned end over end.
+	for head in [Transform3D(Basis.IDENTITY, Vector3(0.0, L - blade_len, 0.0)), Transform3D(Basis(Vector3.RIGHT, PI), Vector3(0.0, blade_len, 0.0))]:
+		m.push(head)
+		_spear_head(m, blade_len)
+		m.pop()
 	var rune := StandardMaterial3D.new()
 	rune.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rune.albedo_color = Color(0.4, 1.5, 2.3)
@@ -353,15 +431,79 @@ func _build_halberd() -> void:
 	_halberd = Node3D.new()
 	_halberd.name = "Halberd"
 	var mesh := _mesh_node(_halberd, m.commit("main", {"metal": metal, "leather": leather, "rune": rune, "ice": Mats.ice({"glow": 1.1})}))
-	mesh.position.y = -GRIP_AT
+	mesh.position.y = -_grip_at
 	add_child(_halberd)
 	_halberd.top_level = true
+
+## One spear head from y = 0 (socket) to y = len (tip): socket collar, swept guard lugs, leaf blade, glowing fuller.
+func _spear_head(m: Kit, blen: float) -> void:
+	m.use("metal", Color(0.3, 0.36, 0.44))
+	m.cyl(Vector3(0.0, -0.1, 0.0), 0.085, 0.32, 8, 0.065, 0.02) # socket
+	m.cyl(Vector3(0.0, 0.18, 0.0), 0.1, 0.06, 10) # collar
+	# Guard lugs swept back towards the grip, both sides (outline in the blade plane, extruded thin).
+	var flat := Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0))
+	for s in [-1.0, 1.0]:
+		var lug := PackedVector2Array([Vector2(0.05 * s, 0.24), Vector2(0.3 * s, 0.16), Vector2(0.42 * s, -0.06), Vector2(0.24 * s, 0.1), Vector2(0.05 * s, 0.12)])
+		if s < 0.0:
+			lug.reverse()
+		m.push(Transform3D(flat, Vector3(0.02, 0.0, 0.0)))
+		m.prism(lug, 0.0, 0.04, 0.008)
+		m.pop()
+	# Leaf blade: widest a third of the way up, long taper to a needle tip.
+	var w := 0.2 * blen / 1.45
+	var prof := [[0.0, 0.07], [0.12, 0.6], [0.3, 1.0], [0.55, 0.78], [0.8, 0.4], [1.0, 0.0]]
+	var out := PackedVector2Array()
+	for q: Array in prof:
+		out.append(Vector2(w * float(q[1]), 0.2 + (blen - 0.2) * float(q[0])))
+	for i in range(prof.size() - 2, -1, -1):
+		var q: Array = prof[i]
+		out.append(Vector2(-w * float(q[1]), 0.2 + (blen - 0.2) * float(q[0])))
+	m.use("ice")
+	m.push(Transform3D(flat, Vector3(0.03, 0.0, 0.0)))
+	m.prism(out, 0.0, 0.06, 0.014)
+	m.pop()
+	# Fuller: a narrow glowing rune line down the middle of the blade, proud of both faces.
+	var fuller := PackedVector2Array()
+	for q: Array in [[0.04, 0.12], [0.6, 0.1], [0.82, 0.0]]:
+		fuller.append(Vector2(w * float(q[1]), 0.2 + (blen - 0.2) * float(q[0])))
+	for q: Array in [[0.6, 0.1], [0.04, 0.12]]:
+		fuller.append(Vector2(-w * float(q[1]), 0.2 + (blen - 0.2) * float(q[0])))
+	m.use("rune")
+	m.push(Transform3D(flat, Vector3(0.04, 0.0, 0.0)))
+	m.prism(fuller, 0.0, 0.08, 0.0)
+	m.pop()
+
+## Frost gathering on the halberd head during every wind-up (the tell, instead of floor markers).
+func _build_gather() -> void:
+	_gather = CPUParticles3D.new()
+	_gather.emitting = false
+	_gather.amount = 40
+	_gather.lifetime = 0.45
+	_gather.local_coords = false
+	_gather.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE_SURFACE
+	_gather.emission_sphere_radius = 0.9
+	_gather.direction = Vector3.ZERO
+	_gather.spread = 180.0
+	_gather.gravity = Vector3.ZERO
+	_gather.radial_accel_min = -9.0
+	_gather.radial_accel_max = -6.0
+	_gather.scale_amount_min = 0.3
+	_gather.scale_amount_max = 0.8
+	_gather.color_ramp = Look.fade(0.7)
+	var q := QuadMesh.new()
+	q.size = Vector2(0.35, 0.35)
+	q.material = Look.puff_material(Color(0.7, 0.95, 1.0))
+	_gather.mesh = q
+	_gather.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_halberd.add_child(_gather)
+	var L := spear_length * model_scale / 4.2
+	_gather.position = Vector3(0.0, L - _grip_at - 0.75, 0.0)
 
 func _plant_halberd() -> void:
 	if _halberd.get_parent() != self:
 		_halberd.reparent(self)
 	_halberd.top_level = true
-	_halberd.global_transform = halberd_rest.translated_local(Vector3(0.0, GRIP_AT, 0.0))
+	_halberd.global_transform = halberd_rest.translated_local(Vector3(0.0, _grip_at, 0.0))
 
 func _grip_halberd(blend: float) -> void:
 	var hand := _content(_hand)
@@ -395,6 +537,7 @@ func _face(dir: Vector3, delta: float, speed: float = 5.0) -> void:
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), clampf(speed * delta, 0.0, 1.0))
 
 func _play(clip: StringName, speed: float = 1.0, blend: float = -1.0) -> void:
+	_cur_clip = clip
 	_anim.play(clip, blend)
 	_anim.speed_scale = speed
 
@@ -537,7 +680,15 @@ func _update_descend(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_update_waves(delta)
+	_update_shards(delta)
+	_update_pillars(delta)
 	if not alive:
+		return
+	if _stop_left > 0.0:
+		# Hit-stop: the whole body holds the impact pose for a beat.
+		_stop_left -= delta
+		if _stop_left <= 0.0:
+			_anim.speed_scale = _resume_speed
 		return
 	_t += delta
 	match state:
@@ -550,86 +701,167 @@ func _process(delta: float) -> void:
 		State.DESCEND:
 			_update_descend(delta)
 		State.ROAR:
-			_face(_flat_to_player(), delta, 2.0)
+			_track(delta, 0.5)
 			if _t > 0.9 and _t < 1.6:
 				shake.emit(0.25)
 			if _t >= _clip(&"roar").length * 0.92:
 				_enter_pace()
 		State.PACE:
 			_update_pace(delta)
-		State.WINDUP, State.STRIKE:
+		State.WINDUP, State.GLIDE, State.STRIKE:
 			_update_attack(delta)
 		State.RECOVER:
-			_face(_flat_to_player(), delta, 2.0)
-			if _t >= recover_time:
+			_track(delta, 0.6)
+			if _t >= recover_time / _speed():
 				_enter_pace()
+
+func _speed() -> float:
+	return maxf(frost_attack_speed_multiplier, 0.1)
+
+## Turns to face Space Nomad at the tracking rate (scaled by `factor`).
+func _track(delta: float, factor: float = 1.0) -> void:
+	var to := _flat_to_player()
+	if to.length_squared() < 0.0001:
+		return
+	var want := atan2(to.x, to.z)
+	rotation.y = rotate_toward(rotation.y, want, deg_to_rad(frost_tracking_turn_rate) * factor * delta)
 
 func _enter_pace() -> void:
 	state = State.PACE
 	_t = 0.0
-	_pace_time = randf_range(0.9, 1.7)
-	_mark.visible = false
+	_pace_time = randf_range(pace_time_min, maxf(pace_time_min, pace_time_max)) / _speed()
+	if _mark != null:
+		_mark.visible = false
 	_set_charge(0.0)
-	_play(&"idle", 1.0, 0.3)
+	_gather.emitting = false
+	_play(&"idle", 1.0, 0.2)
 
 func _update_pace(delta: float) -> void:
 	var to_p := _flat_to_player()
 	var dist := to_p.length()
-	_face(to_p, delta, 4.0)
+	_track(delta)
 	var want := melee_aoe_radius * 0.55
 	if _player_ok() and dist > want:
-		var speed := move_speed
-		position += to_p.normalized() * speed * delta
+		position += to_p.normalized() * move_speed * delta
 		_keep_in_bounds()
-		if _anim.current_animation != "walk":
-			_play(&"walk", speed / maxf(_walk_rate(), 0.1), 0.25)
-	elif _anim.current_animation != "idle":
-		_play(&"idle", 1.0, 0.3)
-	if not _player_ok() or _t < _pace_time:
-		return
-	if dist <= melee_aoe_radius * 0.85:
-		_begin_attack(Atk.SLAM if _atk_count % 3 == 2 else (Atk.CLEAVE if _atk_count % 2 == 0 else Atk.SWEEP))
-	elif _t > _pace_time + 1.2 or dist > melee_aoe_radius * 1.6:
-		_begin_attack(Atk.SLAM) # too far to swing: leap at the player
+		if _cur_clip != &"walk":
+			_play(&"walk", move_speed / maxf(_walk_rate(), 0.1), 0.2)
+	elif _cur_clip != &"idle":
+		_play(&"idle", 1.0, 0.25)
+	if _player_ok() and _t >= _pace_time:
+		_begin_attack(_choose(dist))
+
+## Close: halberd work and the nova. Mid: lunge, slam, pillars, spikes. Far: spikes, lunge, pillars, slam. Never the same twice.
+func _choose(dist: float) -> int:
+	var w := {}
+	if dist <= melee_aoe_radius * 0.9:
+		w = {Atk.CLEAVE: 3.0, Atk.SWEEP: 3.0, Atk.SLAM: 1.0, Atk.PILLARS: 1.0}
+		if dist <= nova_radius:
+			w[Atk.NOVA] = 2.5
+	elif dist <= melee_aoe_radius * 2.2:
+		w = {Atk.LUNGE: 3.0, Atk.SLAM: 2.0, Atk.PILLARS: 2.0, Atk.SPIKES: 2.0}
+		if dist <= melee_aoe_radius * 1.2:
+			w[Atk.CLEAVE] = 1.0
+	else:
+		w = {Atk.SPIKES: 3.0, Atk.LUNGE: 3.0, Atk.PILLARS: 2.0, Atk.SLAM: 2.0}
+	w.erase(_last_atk)
+	var total := 0.0
+	for k: int in w:
+		total += float(w[k])
+	var r := randf() * total
+	for k: int in w:
+		r -= float(w[k])
+		if r <= 0.0:
+			return k
+	return w.keys()[0]
+
+# ---------------------------------------------------------------- clips
+
+func _bind_clips() -> void:
+	_role_clips.clear()
+	for role: int in ROLE_WANTS:
+		var wants: Array = ROLE_WANTS[role]
+		var pick: StringName = &""
+		if auto_bind_best_available_animations:
+			for wname: String in wants:
+				if _lib.has_animation(StringName(wname)):
+					pick = StringName(wname)
+					break
+		else:
+			for i in range(wants.size() - 1, -1, -1):
+				if _lib.has_animation(StringName(wants[i])):
+					pick = StringName(wants[i])
+					break
+		if pick == &"":
+			# Older clip library: the first-generation three still cover every move.
+			for wname: String in ["cleave", "sweep", "slam", "idle"]:
+				if _lib.has_animation(StringName(wname)):
+					pick = StringName(wname)
+					break
+		_role_clips[role] = pick
+
+func _role_clip(a: int) -> StringName:
+	return _role_clips.get(a, &"idle")
+
+func _hit_of(clip: StringName) -> float:
+	var a := _clip(clip)
+	if a == null:
+		return 0.5
+	return float(a.get_meta("hit", a.length * 0.45))
 
 # ---------------------------------------------------------------- attacks
 
-func _clip_for(a: int) -> StringName:
-	return [&"cleave", &"sweep", &"slam"][a]
-
 func _begin_attack(a: int) -> void:
 	_atk = a
-	_atk_count += 1
+	_last_atk = a
 	state = State.WINDUP
 	_t = 0.0
 	_hit_done = false
+	_locked = false
+	_volleys_left = 0
 	var to_p := _flat_to_player()
 	_lock_dir = to_p.normalized() if to_p.length_squared() > 0.01 else _facing()
-	rotation.y = atan2(_lock_dir.x, _lock_dir.z)
-	var clip := _clip_for(a)
-	var hit_t := float(_clip_meta(clip, "hit", 0.6))
-	# The clip reaches its blow exactly when the wind-up ends.
-	var windup := charge_time * (1.25 if a == Atk.SLAM else 1.0)
-	_play(clip, clampf(hit_t / maxf(windup, 0.05), 0.15, 1.0), 0.15)
-	_sfx("charge", 0.0)
-	match a:
-		Atk.CLEAVE:
-			attack_started.emit("HALBERD CLEAVE")
-			_show_mark(global_position, melee_aoe_radius, cleave_half_angle_deg)
-		Atk.SWEEP:
-			attack_started.emit("FROST SWEEP")
-			_show_mark(global_position, melee_aoe_radius * 1.05, sweep_half_angle_deg)
-		Atk.SLAM:
-			attack_started.emit("GROUND SLAM")
-			_leap_from = global_position
-			var reach := clampf(to_p.length() - 1.6, 0.0, slam_leap_max)
-			_leap_vec = _lock_dir * reach
-			var land := _leap_from + _leap_vec
-			land.x = clampf(land.x, bounds.position.x, bounds.end.x)
-			land.z = clampf(land.z, bounds.position.y, bounds.end.y)
-			_leap_vec = land - _leap_from
-			_leap_vec.y = 0.0
-			_show_mark(land, slam_aoe_radius * 0.42, 180.0)
+	var base: float = [cleave_windup, sweep_windup, slam_windup, spike_windup, pillar_windup, nova_windup, lunge_windup][a]
+	_windup = maxf(base / _speed(), track_lock_lead + 0.12)
+	_glide = maxf(skate_time / _speed(), 0.15) if a == Atk.LUNGE else 0.0
+	var clip := _role_clip(a)
+	var hit := _hit_of(clip)
+	if a == Atk.LUNGE and _clip_has_travel(clip):
+		# Crouch into the push-off during the wind-up; the glide plays the slide itself.
+		var tr: Array = _clip_meta(clip, "travel", [0.1, hit, 1.0])
+		_start_clip(clip, float(tr[0]), _windup)
+	else:
+		_start_clip(clip, hit, _windup + _glide)
+	_leap_from = global_position
+	_leap_to = global_position
+	if a == Atk.SLAM:
+		_aim_leap()
+	_sfx("charge", -1.0, [1.0, 1.15, 0.8, 1.35, 0.9, 1.5, 1.25][a])
+	_gather.emitting = true
+	attack_started.emit(ATK_NAMES[a])
+	if show_attack_destination_indicators:
+		match a:
+			Atk.CLEAVE:
+				_show_mark(global_position, melee_aoe_radius, cleave_half_angle_deg)
+			Atk.SWEEP:
+				_show_mark(global_position, melee_aoe_radius * 1.05, sweep_half_angle_deg)
+			Atk.SLAM:
+				_show_mark(_leap_to, slam_aoe_radius * 0.42, 180.0)
+			Atk.NOVA:
+				_show_mark(global_position, nova_radius, 180.0)
+
+## Plays `clip` so that it reaches clip time `reach` exactly `seconds` from now: never faster than 1.6x or slower than 0.55x;
+## when it would have to be faster, it starts part-way in instead (long spell clips keep their weight).
+func _start_clip(clip: StringName, reach: float, seconds: float) -> void:
+	var s := clampf(reach / maxf(seconds, 0.05), 0.55, 1.6)
+	var from := maxf(reach - s * seconds, 0.0)
+	_cur_clip = clip
+	_anim.play(clip, 0.12)
+	_anim.seek(from, true)
+	_anim.speed_scale = s
+
+func _clip_has_travel(clip: StringName) -> bool:
+	return (_clip_meta(clip, "travel", []) as Array).size() == 3
 
 func _show_mark(at: Vector3, radius: float, half_deg: float) -> void:
 	_mark_mat.set_shader_parameter("shape", 0)
@@ -640,55 +872,173 @@ func _show_mark(at: Vector3, radius: float, half_deg: float) -> void:
 	_mark.global_position = Vector3(at.x, 0.07, at.z)
 	_mark.visible = true
 
+## Landing spot of the Ground Slam: just short of Space Nomad, at most slam_leap_max away, inside the hall.
+func _aim_leap() -> void:
+	var to_p := _flat_to_player()
+	var reach := clampf(to_p.length() - 1.4, 0.0, slam_leap_max)
+	var dir := to_p.normalized() if to_p.length_squared() > 0.01 else _facing()
+	var land := _leap_from + dir * reach
+	land.x = clampf(land.x, bounds.position.x, bounds.end.x)
+	land.z = clampf(land.z, bounds.position.y, bounds.end.y)
+	land.y = _leap_from.y
+	_leap_to = land
+
 func _update_attack(delta: float) -> void:
-	var clip := _clip_for(_atk)
-	var hit_t := float(_clip_meta(clip, "hit", 0.6))
-	var pos := _anim.current_animation_position if _anim.is_playing() else _clip(clip).length
+	var clip := _cur_clip
 	if state == State.WINDUP:
-		var u := clampf(pos / maxf(hit_t, 0.01), 0.0, 1.0)
-		_mark_mat.set_shader_parameter("fill", u)
-		_set_charge(u)
-		if _atk != Atk.SLAM:
-			_face(_lock_dir, delta, 3.0)
-	if _atk == Atk.SLAM:
-		var tr: Array = _clip_meta(&"slam", "travel", [0.13, 1.67, 4.0])
-		var lu := clampf(inverse_lerp(float(tr[0]), minf(float(tr[1]), hit_t), pos), 0.0, 1.0)
-		var p := _leap_from + _leap_vec * smoothstep(0.0, 1.0, lu)
+		var left := _windup + _glide - _t
+		if _atk == Atk.LUNGE:
+			left = _windup - _t
+		if not _locked and left > track_lock_lead:
+			_track(delta)
+			var to_p := _flat_to_player()
+			if to_p.length_squared() > 0.01:
+				_lock_dir = to_p.normalized()
+			if _atk == Atk.SLAM:
+				_aim_leap()
+		elif not _locked:
+			_locked = true
+			_lock_dir = _facing()
+		var u := clampf(_t / maxf(_windup, 0.01), 0.0, 1.0)
+		_set_charge(u * u)
+		if _mark != null and _mark.visible:
+			_mark_mat.set_shader_parameter("fill", u)
+		if _atk == Atk.SLAM:
+			_move_leap(clip)
+		if _t >= _windup:
+			if _atk == Atk.LUNGE:
+				_begin_glide()
+			else:
+				_do_strike()
+	elif state == State.GLIDE:
+		var g := clampf((_t - _windup) / maxf(_glide, 0.01), 0.0, 1.0)
+		var p := _leap_from.lerp(_leap_to, 1.0 - pow(1.0 - g, 2.2))
 		position.x = p.x
 		position.z = p.z
 		_keep_in_bounds()
-	if state == State.WINDUP and pos >= hit_t:
-		state = State.STRIKE
-		_anim.speed_scale = 1.0
+		_trail_t -= delta
+		if _trail_t <= 0.0:
+			_trail_t = 0.05
+			Look.burst(get_parent(), global_position + Vector3(0.0, 0.15, 0.0), false)
+		# Body contact during the glide hurts too.
+		if not _hit_done and _player_ok() and _flat_to_player().length() < hit_radius + 0.8:
+			_hit_done = true
+			_hit(lunge_damage * 0.7, heavy_knockback)
+		if g >= 1.0:
+			_do_strike()
+	elif state == State.STRIKE:
+		_update_volleys(delta)
+		var a := _clip(clip)
+		var end := a.length - 0.05 if a != null else 0.0
+		var follow := 0.75 if _atk in [Atk.SPIKES, Atk.NOVA, Atk.PILLARS] else 0.6
+		if _volleys_left <= 0 and (not _anim.is_playing() or _anim.current_animation_position >= minf(end, _hit_of(clip) + follow)):
+			state = State.RECOVER
+			_t = 0.0
+			_play(&"idle", 1.0, 0.3)
+
+func _move_leap(clip: StringName) -> void:
+	var tr: Array = _clip_meta(clip, "travel", [0.13, 1.67, 4.0])
+	var hit := _hit_of(clip)
+	var lu := clampf(inverse_lerp(float(tr[0]), minf(float(tr[1]), hit), _anim.current_animation_position), 0.0, 1.0)
+	var p := _leap_from.lerp(_leap_to, smoothstep(0.0, 1.0, lu))
+	position.x = p.x
+	position.z = p.z
+	_keep_in_bounds()
+
+func _begin_glide() -> void:
+	state = State.GLIDE
+	_locked = true
+	_leap_from = global_position
+	var to_p := _flat_to_player()
+	var reach := clampf(to_p.length() + 1.5, 3.0, skate_distance)
+	var dest := _leap_from + _lock_dir * reach
+	dest.x = clampf(dest.x, bounds.position.x, bounds.end.x)
+	dest.z = clampf(dest.z, bounds.position.y, bounds.end.y)
+	_leap_to = dest
+	var clip := _cur_clip
+	var hit := _hit_of(clip)
+	if _clip_has_travel(clip):
+		var tr: Array = _clip_meta(clip, "travel", [0.1, hit, 1.0])
+		_anim.speed_scale = clampf((hit - float(tr[0])) / maxf(_glide, 0.05), 0.5, 3.0)
+	_sfx("skate", 0.0, 1.0)
+
+func _do_strike() -> void:
+	state = State.STRIKE
+	_locked = true
+	if _mark != null:
 		_mark.visible = false
-		_set_charge(0.0)
-		_strike()
-	elif state == State.STRIKE and (not _anim.is_playing() or pos >= _clip(clip).length - 0.08):
-		state = State.RECOVER
-		_t = 0.0
-		_play(&"idle", 1.0, 0.35)
+	_set_charge(0.0)
+	_gather.emitting = false
+	_strike()
+	# Hit-stop, then a slightly quick follow-through.
+	_resume_speed = 1.1
+	_anim.speed_scale = 0.0
+	_stop_left = hit_stop_time
 
 func _strike() -> void:
-	_sfx("hit", 0.0)
 	var fwd := _facing()
 	match _atk:
 		Atk.CLEAVE:
+			_sfx_impact("hit", 2.0, 0.85)
+			shake.emit(0.75)
 			_swing_fx(melee_aoe_radius, cleave_half_angle_deg)
-			shake.emit(0.45)
+			for i in 4:
+				_scar(global_position + fwd * (1.6 + i * 1.1), 0.55 + 0.15 * i)
 			if _in_wedge(melee_aoe_radius, cleave_half_angle_deg, fwd) and player.global_position.y < 2.4:
-				hit_player.emit(self, 1.0)
+				_hit(cleave_damage, heavy_knockback)
 		Atk.SWEEP:
+			_sfx_impact("hit", 0.0, 1.1)
+			shake.emit(0.55)
 			_swing_fx(melee_aoe_radius * 1.05, sweep_half_angle_deg)
-			shake.emit(0.35)
-			# Waist height: a jump clears it.
+			# Low sweep: a jump clears it.
 			if _in_wedge(melee_aoe_radius * 1.05, sweep_half_angle_deg, fwd) and player.global_position.y < 0.9:
-				hit_player.emit(self, 0.85)
+				_hit(sweep_damage, heavy_knockback * 0.8)
 		Atk.SLAM:
+			_sfx_impact("hit", 4.0, 0.7)
+			_sfx("crack", 0.0, 0.8)
 			shake.emit(1.0)
-			Look.burst(get_parent(), global_position + fwd * 1.2 + Vector3(0.0, 0.3, 0.0), true)
-			_frost_ring(global_position + fwd * 1.0, slam_aoe_radius, true)
-			if _player_ok() and _flat_gap(global_position) <= slam_aoe_radius * 0.42 and player.global_position.y < 1.2:
-				hit_player.emit(self, 1.2)
+			var at := global_position + fwd * 1.0
+			Look.burst(get_parent(), at + Vector3(0.0, 0.3, 0.0), true)
+			for i in 6:
+				var ang := TAU * i / 6.0
+				_scar(at + Vector3(cos(ang), 0.0, sin(ang)) * 1.4, 0.8)
+			_frost_ring(at, shockwave_radius, true)
+			if _player_ok() and _flat_gap(at) <= slam_aoe_radius * 0.42 and player.global_position.y < 1.2:
+				_hit(slam_damage, heavy_knockback)
+		Atk.SPIKES:
+			_sfx_impact("spike", 0.0, 1.0)
+			shake.emit(0.35)
+			_volleys_left = maxi(ice_spike_volleys, 1)
+			_volley_t = 0.0
+		Atk.PILLARS:
+			_sfx_impact("hit", 0.0, 0.6)
+			_sfx("crack", -2.0, 0.6)
+			shake.emit(0.6)
+			Look.burst(get_parent(), global_position + fwd * 1.2 + Vector3(0.0, 0.2, 0.0), true)
+			_queue_pillars(fwd)
+		Atk.NOVA:
+			_sfx_impact("nova", 3.0, 1.0)
+			shake.emit(0.7)
+			_frost_ring(global_position, nova_radius, false, 26.0)
+			for i in 10:
+				var ang := TAU * i / 10.0
+				Look.burst(get_parent(), global_position + Vector3(cos(ang), 0.0, sin(ang)) * nova_radius * 0.6 + Vector3(0.0, 0.6, 0.0), i % 2 == 0)
+				_scar(global_position + Vector3(cos(ang), 0.0, sin(ang)) * nova_radius * 0.75, 0.5)
+			if _player_ok() and _flat_to_player().length() <= nova_radius:
+				_hit(nova_damage, heavy_knockback * 0.9)
+		Atk.LUNGE:
+			_sfx_impact("hit", 2.0, 0.95)
+			shake.emit(0.7)
+			_swing_fx(4.2, 70.0)
+			_scar(global_position + fwd * 2.0, 0.9)
+			if not _hit_done and _in_wedge(4.2, 70.0, fwd) and player.global_position.y < 2.0:
+				_hit_done = true
+				_hit(lunge_damage, heavy_knockback)
+
+## Sends the hit to the car (damage, Chilled + Slow, knockback, stagger clip).
+func _hit(fraction: float, knockback: float) -> void:
+	last_hit_knockback = knockback
+	hit_player.emit(self, fraction)
 
 func _flat_gap(at: Vector3) -> float:
 	if player == null or not is_instance_valid(player):
@@ -702,33 +1052,209 @@ func _in_wedge(radius: float, half_deg: float, fwd: Vector3) -> bool:
 	var d := to.length()
 	if d > radius + 0.35:
 		return false
-	return d < 1.4 or to.normalized().dot(fwd) >= cos(deg_to_rad(half_deg))
+	return d < 1.4 or half_deg >= 179.0 or to.normalized().dot(fwd) >= cos(deg_to_rad(half_deg))
 
-## Frost fan left on the deck by a swing: the marked area flashes white-blue and ice spray flies along the arc.
+## Ice spray along the arc the halberd just cut (a fading fan only with the indicators switch on).
 func _swing_fx(radius: float, half_deg: float) -> void:
-	var mat := _mark_mat.duplicate() as ShaderMaterial
-	mat.set_shader_parameter("fill", 1.0)
-	var fan := MeshInstance3D.new()
-	fan.mesh = _mark.mesh
-	fan.material_override = mat
-	fan.top_level = true
-	fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(fan)
-	fan.global_transform = _mark.global_transform
-	fan.global_position = Vector3(global_position.x, 0.08, global_position.z)
-	fan.scale = Vector3(radius, 1.0, radius)
-	fan.global_rotation = Vector3(0.0, rotation.y, 0.0)
-	var tw := create_tween()
-	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("fill", v), 1.0, 0.0, 0.45)
-	tw.tween_callback(fan.queue_free)
-	var steps := 5 if half_deg < 90.0 else 9
+	if show_attack_destination_indicators:
+		var mat := _mark_mat.duplicate() as ShaderMaterial
+		mat.set_shader_parameter("fill", 1.0)
+		var fan := MeshInstance3D.new()
+		fan.mesh = _mark.mesh
+		fan.material_override = mat
+		fan.top_level = true
+		fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(fan)
+		fan.global_position = Vector3(global_position.x, 0.08, global_position.z)
+		fan.scale = Vector3(radius, 1.0, radius)
+		fan.global_rotation = Vector3(0.0, rotation.y, 0.0)
+		var tw := create_tween()
+		tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("fill", v), 1.0, 0.0, 0.45)
+		tw.tween_callback(fan.queue_free)
+	var steps := 5 if half_deg < 90.0 else 11
 	for i in steps:
 		var a := rotation.y + deg_to_rad(lerpf(-half_deg, half_deg, float(i) / float(steps - 1)))
 		var p := global_position + Vector3(sin(a), 0.0, cos(a)) * radius * 0.7 + Vector3(0.0, 0.4, 0.0)
-		Look.burst(get_parent(), p, false)
+		Look.burst(get_parent(), p, i == steps / 2)
 
-## Expanding shockwave ring of snow; `harmful` rings hit a grounded player as they pass (jump or roll to clear them).
-func _frost_ring(at: Vector3, reach: float, harmful: bool) -> void:
+## Frost scar: a clump of ice crystals that punches up out of the deck where a blow landed, then melts away.
+func _scar(at: Vector3, size: float) -> void:
+	var host := Node3D.new()
+	host.top_level = true
+	add_child(host)
+	host.global_position = Vector3(at.x, 0.02, at.z)
+	host.rotation.y = randf() * TAU
+	Look.add_crystals(host, Vector3.ZERO, Vector3(randf_range(-0.2, 0.2), 0.0, randf_range(-0.2, 0.2)), size, randi() % 3)
+	host.scale = Vector3(1.0, 0.05, 1.0)
+	var tw := host.create_tween()
+	tw.tween_property(host, "scale", Vector3.ONE, 0.08).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(1.1)
+	tw.tween_property(host, "scale", Vector3(1.0, 0.02, 1.0), 0.5).set_ease(Tween.EASE_IN)
+	tw.tween_callback(host.queue_free)
+
+# ---------------------------------------------------------------- glacial spike burst
+
+static func _shard() -> ArrayMesh:
+	if _shard_mesh == null:
+		var m := Kit.new(41)
+		m.use("ice")
+		# Long faceted shard, tip towards -Z (so look_at aims it).
+		m.push(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0.0, 0.0, 0.55)))
+		m.lathe(PackedVector2Array([Vector2(0.0, -0.1), Vector2(0.11, 0.08), Vector2(0.14, 0.42), Vector2(0.08, 0.85), Vector2(0.0, 1.25)]), 6)
+		m.pop()
+		for s in [-1.0, 1.0]:
+			m.push(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5).rotated(Vector3.UP, 0.35 * s), Vector3(0.09 * s, 0.0, 0.3)))
+			m.lathe(PackedVector2Array([Vector2(0.0, -0.05), Vector2(0.05, 0.05), Vector2(0.04, 0.3), Vector2(0.0, 0.5)]), 5)
+			m.pop()
+		_shard_mesh = m.commit("main", {"ice": Mats.ice({"glow": 1.4})})
+	return _shard_mesh
+
+func _update_volleys(delta: float) -> void:
+	if _volleys_left <= 0:
+		return
+	_volley_t -= delta
+	if _volley_t > 0.0:
+		return
+	_volley_t = 0.2
+	var odd := (maxi(ice_spike_volleys, 1) - _volleys_left) % 2 == 1
+	_volleys_left -= 1
+	_fire_volley(odd)
+
+## One fan of ice_spike_count shards round the locked aim; every second volley is offset half a gap to close the holes.
+func _fire_volley(offset: bool) -> void:
+	var n := maxi(ice_spike_count, 1)
+	var spread := deg_to_rad(ice_spike_spread_deg)
+	var base := atan2(_lock_dir.x, _lock_dir.z)
+	var from := global_position + _lock_dir * 1.6 + Vector3(0.0, model_scale * 0.5, 0.0)
+	var target_y := 1.0
+	_sfx("spike", -3.0, randf_range(0.9, 1.1))
+	for i in n:
+		var u := 0.5 if n == 1 else float(i) / float(n - 1)
+		if offset and n > 1:
+			u = clampf(u + 0.5 / float(n - 1), 0.0, 1.0) if i < n - 1 else 0.0
+		var ang := base + (u - 0.5) * spread
+		var flat := Vector3(sin(ang), 0.0, cos(ang))
+		var dist := maxf(_flat_to_player().length(), 4.0)
+		var vel := (flat * dist + Vector3(0.0, target_y - from.y, 0.0)).normalized() * ice_spike_speed
+		var mi := MeshInstance3D.new()
+		mi.mesh = _shard()
+		mi.top_level = true
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		mi.global_position = from + flat * 0.3
+		mi.look_at(mi.global_position + vel, Vector3.UP)
+		var trail := CPUParticles3D.new()
+		trail.amount = 10
+		trail.lifetime = 0.35
+		trail.local_coords = false
+		trail.spread = 12.0
+		trail.direction = Vector3(0, 0, 1)
+		trail.initial_velocity_min = 0.2
+		trail.initial_velocity_max = 0.8
+		trail.gravity = Vector3.ZERO
+		trail.scale_amount_min = 0.4
+		trail.scale_amount_max = 0.9
+		trail.color_ramp = Look.fade(0.5)
+		var q := QuadMesh.new()
+		q.size = Vector2(0.5, 0.5)
+		q.material = Look.puff_material(Color(0.75, 0.93, 1.0))
+		trail.mesh = q
+		mi.add_child(trail)
+		_shards.append({"node": mi, "vel": vel, "life": 2.2, "hit": false})
+
+func _update_shards(delta: float) -> void:
+	for i in range(_shards.size() - 1, -1, -1):
+		var s: Dictionary = _shards[i]
+		var node: MeshInstance3D = s["node"]
+		if not is_instance_valid(node):
+			_shards.remove_at(i)
+			continue
+		var vel: Vector3 = s["vel"]
+		node.global_position += vel * delta
+		s["life"] = float(s["life"]) - delta
+		var p := node.global_position
+		var dead := float(s["life"]) <= 0.0 or p.y <= 0.05 or p.x < bounds.position.x - 4.0 or p.x > bounds.end.x + 4.0 \
+				or p.z < bounds.position.y - 6.0 or p.z > bounds.end.y + 6.0
+		if alive and not bool(s["hit"]) and player != null and is_instance_valid(player) and _player_ok():
+			var pc := player.global_position + Vector3(0.0, 0.9, 0.0)
+			if Vector2(pc.x - p.x, pc.z - p.z).length() < 0.75 and absf(pc.y - p.y) < 1.2:
+				s["hit"] = true
+				dead = true
+				if not _hit_done: # one shard hit per burst
+					_hit_done = true
+					_hit(spike_damage, 4.0)
+		if dead:
+			Look.burst(get_parent(), p, false)
+			node.queue_free()
+			_shards.remove_at(i)
+
+# ---------------------------------------------------------------- permafrost pillars
+
+static func _pillar(kind: int) -> ArrayMesh:
+	if _pillar_meshes.is_empty():
+		for k in 3:
+			var m := Kit.new(90 + k)
+			m.use("ice")
+			# A tall jagged main spike with leaning shards round its foot (1 unit tall, grows along +Y).
+			m.lathe(PackedVector2Array([Vector2(0.34, -0.15), Vector2(0.4, 0.1), Vector2(0.3, 0.45), Vector2(0.16, 0.8), Vector2(0.0, 1.0)]), 6)
+			for j in 4 + k:
+				var a: float = TAU * j / float(4 + k) + m.rf(-0.3, 0.3)
+				var h := m.rf(0.35, 0.7)
+				m.push(Transform3D(Basis(Vector3(cos(a), 0.0, sin(a)), m.rf(0.3, 0.6)), Vector3(sin(a) * 0.22, 0.0, -cos(a) * 0.22)))
+				m.lathe(PackedVector2Array([Vector2(0.14, -0.1), Vector2(0.16, h * 0.3), Vector2(0.08, h * 0.75), Vector2(0.0, h)]), 5)
+				m.pop()
+			_pillar_meshes.append(m.commit("main", {"ice": Mats.ice({"glow": 0.8})}))
+	return _pillar_meshes[posmod(kind, 3)]
+
+## Lines of pillars fanned round the locked direction, erupting one after another outwards from his feet.
+func _queue_pillars(fwd: Vector3) -> void:
+	var lines := maxi(pillar_lines, 1)
+	var base := atan2(fwd.x, fwd.z)
+	for l in lines:
+		var off := 0.0 if lines == 1 else lerpf(-pillar_fan_deg, pillar_fan_deg, float(l) / float(lines - 1))
+		var ang := base + deg_to_rad(off)
+		var dir := Vector3(sin(ang), 0.0, cos(ang))
+		for k in maxi(pillar_count, 1):
+			var at := global_position + dir * (1.8 + k * pillar_spacing)
+			if at.x < bounds.position.x - 1.0 or at.x > bounds.end.x + 1.0 or at.z < bounds.position.y - 1.0 or at.z > bounds.end.y + 1.0:
+				break
+			_pending.append({"t": k * pillar_stagger, "pos": Vector3(at.x, 0.0, at.z)})
+
+func _update_pillars(delta: float) -> void:
+	for i in range(_pending.size() - 1, -1, -1):
+		var q: Dictionary = _pending[i]
+		q["t"] = float(q["t"]) - delta
+		if float(q["t"]) <= 0.0:
+			_pending.remove_at(i)
+			if alive:
+				_erupt(q["pos"])
+
+func _erupt(at: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _pillar(randi() % 3)
+	mi.top_level = true
+	add_child(mi)
+	var h := pillar_height * randf_range(0.8, 1.15)
+	var w := pillar_radius * randf_range(0.9, 1.2)
+	mi.global_position = at
+	mi.rotation = Vector3(randf_range(-0.12, 0.12), randf() * TAU, randf_range(-0.12, 0.12))
+	mi.scale = Vector3(w, 0.05, w)
+	var tw := mi.create_tween()
+	tw.tween_property(mi, "scale", Vector3(w, h, w), 0.09).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(maxf(pillar_linger, 0.1))
+	tw.tween_property(mi, "scale", Vector3(w * 0.7, 0.02, w * 0.7), 0.35).set_ease(Tween.EASE_IN)
+	tw.tween_callback(mi.queue_free)
+	Look.burst(get_parent(), at + Vector3(0.0, 0.3, 0.0), randf() < 0.35)
+	if randf() < 0.4:
+		_sfx("crack", -8.0, randf_range(1.1, 1.5))
+	if _player_ok() and not _hit_done and _flat_gap(at) < pillar_radius + 0.35 and player.global_position.y < h * 0.6:
+		_hit_done = true
+		_hit(pillar_damage, 6.0)
+
+# ---------------------------------------------------------------- shockwave rings
+
+## Expanding ring of snow; `harmful` rings hit a grounded player as they pass (jump or roll to clear them).
+func _frost_ring(at: Vector3, reach: float, harmful: bool, speed: float = -1.0) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load(WAVE_SHADER)
 	var cm := CylinderMesh.new()
@@ -745,22 +1271,29 @@ func _frost_ring(at: Vector3, reach: float, harmful: bool) -> void:
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
 	ring.global_position = Vector3(at.x, 0.45, at.z)
-	_waves.append({"node": ring, "mat": mat, "r": 0.6, "reach": reach, "hit": not harmful})
+	_waves.append({"node": ring, "mat": mat, "r": 0.6, "reach": reach, "hit": not harmful,
+			"speed": shockwave_speed if speed <= 0.0 else speed, "puff": 0.0})
 
 func _update_waves(delta: float) -> void:
 	for i in range(_waves.size() - 1, -1, -1):
 		var w: Dictionary = _waves[i]
 		var node: MeshInstance3D = w["node"]
 		var reach := float(w["reach"])
-		var r := float(w["r"]) + 11.0 * delta
+		var r := float(w["r"]) + float(w["speed"]) * delta
 		w["r"] = r
 		node.scale = Vector3(r, 0.9, r)
 		(w["mat"] as ShaderMaterial).set_shader_parameter("strength", clampf((reach - r) / 2.5, 0.0, 1.0))
-		if not bool(w["hit"]) and alive and _player_ok() and absf(_flat_gap(node.global_position) - r) < 0.5:
+		# Snow kicked up along the front of the wave.
+		w["puff"] = float(w["puff"]) - delta
+		if float(w["puff"]) <= 0.0 and r > 1.5:
+			w["puff"] = 0.12
+			var ang := randf() * TAU
+			Look.burst(get_parent(), node.global_position + Vector3(cos(ang) * r, -0.3, sin(ang) * r), false)
+		if not bool(w["hit"]) and alive and _player_ok() and absf(_flat_gap(node.global_position) - r) < 0.55:
 			var grounded := player is CharacterBody3D and (player as CharacterBody3D).is_on_floor()
-			if grounded or player.global_position.y < 0.35:
+			if (grounded or player.global_position.y < 0.35) and not bool(player.get("is_rolling")):
 				w["hit"] = true
-				hit_player.emit(self, 0.7)
+				_hit(shockwave_damage, 6.0)
 		if r >= reach:
 			node.queue_free()
 			_waves.remove_at(i)
@@ -790,18 +1323,32 @@ func _flash() -> void:
 	_flash_tween = create_tween()
 	_flash_tween.tween_method(func(v: float) -> void: _armor.set_shader_parameter("flash", v), 1.0, 0.0, 0.22)
 
-func _die() -> void:
-	alive = false
-	state = State.DEAD
-	remove_from_group("blade_target")
-	_mark.visible = false
-	_set_charge(0.0)
+func _clear_hazards() -> void:
 	for w: Dictionary in _waves:
 		(w["node"] as Node).queue_free()
 	_waves.clear()
+	for s: Dictionary in _shards:
+		if is_instance_valid(s["node"]):
+			(s["node"] as Node).queue_free()
+	_shards.clear()
+	_pending.clear()
+	_volleys_left = 0
+
+func _die() -> void:
+	alive = false
+	state = State.DEAD
+	_stop_left = 0.0
+	remove_from_group("blade_target")
+	if _mark != null:
+		_mark.visible = false
+	_set_charge(0.0)
+	_gather.emitting = false
+	_clear_hazards()
 	defeated.emit(self)
+	_anim.speed_scale = 1.0
 	_play(&"death", 1.0, 0.2)
 	_sfx("roar", 0.0)
+	shake.emit(0.8)
 	# He freezes solid as he falls, then shatters.
 	var tw := create_tween()
 	tw.tween_method(func(v: float) -> void: _armor.set_shader_parameter("statue", v), 0.0, 1.0, 1.6)
@@ -818,17 +1365,15 @@ func _shatter() -> void:
 	var origin := global_position + Vector3(0.0, 1.0, 0.0)
 	for i in 7:
 		Look.burst(get_parent(), origin + Vector3(randf_range(-1.2, 1.2), randf_range(0.0, 1.6), randf_range(-1.2, 1.2)), true)
-	var mat := Mats.ice({"glow": 0.6})
 	for i in 26:
 		var frag := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(randf_range(0.15, 0.5), randf_range(0.1, 0.35), randf_range(0.15, 0.5))
-		frag.mesh = bm
-		frag.material_override = mat
+		frag.mesh = Look.crystals(i % 3)
 		frag.top_level = true
+		frag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(frag)
 		frag.global_position = origin
 		frag.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+		frag.scale = Vector3.ONE * randf_range(0.25, 0.6)
 		var v := Vector3(randf_range(-1.0, 1.0), randf_range(0.3, 1.2), randf_range(-1.0, 1.0)).normalized() * randf_range(2.5, 6.0)
 		var land := origin + v * 0.7
 		var ft := frag.create_tween()
@@ -840,6 +1385,9 @@ func _shatter() -> void:
 ## Called by the car after a player respawn so nothing is mid-swing.
 func reset_to_idle() -> void:
 	if alive and not dormant:
+		_stop_left = 0.0
+		_anim.speed_scale = 1.0
+		_clear_hazards()
 		_enter_pace()
 
 # ---------------------------------------------------------------- sound
@@ -869,13 +1417,24 @@ func _make_sounds() -> void:
 	if not _snd.is_empty():
 		return
 	_snd["charge"] = _tone(160.0, 420.0, 0.9, 0.6)
-	_snd["hit"] = _tone(140.0, 40.0, 0.6, 2.2)
+	_snd["hit"] = _tone(140.0, 32.0, 0.75, 2.6, 0.4)
 	_snd["roar"] = _tone(95.0, 62.0, 2.4, 1.6, 0.9)
 	_snd["crack"] = _tone(900.0, 200.0, 0.5, 3.0)
+	_snd["spike"] = _tone(1400.0, 500.0, 0.35, 2.2)
+	_snd["nova"] = _tone(70.0, 220.0, 0.9, 2.8, 0.6)
+	_snd["skate"] = _tone(260.0, 180.0, 0.6, 3.4)
 
-func _sfx(key: String, db: float) -> void:
-	if _voice == null or DisplayServer.get_name() == "headless" or not _snd.has(key):
+func _sfx(key: String, db: float, pitch: float = 1.0) -> void:
+	_play_on(_voice, key, db, pitch)
+
+## Impacts get their own voice so they never cut the wind-up cue.
+func _sfx_impact(key: String, db: float, pitch: float = 1.0) -> void:
+	_play_on(_impact, key, db, pitch)
+
+func _play_on(p: AudioStreamPlayer3D, key: String, db: float, pitch: float) -> void:
+	if p == null or DisplayServer.get_name() == "headless" or not _snd.has(key):
 		return
-	_voice.stream = _snd[key]
-	_voice.volume_db = db - 6.0 # mix pass 2026-12-14: 6 dB trim (roars clipped up close)
-	_voice.play()
+	p.stream = _snd[key]
+	p.volume_db = db - 6.0 # mix pass 2026-12-14: 6 dB trim (roars clipped up close)
+	p.pitch_scale = pitch
+	p.play()

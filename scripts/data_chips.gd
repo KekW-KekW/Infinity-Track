@@ -25,7 +25,9 @@ static var chip_magnet_radius: float = 4.5
 ## Chance (0-1) that any enemy kill, bosses included, also drops a health potion that heals half of max HP.
 ## Set from health_hud.gd's potion_drop_chance export. Bosses and other kills that skip on_enemy_defeated are rolled by
 ## the PotionDropWatcher autoload (potion_drop_watcher.gd) when they emit `defeated`.
-static var potion_drop_chance: float = 0.25
+static var potion_drop_chance: float = 0.2
+## Health drop chance (0-1) used instead while the luck cheat (CheatState.cheat_lucky) is on. Set from health_hud.gd's potion_drop_chance_lucky export.
+static var potion_drop_chance_lucky: float = 0.5
 const META_POTION_ROLLED := &"_potion_rolled"
 
 ## Called by chip pickups only (not casino/treasure payouts).
@@ -113,9 +115,10 @@ static func roll_potion_for(enemy: Node3D) -> void:
 		parent = enemy.get_parent()
 	_maybe_drop_potion(parent, origin)
 
-## The LUCKY cheat (cheats.gd) makes every roll a drop.
+## Rolls potion_drop_chance (20% by default), or potion_drop_chance_lucky (50% by default) while the LUCKY cheat (cheats.gd) is on.
 static func _maybe_drop_potion(parent: Node, origin: Vector3) -> void:
-	if not CheatState.cheat_lucky and randf() >= potion_drop_chance:
+	var chance: float = potion_drop_chance_lucky if CheatState.cheat_lucky else potion_drop_chance
+	if randf() >= chance:
 		return
 	var potion := Node3D.new()
 	potion.set_script(load(POTION_SCRIPT_PATH))

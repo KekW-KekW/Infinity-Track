@@ -113,7 +113,7 @@ func _start_prompt() -> String:
 	return "MOVE ON GREEN // FREEZE ON RED // REACH THE FINISH LINE"
 
 func _counter_text() -> String:
-	return "EXIT LOCKED // CROSS THE FINISH LINE // RUNNERS ALIVE %d/%d" % [_runners_alive(), runners.size()]
+	return _helper("EXIT LOCKED // CROSS THE FINISH LINE // RUNNERS ALIVE %d/%d", "EXIT LOCKED // RUNNERS ALIVE %d/%d") % [_runners_alive(), runners.size()]
 
 func _runners_alive() -> int:
 	var n := 0

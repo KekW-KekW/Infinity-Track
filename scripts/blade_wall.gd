@@ -7,7 +7,8 @@ extends RefCounted
 ##                                                     and Space Nomad is nudged away from the wall. Returns true on a bounce.
 ## Physics rays only: enemies are scripted Node3Ds (their EnemyBody is an Area3D, which rays skip), so a ray that reaches a solid
 ## collider before the target means a wall, floor or prop is in the way. Colliders that belong to a blade target (a boss's own
-## body) never count as walls. Walls with collision switched off (the Backrooms no-collision partitions) let the blade through,
+## body) never count as walls, and neither does a separate solid body that an enemy stands inside (the Hivemind Host's trunk is a
+## StaticBody3D next to the enemy node): such a body is part of the enemy, so hits register and the blade does not bounce. Walls with collision switched off (the Backrooms no-collision partitions) let the blade through,
 ## the same as they let you walk through.
 
 ## Fastest Space Nomad is pushed back from the wall on a bounce (m/s, eased out by normal movement).
@@ -31,10 +32,11 @@ static func blocked(car: Node3D, player: Node3D, origin: Vector3, target: Node3D
 		return false
 	var space := car.get_world_3d().direct_space_state
 	var aim: Vector3 = target.call("get_hit_center")
+	var own := _bodies_around(space, target)
 	for dy in [0.0, 0.45]:
 		var a := origin + Vector3(0.0, dy, 0.0)
 		var b := aim + Vector3(0.0, dy * 0.5, 0.0)
-		if _first_solid(space, player, a, b, 0.3).is_empty():
+		if _first_solid(space, player, a, b, 0.3, own).is_empty():
 			return false
 	return true
 
@@ -49,14 +51,21 @@ static func try_bounce(car: Node3D, player: Node3D, origin: Vector3, facing: Vec
 	var n: Vector3 = hit["normal"]
 	if absf(n.y) > WALL_NORMAL_MAX_Y:
 		return false
+	# The solid thing ahead is an enemy's own body (a rooted enemy's trunk): never a wall, so no bounce.
+	for t in car.get_tree().get_nodes_in_group("blade_target"):
+		var t3 := t as Node3D
+		if t3 == null or not t3.is_inside_tree() or t3.global_position.distance_to(origin) > reach + 8.0:
+			continue
+		if _bodies_around(space, t3).has(hit["rid"]):
+			return false
 	_bounce(car, player, hit["position"], n)
 	return true
 
 # ---------------------------------------------------------------- internals
 
 ## First solid hit from a to b that is not the player or part of a blade target, ignoring hits within `end_slack` of b.
-static func _first_solid(space: PhysicsDirectSpaceState3D, player: Node3D, a: Vector3, b: Vector3, end_slack: float) -> Dictionary:
-	var exclude: Array[RID] = []
+static func _first_solid(space: PhysicsDirectSpaceState3D, player: Node3D, a: Vector3, b: Vector3, end_slack: float, skip: Array[RID] = []) -> Dictionary:
+	var exclude: Array[RID] = skip.duplicate()
 	if player is CollisionObject3D:
 		exclude.append((player as CollisionObject3D).get_rid())
 	var total := a.distance_to(b)
@@ -78,6 +87,21 @@ static func _first_solid(space: PhysicsDirectSpaceState3D, player: Node3D, a: Ve
 			return {}
 		return res
 	return {}
+
+## Solid bodies the target stands inside (its hit centre or its middle is within them): they belong to that enemy.
+static func _bodies_around(space: PhysicsDirectSpaceState3D, target: Node3D) -> Array[RID]:
+	var out: Array[RID] = []
+	var pts: Array[Vector3] = [target.global_position + Vector3(0.0, 0.6, 0.0)]
+	if target.has_method("get_hit_center"):
+		pts.append(target.call("get_hit_center"))
+	for p in pts:
+		var q := PhysicsPointQueryParameters3D.new()
+		q.position = p
+		q.collide_with_areas = false
+		for r in space.intersect_point(q, 8):
+			if not out.has(r["rid"]):
+				out.append(r["rid"])
+	return out
 
 static func _is_enemy_part(obj) -> bool:
 	var n := obj as Node

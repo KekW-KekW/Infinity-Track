@@ -27,7 +27,13 @@ const EXIT_Z := -70.3
 const SLASH_HALF_ANGLE_DEG := 70.0
 ## Layout scale vs. the original car: spots written for the old floor are mapped with _pv() / _pz().
 const LAYOUT_SCALE := 2.0
+const _HelperCheats := preload("res://scripts/cheats.gd")
 
+@export_group("Helper Text")
+## Objective / hint lines at the bottom of the screen ("CLEAR EVERY THREAT TO OPEN THE EXIT", "KEEP STRIKING") and the
+## "do this" parts of the top counter. Off = hidden; only prompts a car marks as necessary (_set_key_prompt) still show.
+## The ATTACK HINTS cheat also turns them back on.
+@export var show_helper_prompts: bool = false
 @export_group("Car")
 ## Dominant element shown in the room-entry banner ("None" = no element in the banner).
 @export_enum("None", "Fire", "Water", "Earth", "Frozen", "Poison") var car_element: String = "None"
@@ -576,9 +582,24 @@ func _build_hud() -> void:
 	complete_label.text = "AREA COMPLETE // NEXT CAR"
 	complete_label.visible = false
 
+## Helper / objective prompt: hidden unless show_helper_prompts (or the ATTACK HINTS cheat) is on.
 func _set_prompt(text: String) -> void:
+	_apply_prompt(text if _helpers_on() else "")
+
+## A prompt the player truly needs (an E / S key at the spot it works, WRONG WAY): always shown.
+func _set_key_prompt(text: String) -> void:
+	_apply_prompt(text)
+
+func _apply_prompt(text: String) -> void:
 	if prompt_label != null:
 		prompt_label.text = text
+
+func _helpers_on() -> bool:
+	return show_helper_prompts or _HelperCheats.cheat_attack_hints
+
+## Counter / sign text: the full hint when helper text is on, otherwise the plain status.
+func _helper(with_hint: String, plain: String) -> String:
+	return with_hint if _helpers_on() else plain
 
 func _show_banner(text: String) -> void:
 	if banner_label == null:
@@ -622,6 +643,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_slash()
 
 func _try_slash() -> void:
+	if preload("res://scripts/weapon_archetype_combat.gd").intercept(self): # archetype weapons (weapon_archetypes_manager.gd) fight their own way
+		return
 	if player == null or is_exiting:
 		return
 	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):

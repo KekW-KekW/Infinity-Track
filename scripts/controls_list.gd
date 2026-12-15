@@ -33,6 +33,7 @@ const CONTROLS := [
 	["GENERAL", [
 		["E", "Interact (read signs / notes, open chests, use machines)"],
 		["I", "Open / close inventory"],
+		["V", "Inject an HP Stim-Pack (heals; carry up to 6)"],
 		["ESC", "Close inventory or panel, otherwise open the pause menu"],
 	]],
 	["INVENTORY", [

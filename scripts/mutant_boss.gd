@@ -1,12 +1,19 @@
 extends Node3D
-## THE MUTANT: boss of the Lost City (lost_city_car_1). Mixamo's "Mutant" at giant size with glowing crystals, driven by all 18 of
-## Mixamo's Mutant clips (assets/enemies/mutant/mutant_clips.res, built by scripts/tools/build_mutant_boss.gd):
-##   asleep      breathe, stretch, stretch_long        waking up   roar            half health   flex (then faster)
+## THE MUTANT: boss of the Lost City (lost_city_car_1, Earth). Mixamo's "Mutant" at giant size with glowing crystals, driven by the
+## Mutant clip library (assets/enemies/mutant/mutant_clips.res, built by scripts/tools/build_mutant_boss.gd): the 18 Mixamo Mutant
+## clips plus three exported on the Mutant body on Dec 15 (grab_slam "Grab And Slam", stomp_hard "Hard Floor Stomp", smash
+## "Zombie Overhead Two-Hand Attack"). auto_bind_best_available_animations picks those when present, else the older stand-ins.
+##   asleep      breathe, stretch, stretch_long        waking up   roar            half health   flex, then everything faster
 ##   chasing     walk (near), run (far)                turning     turn_r45, turn_r90, step_r45, step_l45
-##   PUNCH       punch twice, wedge marker             SWIPE       swipe, wide wedge marker
-##   COMBO       punch, punch, swipe                   SKYFALL     leap (or leap_ready into a swipe once enraged), circle marker
-##   STOMP       jump, then a shockwave to jump over   hop         short jump back out of reach, or over something in his way
-##   GRAB SLAM   flex (arms wide, then snatch), roar (lifts the player to his face), leap (carries them up, smashes them down)
+##   PUNCH       one heavy punch, big knockback        SWIPE       wide left-arm swipe across the lane
+##   COMBO       punch, swipe, overhead smash          SKYFALL     leap (or leap_ready into a swipe once enraged), lands on you
+##   STOMP       hard floor stomp, shockwave ring      hop         short jump back out of reach, or over something in his way
+##   GRAB SLAM   lunge and snatch, lift, bash, slam into the road (grab_slam; flex / roar / leap stand-ins)
+## Dec 15 rework: he turns to face Space Nomad (tracking_turn_rate) until track_lock_lead seconds before each blow lands, the
+## Skyfall landing spot keeps following the player through the jump until then too, and nothing is drawn on the road before an
+## attack (show_attack_destination_indicators = false): the tells are his stance, the wind-up, the growl and the crystal flare.
+## The stomp's shockwave ring is the attack itself and stays visible. At half_hp_threshold he flexes, roars and everything
+## (walk, turn, wind-ups, blows, cooldowns) runs low_hp_speed_multiplier times faster, with steam and a hotter crystal pulse.
 ## Contract like the other bosses: joins "blade_target" (alive / get_hit_center() / take_hit()), emits defeated, hit_player(source,
 ## fraction), hp_changed, attack_started. The car pushes the tunables in before add_child and turns hits into damage.
 
@@ -17,6 +24,7 @@ signal attack_started(attack_name: String)
 signal woke_up
 signal grabbed(source: Node3D)
 signal slammed(source: Node3D) ## the player just hit the road; the car deals the damage and shakes the camera
+signal impact(strength: float, seconds: float) ## something heavy hit the road (landing, stomp, smash); the car shakes the camera
 
 enum State { SLEEP, ROAR, CHASE, TURN, ATTACK, RECOVER, ENRAGE, HOP, DEAD, GRAB, HOLD, SLAM, DROP }
 
@@ -32,38 +40,57 @@ const CYAN := Color(0.25, 0.95, 1.0)
 const BASE_HEIGHT := 1.75 ## height in metres at mutant_boss_scale 1 (a normal zombie)
 
 ## One swing: clip, second of the clip the blow lands, seconds of wind-up before the fast part, second the fast part starts,
-## marker ("wedge", "circle", "wave"), reach in metres at boss scale 1, half angle in degrees, damage fraction, second to cut to the next.
+## kind ("wedge" melee arc, "circle" leap landing, "wave" stomp ring), reach in metres at boss scale 1, half angle in degrees,
+## damage fraction, second to cut to the next. Optional: "start" (clip second the wind-up starts from), "knock" (knockback m/s on
+## Space Nomad), "ground" (the blow hits the road: dust, rocks, camera shake). The stomp ring's size is stomp_shockwave_radius.
 const SWINGS := {
-	"jab": {"clip": "punch", "hit": 0.30, "wind": 0.55, "fast": 0.17, "mark": "wedge", "reach": 1.4, "half": 48.0, "frac": 0.8, "end": 0.8},
-	"swipe": {"clip": "swipe", "hit": 1.22, "wind": 0.80, "fast": 0.86, "mark": "wedge", "reach": 1.85, "half": 82.0, "frac": 1.0, "end": 2.2},
-	"skyfall": {"clip": "leap", "hit": 1.50, "wind": 0.60, "fast": 0.40, "mark": "circle", "reach": 1.6, "half": 180.0, "frac": 1.25, "end": 3.0},
-	"skyfall_on": {"clip": "leap_ready", "hit": 1.50, "wind": 0.50, "fast": 0.40, "mark": "circle", "reach": 1.6, "half": 180.0, "frac": 1.25, "end": 2.9},
+	"jab": {"clip": "punch", "hit": 0.30, "wind": 0.42, "fast": 0.17, "mark": "wedge", "reach": 1.4, "half": 48.0, "frac": 0.75, "end": 0.75, "knock": 6.0},
+	"heavy": {"clip": "punch", "hit": 0.30, "wind": 0.75, "fast": 0.17, "mark": "wedge", "reach": 1.5, "half": 44.0, "frac": 1.15, "end": 1.0, "knock": 13.0},
+	"swipe": {"clip": "swipe", "hit": 1.22, "wind": 0.80, "fast": 0.86, "mark": "wedge", "reach": 1.95, "half": 88.0, "frac": 1.0, "end": 2.2, "knock": 9.0},
+	"smash": {"clip": "swipe", "hit": 1.22, "wind": 0.55, "fast": 0.86, "start": 0.3, "mark": "wedge", "reach": 1.85, "half": 60.0, "frac": 1.2, "end": 2.2, "knock": 11.0},
+	"skyfall": {"clip": "leap", "hit": 1.50, "wind": 0.60, "fast": 0.40, "mark": "circle", "reach": 1.6, "half": 180.0, "frac": 1.25, "end": 3.0, "knock": 10.0},
+	"skyfall_on": {"clip": "leap_ready", "hit": 1.50, "wind": 0.50, "fast": 0.40, "mark": "circle", "reach": 1.6, "half": 180.0, "frac": 1.25, "end": 2.9, "knock": 10.0},
 	"stomp": {"clip": "stomp", "hit": 2.02, "wind": 0.75, "fast": 1.02, "mark": "wave", "reach": 5.2, "half": 180.0, "frac": 0.9, "end": 2.9},
 }
+## The better clip for a swing when the library has it and auto_bind_best_available_animations is on (timings measured from the
+## clips' hand and foot curves on Dec 15).
+const SWINGS_BEST := {
+	# Two-handed overhead hammer: arms up 0.8-1.3 s, fists on the road at 1.6 s.
+	"smash": {"clip": "smash", "hit": 1.60, "wind": 0.62, "fast": 1.28, "start": 0.55, "mark": "wedge", "reach": 1.9, "half": 42.0, "frac": 1.3, "end": 2.35, "knock": 12.0, "ground": true},
+	# Knee up 0.3-0.6 s, foot down hard at 0.72 s.
+	"stomp": {"clip": "stomp_hard", "hit": 0.72, "wind": 0.78, "fast": 0.46, "mark": "wave", "reach": 5.2, "half": 180.0, "frac": 0.9, "end": 1.45},
+}
 const ATTACKS := {
-	"PUNCH": ["jab", "jab"],
+	"PUNCH": ["heavy"],
 	"SWIPE": ["swipe"],
-	"COMBO": ["jab", "jab", "swipe"],
+	"COMBO": ["jab", "swipe", "smash"],
 	"STOMP": ["stomp"],
 	"SKYFALL": ["skyfall"],
 	"SKYFALL COMBO": ["skyfall_on", "swipe"],
 }
 
-## Grab & Ground Slam. Each phase lists the clip to use and its stand-ins; the first one in the clip library is played.
-## Reach: plays from -> wide (the readable wind-up), then wide -> hit at full speed, where the hands close.
+## Grab & Ground Slam. Each phase lists the clip to use and its stand-ins; the first one in the clip library is played ("best" rows
+## only while auto_bind_best_available_animations is on). grab_slam = Mixamo "Grab And Slam" on the Mutant: left arm reaches 0.3-0.7 s,
+## right hand snatches at 0.9 s, lifts 1.4-1.6 s, pulls in, bashes the victim down in front at 2.75 s, hauls them overhead and slams
+## them down at his left side at 3.55 s, kneeling.
+## Reach: plays from -> wide (the readable wind-up), then wide -> hit at full speed (lunging), where the hands close. "spot" is where
+## the player is slammed down, in boss-scale metres (x = his left, y = ahead).
 const GRAB_REACH := [
+	{"clip": "grab_slam", "from": 0.0, "wide": 0.42, "hit": 0.9, "end": 1.7, "spot": Vector2(0.55, 0.4), "best": true},
 	{"clip": "flex", "from": 1.45, "wide": 1.95, "hit": 2.2, "end": 2.75},
 	{"clip": "swipe", "from": 0.3, "wide": 0.9, "hit": 1.25, "end": 2.2},
 	{"clip": "punch", "from": 0.0, "wide": 0.17, "hit": 0.3, "end": 0.9},
 ]
 ## Lift: from -> to is stretched over the hold; the right hand scoops up, then brings the player to his roaring face.
 const GRAB_LIFT := [
+	{"clip": "grab_slam", "from": 0.9, "to": 2.4, "best": true},
 	{"clip": "roar", "from": 0.72, "to": 1.95},
 	{"clip": "flex", "from": 2.2, "to": 3.6},
 	{"clip": "breathe", "from": 0.0, "to": 1.2},
 ]
 ## Slam: hands go up, come down on the road at "hit", and he is back on his feet at "end". "air" squashes the clip's jump height.
 const GRAB_SLAM := [
+	{"clip": "grab_slam", "from": 2.4, "hit": 3.55, "end": 4.2, "air": 1.0, "bash": 2.75, "best": true},
 	{"clip": "leap", "from": 0.12, "hit": 1.66, "end": 2.9, "air": 0.45},
 	{"clip": "leap_ready", "from": 0.12, "hit": 1.66, "end": 2.6, "air": 0.45},
 	{"clip": "stomp", "from": 0.9, "hit": 2.04, "end": 2.9, "air": 1.0},
@@ -90,6 +117,28 @@ var wake_range: float = 22.0
 var grab_range: float = 3.4
 var grab_hold_duration: float = 0.9
 var slam_cooldown: float = 9.0
+## Degrees per second he turns to keep facing Space Nomad during a wind-up (before the speed boost).
+var tracking_turn_rate: float = 260.0
+## He stops turning (and the Skyfall landing spot stops following) this many seconds before a blow lands.
+var track_lock_lead: float = 0.1
+## Debug only: show the old floor wedges / landing circles before attacks.
+var show_attack_destination_indicators: bool = false
+## Use the best clips in the library (grab_slam, stomp_hard, smash); false = the older stand-in clips.
+var auto_bind_best_available_animations: bool = true
+## Share of max HP at which he enrages.
+var half_hp_threshold: float = 0.5
+## Speed of everything (walk, turn, wind-ups, blows, cooldowns) once enraged.
+var low_hp_speed_multiplier: float = 1.35
+## Metres the stomp's shockwave ring runs out to.
+var stomp_shockwave_radius: float = 11.5
+## Metres per second he lunges forward while the grab closes.
+var grab_lunge_speed: float = 7.0
+## Furthest a Skyfall leap carries him, in boss-scale metres.
+var skyfall_max_leap: float = 7.0
+## Boss totems dropped on defeat (read by relics_live.gd _on_boss_defeated).
+var relic_drop_count: int = 1
+## Knockback (m/s) of the hit that just landed; the car reads it in its hit_player handler.
+var last_hit_knockback: float = 8.0
 
 var state: int = State.SLEEP
 var attack_name: String = ""
@@ -144,6 +193,8 @@ var _palm: int = -1
 var _palm_l: int = -1
 var _hips: int = -1
 var _audio: AudioStreamPlayer3D
+var _bashed: bool = false
+var _rage_fx: Array[CPUParticles3D] = []
 static var _snd: Dictionary = {}
 
 func _ready() -> void:
@@ -218,6 +269,22 @@ func _build_model() -> void:
 func _k() -> float:
 	return boss_scale
 
+## Speed of everything he does: low_hp_speed_multiplier once enraged.
+func _rate() -> float:
+	return maxf(low_hp_speed_multiplier, 0.1) if enraged else 1.0
+
+## The swing's row: the better clip's timings when it is there and auto-binding is on.
+func _swing_row(key: String) -> Dictionary:
+	if auto_bind_best_available_animations and SWINGS_BEST.has(key) and _anim.has_animation(StringName(SWINGS_BEST[key].clip)):
+		return SWINGS_BEST[key]
+	return SWINGS[key]
+
+## Real seconds left until the blow lands, given a clip that plays start -> fast stretched over `wind` and fast -> hit at `rate`.
+func _time_to_hit(t: float, start: float, fast: float, hit: float, wind: float, rate: float) -> float:
+	if t < fast:
+		return (fast - t) / maxf((fast - start) / wind * rate, 0.001) + (hit - fast) / rate
+	return (hit - t) / rate
+
 func _player_ok() -> bool:
 	return player != null and is_instance_valid(player) and bool(player.get("controls_enabled"))
 
@@ -282,7 +349,8 @@ func _disc(mat: ShaderMaterial) -> MeshInstance3D:
 func _process(delta: float) -> void:
 	_update_waves(delta)
 	_power = lerpf(_power, _power_to, clampf(5.0 * delta, 0.0, 1.0))
-	var pulse := _power * (1.0 + 0.16 * sin(Time.get_ticks_msec() * 0.0045))
+	# Enraged: the crystals throb twice as fast and harder.
+	var pulse := _power * (1.0 + (0.3 if enraged else 0.16) * sin(Time.get_ticks_msec() * (0.0105 if enraged else 0.0045)))
 	for m in _mats:
 		m.emission_energy_multiplier = 1.5 * pulse
 	_glow.light_energy = 1.5 * pulse
@@ -322,8 +390,8 @@ func _process(delta: float) -> void:
 			_enter(State.CHASE)
 		State.RECOVER:
 			_keep("breathe", 1.5)
-			_face(_flat_to_player(), delta, 45.0)
-			if _t >= (0.45 if enraged else 0.75):
+			_face(_flat_to_player(), delta, 45.0 * _rate())
+			if _t >= 0.75 / _rate():
 				_enter(State.CHASE)
 
 func _enter(s: int) -> void:
@@ -362,12 +430,14 @@ func _update_chase(delta: float) -> void:
 		return
 	var to := _flat_to_player()
 	var dist := to.length()
-	if hp <= max_hp * 0.5 and not enraged:
+	if hp <= max_hp * half_hp_threshold and not enraged:
 		enraged = true
 		_enter(State.ENRAGE)
 		_play("flex", 1.45, 0.25)
 		_set_power(2.4)
 		_sfx("roar")
+		_start_rage_fx()
+		impact.emit(0.12, 1.2)
 		attack_started.emit("ENRAGED")
 		return
 	# Spots he is too big to walk to are no hiding place: he swings over barriers and leaps over wrecks.
@@ -396,8 +466,8 @@ func _update_chase(delta: float) -> void:
 		_steer_t = 0.25
 		_steer = nav.dir_to(global_position, player.global_position) if nav != null else to.normalized()
 	var running := dist > 3.2 * _k()
-	var speed := move_speed * (2.0 if running else 1.0) * (1.2 if enraged else 1.0)
-	_face(_steer, delta, 200.0)
+	var speed := move_speed * (2.0 if running else 1.0) * _rate()
+	_face(_steer, delta, 200.0 * _rate())
 	var before := position
 	_place(position + _steer * speed * delta)
 	# Feet match the ground: Mixamo's walk covers 1.22 m/s and the run 2.2 m/s at normal size.
@@ -425,7 +495,7 @@ func _start_turn(degrees: float) -> void:
 	var clip := "step_l45"
 	if degrees < 0.0:
 		clip = "turn_r90" if degrees < -70.0 else ("turn_r45" if randf() < 0.5 else "step_r45")
-	_play(clip, 2.1 if clip.begins_with("turn") else 1.5, 0.12)
+	_play(clip, (2.1 if clip.begins_with("turn") else 1.5) * _rate(), 0.12)
 	_turn_win = _anim.get_animation(StringName(clip)).get_meta("turn", [0.08, 1.15, 0.0])
 
 func _update_turn() -> void:
@@ -464,21 +534,23 @@ func _start_attack(a: String) -> void:
 
 func _next_swing() -> void:
 	_swing_key = _queue.pop_front()
-	_swing = SWINGS[_swing_key]
+	_swing = _swing_row(_swing_key)
 	_hit_done = false
 	_t = 0.0
 	_set_power(2.6)
 	_play(_swing.clip, 1.0, 0.12)
+	_anim.seek(float(_swing.get("start", 0.0)), false)
 	_leap_from = position
 	_leap_to = position
 	_aim = player.global_position if player != null else position
+	_aim.y = 0.0
 	var r := float(_swing.reach) * _k()
 	_mark_mat.set_shader_parameter("wave", false)
 	_mark_mat.set_shader_parameter("half_angle", deg_to_rad(float(_swing.half)) if float(_swing.half) < 179.0 else 4.0)
 	_mark_mat.set_shader_parameter("fill", 0.0)
 	var show_r := r if _swing.mark != "wave" else 1.1 * _k()
 	_mark.scale = Vector3(show_r, 1.0, show_r)
-	_mark.visible = true
+	_mark.visible = show_attack_destination_indicators
 	_place_mark()
 	_sfx("growl")
 
@@ -487,39 +559,49 @@ func _place_mark() -> void:
 	_mark.global_position = Vector3(at.x, (nav.ground(at) if nav != null else 0.0) + 0.09, at.z)
 	_mark.global_rotation = Vector3(0.0, rotation.y, 0.0)
 
+## Wind-up (stretched to a readable length), then the blow at full speed, both sped up once enraged. He keeps turning to face
+## Space Nomad, and a leap keeps steering its landing at them, until track_lock_lead seconds before the blow lands.
 func _update_attack(delta: float) -> void:
-	var rate := 1.25 if enraged else 1.0
+	var rate := _rate()
 	var t := _clip_t()
+	var start := float(_swing.get("start", 0.0))
 	var fast := float(_swing.fast)
 	var hit := float(_swing.hit)
-	# Wind-up is stretched to a readable length, the blow itself plays at full speed.
-	_anim.speed_scale = (fast / float(_swing.wind) * rate) if t < fast else 1.0
+	var wind := float(_swing.wind)
+	_anim.speed_scale = ((fast - start) / wind * rate) if t < fast else rate
 	if not _hit_done:
-		var total := float(_swing.wind) / rate + (hit - fast)
-		_mark_mat.set_shader_parameter("fill", clampf(_t / total, 0.0, 1.0))
-		if t < fast:
-			_face(_flat_to_player(), delta, 150.0)
-			if _swing.mark == "circle" and player != null:
+		var left := _time_to_hit(t, start, fast, hit, wind, rate)
+		var tracking := left > track_lock_lead
+		_mark_mat.set_shader_parameter("fill", clampf(_t / (_t + left), 0.0, 1.0))
+		if _swing.mark == "circle":
+			if tracking and player != null and is_instance_valid(player):
 				_aim = player.global_position
 				_aim.y = 0.0
-		elif _swing.mark == "circle":
-			if _leap_to == _leap_from:
-				# Lands just short of the marker so the fists, not the feet, come down on it.
-				var to := _aim - position
+			if tracking:
+				var look := _aim - position
+				look.y = 0.0
+				_face(look, delta, tracking_turn_rate * rate)
+			if t >= fast:
+				# Airborne: the landing keeps following the player until the lock. Lands just short so the fists come down on them.
+				var to := _aim - _leap_from
 				to.y = 0.0
-				_leap_to = position + to.normalized() * maxf(to.length() - 0.65 * _k(), 0.0)
+				to = to.limit_length(skyfall_max_leap * _k())
+				var dest := _leap_from + to.normalized() * maxf(to.length() - 0.65 * _k(), 0.0) if to.length() > 0.01 else _leap_from
 				if nav != null:
-					_leap_to = nav.nearest_free(_leap_to)
-				_leap_to.y = position.y
-				rotation.y = atan2(to.x, to.z) if to.length() > 0.1 else rotation.y
-			var u := clampf(inverse_lerp(0.42, 1.5, t), 0.0, 1.0)
-			position = _leap_from.lerp(_leap_to, u)
-			_last_pos = position
-		elif _swing.mark == "wedge":
-			# Steps into the blow.
-			var gap := _flat_to_player().length() - 0.75 * _k()
-			if gap > 0.0:
-				_place(position + _forward() * minf(gap, 1.5 * _k() * delta))
+					dest = nav.nearest_free(dest)
+				dest.y = _leap_from.y
+				_leap_to = dest
+				var u := clampf(inverse_lerp(0.42, 1.5, t), 0.0, 1.0)
+				position = _leap_from.lerp(_leap_to, u)
+				_last_pos = position
+		else:
+			if tracking:
+				_face(_flat_to_player(), delta, tracking_turn_rate * rate)
+			if _swing.mark == "wedge" and t >= fast:
+				# Steps into the blow.
+				var gap := _flat_to_player().length() - 0.75 * _k()
+				if gap > 0.0:
+					_place(position + _forward() * minf(gap, 1.5 * _k() * rate * delta))
 		_place_mark()
 		if t >= hit:
 			_strike()
@@ -535,34 +617,48 @@ func _strike() -> void:
 	_set_power(1.7 if enraged else 1.25)
 	var r := float(_swing.reach) * _k()
 	var fwd := _forward()
+	last_hit_knockback = float(_swing.get("knock", 8.0))
 	match String(_swing.mark):
 		"wedge":
-			_sfx("whoosh")
+			_sfx("slam" if _swing.get("ground", false) else "whoosh")
 			var to := _flat_to_player()
 			var in_arc := to.length() < 0.8 or absf(rad_to_deg(_angle_to(to))) <= float(_swing.half)
 			if _player_ok() and to.length() <= r and in_arc and player.global_position.y - global_position.y < 1.0 * _k():
 				hit_player.emit(self, float(_swing.frac))
 			_sparks(position + fwd * r * 0.6 + Vector3(0.0, 0.6 * _k(), 0.0), 16)
+			if _swing.get("ground", false):
+				# Fists into the road: dust, flying chunks, a jolt.
+				var at := position + fwd * r * 0.62
+				_dust(at, 34, 0.9 * _k())
+				_rocks(at, 20)
+				impact.emit(0.16, 0.4)
+			elif _swing_key == "heavy":
+				impact.emit(0.08, 0.25)
 		"circle":
 			_sfx("slam")
-			_dust(_aim, 60, r)
-			_rocks(_aim, 26)
-			var d := player.global_position - _aim if player != null else Vector3.INF
+			var at := position + fwd * 0.65 * _k() # where the fists come down
+			at.y = position.y
+			_dust(at, 60, r)
+			_rocks(at, 26)
+			_crater(at)
+			impact.emit(0.3, 0.65)
+			var d := player.global_position - at if player != null else Vector3.INF
 			if _player_ok() and Vector2(d.x, d.z).length() <= r and d.y < 1.2:
 				hit_player.emit(self, float(_swing.frac))
 		"wave":
 			_sfx("slam")
 			_dust(position, 46, 1.3 * _k())
 			_rocks(position, 18)
+			impact.emit(0.2, 0.45)
 			var mat := _mark_mat.duplicate() as ShaderMaterial
 			mat.set_shader_parameter("wave", true)
 			mat.set_shader_parameter("half_angle", 4.0)
 			var ring := _disc(mat)
 			ring.global_position = position + Vector3(0.0, 0.16, 0.0)
-			_waves.append({"node": ring, "mat": mat, "r": 0.5 * _k(), "max": r, "hit": false, "frac": float(_swing.frac)})
+			_waves.append({"node": ring, "mat": mat, "r": 0.5 * _k(), "max": maxf(stomp_shockwave_radius, 1.0), "hit": false, "frac": float(_swing.frac)})
 
 func _finish_attack() -> void:
-	_cool = attack_cooldown * (0.65 if enraged else 1.0)
+	_cool = attack_cooldown / _rate()
 	_mark.visible = false
 	var dist := _flat_to_player().length()
 	if attack_name != "STOMP" and dist < 1.6 * _k() and randf() < 0.35 and nav != null:
@@ -583,8 +679,10 @@ func _update_waves(delta: float) -> void:
 		(w.mat as ShaderMaterial).set_shader_parameter("strength", clampf((float(w.max) - r) / 3.0, 0.0, 1.0) * 1.3)
 		if not w.hit and alive and _player_ok():
 			var d := player.global_position - node.global_position
-			if absf(Vector2(d.x, d.z).length() - r * 0.93) < 0.45 and d.y < 0.35:
+			# Jumped over it, or rolling through it (the roll / Over Charge dodge), and it passes harmlessly.
+			if absf(Vector2(d.x, d.z).length() - r * 0.93) < 0.45 and d.y < 0.35 and not bool(player.get("is_rolling")):
 				w.hit = true
+				last_hit_knockback = 7.0
 				hit_player.emit(self, float(w.frac))
 		if r >= float(w.max):
 			node.queue_free()
@@ -594,9 +692,11 @@ func _update_waves(delta: float) -> void:
 
 func _pick(rows: Array) -> Dictionary:
 	for r: Dictionary in rows:
+		if r.get("best", false) and not auto_bind_best_available_animations:
+			continue
 		if _anim.has_animation(StringName(r.clip)):
 			return r
-	return rows[0]
+	return rows[rows.size() - 1]
 
 func _start_grab() -> void:
 	attack_name = "GRAB SLAM"
@@ -611,23 +711,31 @@ func _start_grab() -> void:
 	_mark_mat.set_shader_parameter("half_angle", deg_to_rad(GRAB_HALF))
 	_mark_mat.set_shader_parameter("fill", 0.0)
 	_mark.scale = Vector3(grab_range, 1.0, grab_range)
-	_mark.visible = true
+	_mark.visible = show_attack_destination_indicators
 	_swing = {"mark": "wedge"}
 	_place_mark()
 	_sfx("roar")
 	attack_started.emit(attack_name)
 
-## Arms spread wide while the marker fills, then they snap shut. Anyone still inside (and not mid-roll) is caught.
+## Arms out while he leans in, then he lunges and the hands snap shut. He keeps turning to Space Nomad until track_lock_lead
+## before the snatch. Anyone still in reach (and not mid-roll) is caught.
 func _update_grab(delta: float) -> void:
-	var rate := 1.25 if enraged else 1.0
+	var rate := _rate()
 	var t := _clip_t()
+	var from := float(_grab.from)
 	var wide := float(_grab.wide)
 	var hit := float(_grab.hit)
-	_anim.speed_scale = ((wide - float(_grab.from)) / GRAB_WIND * rate) if t < wide else 1.0
+	_anim.speed_scale = ((wide - from) / GRAB_WIND * rate) if t < wide else rate
 	if not _hit_done:
-		_mark_mat.set_shader_parameter("fill", clampf(_t / (GRAB_WIND / rate + hit - wide), 0.0, 1.0))
-		if t < wide:
-			_face(_flat_to_player(), delta, 110.0)
+		var left := _time_to_hit(t, from, wide, hit, GRAB_WIND, rate)
+		_mark_mat.set_shader_parameter("fill", clampf(_t / (_t + left), 0.0, 1.0))
+		if left > track_lock_lead:
+			_face(_flat_to_player(), delta, tracking_turn_rate * rate)
+		if t >= wide:
+			# The lunge: closes the gap to arm's length.
+			var gap := _flat_to_player().length() - 0.7 * _k()
+			if gap > 0.0:
+				_place(position + _forward() * minf(gap, grab_lunge_speed * rate * delta))
 		_place_mark()
 		if t >= hit:
 			_hit_done = true
@@ -642,7 +750,7 @@ func _update_grab(delta: float) -> void:
 	elif t >= float(_grab.end):
 		# Closed on thin air: he is left open for a moment.
 		_set_power(1.7 if enraged else 1.25)
-		_cool = attack_cooldown + 0.4
+		_cool = attack_cooldown / _rate() + 0.4
 		_enter(State.RECOVER)
 
 ## Point in his right hand the player hangs from.
@@ -661,7 +769,8 @@ func _take_hold() -> void:
 	player.set("velocity", Vector3.ZERO)
 	PlayerHealth._invuln_until_msec = Time.get_ticks_msec() + int((grab_hold_duration + 6.0) * 1000.0) # nothing else joins in
 	_spot_from = player.global_position
-	_spot = global_position + global_transform.basis.orthonormalized() * Vector3(-0.3, 0.0, 0.72) * _k()
+	var spot: Vector2 = _grab.get("spot", Vector2(-0.3, 0.72))
+	_spot = global_position + global_transform.basis.orthonormalized() * Vector3(spot.x, 0.0, spot.y) * _k()
 	_spot.y = global_position.y
 	if player_nav != null:
 		var free := player_nav.nearest_free(_spot)
@@ -691,6 +800,7 @@ func _update_hold(delta: float) -> void:
 	if _t >= total:
 		_grab = _pick(GRAB_SLAM)
 		_hit_done = false
+		_bashed = false
 		_enter(State.SLAM)
 		_play(_grab.clip, 1.0, 0.2)
 		_anim.seek(float(_grab.from), false)
@@ -703,13 +813,19 @@ func _update_slam(delta: float) -> void:
 	_anim.speed_scale = 1.0
 	_slam_pose.call_deferred(delta)
 	if not _hit_done:
+		if _grab.has("bash") and not _bashed and t >= float(_grab.bash):
+			# First smack into the road in front of him; the damage comes with the big slam.
+			_bashed = true
+			_sfx("step")
+			_dust(_palm_pos(), 22, 0.7 * _k())
+			impact.emit(0.14, 0.3)
 		if t >= hit:
 			_hit_done = true
 			_rig.position.y = 0.0
 			_ground_slam()
 	elif t >= float(_grab.end):
 		_rig.position.y = 0.0
-		_cool = maxf(attack_cooldown, 0.0) + 0.9
+		_cool = maxf(attack_cooldown, 0.0) / _rate() + 0.9
 		_enter(State.RECOVER)
 
 ## Runs after the animation has been applied, so the body never trails behind the hands on the way down.
@@ -996,6 +1112,42 @@ func _sparks(pos: Vector3, n: int) -> void:
 	q.size = Vector2(0.07, 0.07)
 	_puff(pos, n, Color(0.5, 2.2, 2.6), 1.0, 5.0, 0.3, 0.5, -6.0, q, true)
 
+## Half health: steam boils off his back and shoulders and crystal sparks stream up from him for the rest of the fight.
+func _start_rage_fx() -> void:
+	if not _rage_fx.is_empty():
+		return
+	var smoke := _card(load("res://assets/lost_city/tex/smoke.png"), false)
+	smoke.size = Vector2(1.1, 1.1) * _k() * 0.5
+	var spark := _card(null, true)
+	spark.size = Vector2(0.06, 0.06) * _k() * 0.6
+	for row: Array in [[smoke, 26, 1.9, Color(0.62, 0.7, 0.68, 0.38), 1.2, 0.35], [spark, 40, 1.1, Color(0.6, 2.4, 2.8), 2.4, 0.5]]:
+		var p := CPUParticles3D.new()
+		p.amount = int(row[1])
+		p.lifetime = float(row[2])
+		p.local_coords = false
+		p.mesh = row[0]
+		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		p.emission_box_extents = Vector3(0.32, 0.2, 0.22) * _k()
+		p.direction = Vector3.UP
+		p.spread = 20.0
+		p.initial_velocity_min = float(row[4]) * 0.5
+		p.initial_velocity_max = float(row[4])
+		p.gravity = Vector3(0.0, float(row[5]), 0.0)
+		p.angle_max = 360.0
+		p.scale_amount_min = 0.6
+		p.scale_amount_max = 1.3
+		var g := Gradient.new()
+		var c: Color = row[3]
+		g.colors = PackedColorArray([Color(c.r, c.g, c.b, 0.0), c, Color(c.r, c.g, c.b, 0.0)])
+		g.offsets = PackedFloat32Array([0.0, 0.2, 1.0])
+		p.color_ramp = g
+		p.position = Vector3(0.0, 0.82 * BASE_HEIGHT * _k(), -0.08 * _k())
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_rig.add_child(p)
+		p.emitting = true
+		_rage_fx.append(p)
+	_glow.omni_range = 5.4 * boss_scale
+
 func _tone(f0: float, f1: float, dur: float, noise: float, rasp: float) -> AudioStreamWAV:
 	var rate := 22050
 	var n := int(rate * dur)
@@ -1072,6 +1224,8 @@ func _die() -> void:
 	if nav != null:
 		position = nav.nearest_free(position)
 		position.y = nav.ground(position)
+	for p in _rage_fx:
+		p.emitting = false
 	_play("dying", 1.0, 0.2)
 	_sfx("roar")
 	_set_power(0.12)

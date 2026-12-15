@@ -1,12 +1,17 @@
 extends Node3D
 ## UNDEAD DEMON: hidden boss of the Undead Asylum (asylum_car_1), met only on a return visit after the asylum has been cleared.
 ## The courtyard floor gives way under Space Nomad (asylum_demon_event.gd); the demon then drops through the broken vault into the
-## canal below, lands on the fallen slabs with a shockwave, roars, and fights with three telegraphed attacks:
-##   GREATAXE CLEAVE  the axe rises high and blazes, then chops down onto the marked circle; a ring of stone and grit runs out
-##                    over the floor                                                              -> step out, then jump or roll the ring
-##   WINGED LUNGE     wings spread, a lane is marked and locks, then he hurls himself down it on beating wings -> sprint or roll aside
-##   SWEEP / ROAR     up close: a wide flat sweep of the axe over the marked wedge, or, when Space Nomad keeps hacking at him, a
-##                    roar that blasts everything near him away                                  -> back off, don't stand and spam
+## canal below, lands on the fallen slabs with a shockwave, roars, and fights with attacks read from his body alone (no floor
+## markers unless show_attack_indicators is on). He keeps turning to track Space Nomad (tracking_turn_rate) right up to the moment
+## each attack commits:
+##   GREATAXE CLEAVE  the axe rises high and blazes, then chops down in front of him; a ring of stone and grit runs out over
+##                    the floor                                                                   -> step out, then jump or roll the ring
+##   WINGED LUNGE     wings spread with a battle cry, then he hurls himself at Space Nomad on beating wings -> sprint or roll aside
+##   SWEEP / ROAR     up close: a wide flat sweep of the axe, or, when Space Nomad keeps hacking at him, a roar that blasts
+##                    everything near him away                                                    -> back off, don't stand and spam
+##   SKY DIVE         once, at dive_hp_threshold of his HP: he leaps and beats his way up out of the shaft for sky_duration
+##                    seconds (out of reach), tracks Space Nomad from above, then dives down onto them and slams the floor:
+##                    dive_slam_damage to anyone on the ground at impact, nothing to someone in the air -> jump as he lands
 ## Contract like the other bosses: joins "blade_target" (alive / get_hit_center() / take_hit()), emits defeated and hp_changed; the
 ## car pushes the tunables in before add_child and deals the damage sent with hit_player. The *_boss.gd name makes RunManager show
 ## CONDUCTOR SLAIN when he dies.
@@ -20,8 +25,10 @@ signal hp_changed(hp: float, max_hp: float)
 signal attack_started(attack_name: String)
 signal landed
 signal shake(strength: float)
+## The sky-dive slam: a flat amount (dive_slam_damage), not scaled by elements.
+signal slam_hit_player(source: Node3D, damage: float)
 
-enum State { WAITING, DROP, LAND, ROAR, CHASE, CLEAVE, LUNGE_WINDUP, LUNGE, SWEEP, BLAST, RECOVER, DEAD }
+enum State { WAITING, DROP, LAND, ROAR, CHASE, CLEAVE, LUNGE_WINDUP, LUNGE, SWEEP, BLAST, RECOVER, DEAD, SKY_LAUNCH, SKY_HOLD, SKY_DIVE, SKY_LAND }
 
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
 const Kit := preload("res://scripts/pirate_kit.gd")
@@ -65,6 +72,10 @@ const RECOVER_TIME := 0.95
 ## Blade hits landed within SPAM_WINDOW seconds that make him answer with the roar.
 const SPAM_HITS := 5
 const SPAM_WINDOW := 3.0
+const SKY_WINDUP := 0.75     # battle cry and wing beats before he leaves the floor
+const SKY_LEAP_FROM := 0.45  # "land" clip: the crouch and leap, up to LAND_AIR (arms up, airborne)
+const SKY_RISE_TIME := 2.2   # from the floor up out of the shaft
+const SKY_CIRCLE := 2.2      # radius of his slow circling high above the shaft
 
 var player: Node3D
 var enemy_element: String = "Fire"
@@ -86,8 +97,47 @@ var sweep_windup: float = 0.75
 var bounds: Rect2 = Rect2(-8.0, -19.0, 16.0, 30.0)
 var floor_y: float = 0.0
 var obstacles: Array = []
+## Degrees per second he turns to keep facing Space Nomad while closing in and during every wind-up, right up until it commits.
+var tracking_turn_rate: float = 180.0
+## Draw the old floor markers (circle / wedge / lane) where an attack will land. Off: read his pose, wings, axe and voice.
+var show_attack_indicators: bool = false
+## Totems dropped on his defeat (read by the Relics autoload, relics_live.gd).
+var relic_drop_count: int = 1
+## Use better clips when the clip library has them (a "fly"/"hover"/"dive" clip baked into demon_clips.res); otherwise the
+## built-in fallbacks (battle cry, the leap and fall of the "land" clip).
+var auto_bind_best_available_animations: bool = true
+## --- SKY DIVE (once per fight) ---
+## Fraction of max HP at or below which he takes to the sky.
+var dive_hp_threshold: float = 0.5
+## Seconds from leaving the floor until the dive commits.
+var sky_duration: float = 10.0
+## Flat damage of the dive slam to Space Nomad when they are on the ground at impact.
+var dive_slam_damage: float = 50.0
+## Damage share when Space Nomad is airborne (jumping) at impact: 0 = a well-timed jump takes nothing.
+var dive_airborne_damage_scale: float = 0.0
+## Reach of the slam (metres, scaled by his size). 0 = the whole canal floor: only a jump (or a roll's i-frames) beats it.
+var dive_slam_radius: float = 0.0
+## Space Nomad counts as airborne when off the floor and at least this high above it.
+var dive_jump_clear_height: float = 0.2
+## Seconds at the end of the sky time he spends lining up over Space Nomad before diving.
+var dive_track_time: float = 0.8
+## Dive speed (metres per second).
+var dive_speed: float = 24.0
+## Car-space x/z of the shaft he leaves and comes back through, and the height just under the broken courtyard floor.
+var sky_hole: Rect2 = Rect2(-4.0, -6.0, 8.0, 12.0)
+var sky_ceiling_y: float = -0.5
+## How high above the courtyard floor he circles while in the sky.
+var sky_height: float = 14.0
 
 var state: int = State.WAITING
+var _sky_pending: bool = false
+var _sky_done: bool = false
+var _sky_t: float = 0.0
+var _sky_from := Vector3.ZERO
+var _sky_path: Array[Vector3] = []
+var _sky_beat: float = 0.0
+var _clip_fly: String = ""
+var _clip_dive: String = ""
 var attack_name: String = ""
 
 var _t: float = 0.0
@@ -202,7 +252,27 @@ func _build_model() -> void:
 	_spines()
 	_tail_build()
 	_shackles()
+	_bind_clips()
 	_play("idle")
+
+## auto_bind_best_available_animations: look for flight clips in the library (by name) and use them for the sky dive;
+## the fallbacks are the battle cry and the leap / fall of the "land" clip, which every library build has.
+func _bind_clips() -> void:
+	_clip_fly = ""
+	_clip_dive = ""
+	if not auto_bind_best_available_animations:
+		return
+	var names: Array[String] = []
+	for n in _anim.get_animation_list():
+		names.append(String(n).to_lower())
+	for want: String in ["fly", "flying", "hover", "fly_idle", "flap"]:
+		if names.has(want):
+			_clip_fly = want
+			break
+	for want: String in ["dive", "fly_dive", "swoop", "dive_attack"]:
+		if names.has(want):
+			_clip_dive = want
+			break
 
 ## Transform from a node of the character into rig space (metres, rest pose).
 func _rig_xf(n: Node3D) -> Transform3D:
@@ -717,7 +787,19 @@ func _process(delta: float) -> void:
 		return
 	_t += delta
 	_pause -= delta
+	if _sky_pending and (state == State.CHASE or state == State.RECOVER):
+		_start_sky()
 	match state:
+		State.SKY_LAUNCH:
+			_update_sky_launch(delta)
+		State.SKY_HOLD:
+			_update_sky_hold(delta)
+		State.SKY_DIVE:
+			_update_sky_dive(delta)
+		State.SKY_LAND:
+			_flap_amp = maxf(_flap_amp - delta, 0.0)
+			if _clip_t() >= LAND_END:
+				_recover()
 		State.DROP:
 			_update_drop(delta)
 		State.LAND:
@@ -759,14 +841,14 @@ func _update_chase(delta: float) -> void:
 		return
 	if dist < 2.2 * _k():
 		_keep("idle", 1.2)
-		_face(to, delta, 120.0)
+		_face(to, delta, maxf(120.0, tracking_turn_rate))
 		return
 	var running := dist > 11.0
 	var speed := move_speed * (1.8 if running else 1.0)
 	var dir := _steer(to)
 	if _pause <= 0.0:
 		dir = to.normalized()
-	_face(dir, delta, 150.0)
+	_face(dir, delta, maxf(150.0, tracking_turn_rate))
 	position = _on_floor(position + dir * speed * delta)
 	_keep("run" if running else "walk", clampf(speed / ((RUN_REF if running else WALK_REF) * _k()), 0.45, 2.2))
 
@@ -838,7 +920,7 @@ func _show_circle(at: Vector3, radius: float, half_deg: float) -> void:
 	_mark.global_rotation = Vector3(0.0, global_rotation.y, 0.0)
 	_mark.scale = Vector3(radius, 1.0, radius)
 	_mark.global_position = Vector3(at.x, global_position.y + 0.06, at.z) if at != position else Vector3(global_position.x, global_position.y + 0.06, global_position.z)
-	_mark.visible = true
+	_mark.visible = show_attack_indicators
 
 func _fill(v: float) -> void:
 	_mark_mat.set_shader_parameter("fill", clampf(v, 0.0, 1.0))
@@ -857,7 +939,7 @@ func _update_cleave(delta: float) -> void:
 		return
 	_fill(_t / (cleave_windup + (CLEAVE_HIT - CLEAVE_TOP)))
 	if t < CLEAVE_TOP * 0.85:
-		_face(_flat_to_player(), delta, 100.0)
+		_face(_flat_to_player(), delta, tracking_turn_rate)
 	var at := _cleave_point()
 	_mark.global_rotation = Vector3(0.0, global_rotation.y, 0.0)
 	_mark.global_position = _local_to_world(Vector3(at.x, position.y, at.z)) + Vector3(0, 0.06, 0)
@@ -938,14 +1020,14 @@ func _aim_lunge() -> void:
 	_mark.global_rotation = Vector3(0.0, yaw_w, 0.0)
 	_mark.scale = Vector3(LUNGE_HALF_WIDTH * _k(), 1.0, length * 0.5)
 	_mark.global_position = _local_to_world(Vector3(mid.x, floor_y, mid.z)) + Vector3(0, 0.06, 0)
-	_mark.visible = true
+	_mark.visible = show_attack_indicators
 
 func _update_lunge_windup(delta: float) -> void:
 	_fill(_t / lunge_windup)
 	shake.emit(0.15)
 	_flap_amp = 0.35
-	if _t < lunge_windup * 0.6:
-		_face(_flat_to_player(), delta, 200.0)
+	if _t < lunge_windup * 0.8: # tracks almost to the moment he commits
+		_face(_flat_to_player(), delta, maxf(200.0, tracking_turn_rate))
 		_aim_lunge()
 	else:
 		_face(_lunge_dir, delta, 300.0)
@@ -988,7 +1070,7 @@ func _update_sweep(delta: float) -> void:
 		return
 	_fill(_t / (sweep_windup + SWEEP_HIT - SWEEP_BACK))
 	if t < SWEEP_BACK:
-		_face(_flat_to_player(), delta, 110.0)
+		_face(_flat_to_player(), delta, tracking_turn_rate)
 		_mark.global_rotation = Vector3(0.0, global_rotation.y, 0.0)
 		_mark.global_position = Vector3(global_position.x, global_position.y + 0.06, global_position.z)
 	if t >= SWEEP_HIT:
@@ -1030,6 +1112,158 @@ func _update_blast(delta: float) -> void:
 		shake.emit(0.3)
 	if t >= BLAST_END:
 		_recover()
+
+# ---------------------------------------------------------------- SKY DIVE (once, at dive_hp_threshold)
+
+func _hole_clamp(p: Vector3, margin: float) -> Vector3:
+	var r := sky_hole.grow(-margin)
+	return Vector3(clampf(p.x, r.position.x, r.end.x), p.y, clampf(p.z, r.position.y, r.end.y))
+
+func _start_sky() -> void:
+	_sky_pending = false
+	_sky_done = true
+	_mark.visible = false
+	attack_name = "SKY DIVE"
+	_enter(State.SKY_LAUNCH)
+	_sky_t = 0.0
+	_sky_beat = 0.0
+	_play("battlecry", 0.2, 0.2)
+	_say("roar", 6.0)
+	_glow_to = 1.0
+	_spread_to = 1.0
+	_sky_from = position
+	# Up through the broken vault: glide in under the shaft, then straight up out of it.
+	var under := _hole_clamp(position, 1.2 * _k())
+	under.y = sky_ceiling_y - 1.2 * _k()
+	_sky_path = [under, Vector3(sky_hole.get_center().x, sky_ceiling_y + sky_height, sky_hole.get_center().y)]
+	attack_started.emit("SKY DIVE")
+
+func _update_sky_launch(delta: float) -> void:
+	if _t < SKY_WINDUP:
+		_face(_flat_to_player(), delta, tracking_turn_rate)
+		_flap_amp = lerpf(0.2, 0.75, _t / SKY_WINDUP)
+		if _tick(delta, 3.0):
+			_impact("whoosh")
+			_dust(Vector3(position.x, floor_y, position.z), 30, 1.6 * _k(), 3.0)
+			shake.emit(0.25)
+		return
+	if _sky_t == 0.0: # leaves the floor
+		if _clip_fly != "":
+			_play(_clip_fly, 0.0, 0.2)
+		else:
+			_play("land", SKY_LEAP_FROM, 0.15)
+		_dust(Vector3(position.x, floor_y, position.z), 120, 2.2 * _k(), 7.0)
+		_rocks(Vector3(position.x, floor_y, position.z), 18, 6.0)
+		_impact("slam")
+		shake.emit(0.7)
+	_sky_t += delta
+	if _clip_fly == "" and _clip_t() >= LAND_AIR:
+		_anim.speed_scale = 0.0 # arms up, airborne: held while he flies
+	_flap_amp = 0.75
+	_wingbeat(delta)
+	var u := clampf(_sky_t / SKY_RISE_TIME, 0.0, 1.0)
+	var a := _sky_path[0]
+	var b := _sky_path[1]
+	if u < 0.45: # glide in under the shaft
+		position = _sky_from.lerp(a, smoothstep(0.0, 1.0, u / 0.45))
+	else: # and up out of it
+		position = a.lerp(b, smoothstep(0.0, 1.0, (u - 0.45) / 0.55))
+	_face(_flat_to_player(), delta, tracking_turn_rate)
+	if u >= 1.0:
+		_enter(State.SKY_HOLD)
+
+## High above the shaft: circles slowly on beating wings, roaring now and then; grit and dust sift down the shaft.
+func _update_sky_hold(delta: float) -> void:
+	_sky_t += delta
+	_flap_amp = 0.6
+	_wingbeat(delta)
+	var c := Vector3(sky_hole.get_center().x, sky_ceiling_y + sky_height, sky_hole.get_center().y)
+	var left := sky_duration - _sky_t
+	if left > dive_track_time:
+		var ang := _time * 0.7
+		var want := c + Vector3(cos(ang), 0.15 * sin(_time * 1.9), sin(ang)) * SKY_CIRCLE * _k()
+		position = position.lerp(want, clampf(2.0 * delta, 0.0, 1.0))
+		_face(_flat_to_player(), delta, tracking_turn_rate * 0.6)
+		if _tick(delta, 0.4):
+			_say("growl", -2.0)
+			shake.emit(0.2)
+			_dust(_hole_clamp(Vector3(player.global_position.x if _player_ok() else c.x, floor_y, player.global_position.z if _player_ok() else c.z), 0.5), 24, 1.4, 1.2)
+		return
+	# Lining up: over Space Nomad (as far as the shaft allows), facing them, until the dive commits.
+	var over := _hole_clamp(player.global_position if _player_ok() else c, 1.0 * _k())
+	over.y = c.y - 2.0 * _k()
+	position = position.lerp(over, clampf(5.0 * delta, 0.0, 1.0))
+	_face(_flat_to_player(), delta, maxf(tracking_turn_rate, 240.0))
+	_spread_to = 1.0
+	if left <= 0.0:
+		_start_dive()
+
+func _start_dive() -> void:
+	var target := _on_floor(player.global_position if _player_ok() else Vector3(sky_hole.get_center().x, floor_y, sky_hole.get_center().y))
+	var entry := _hole_clamp(target, 1.2 * _k())
+	entry.y = sky_ceiling_y - 1.0 * _k()
+	_sky_path = [position, entry, target]
+	var length := position.distance_to(entry) + entry.distance_to(target)
+	_enter(State.SKY_DIVE)
+	_sky_t = 0.0
+	_say("roar", 8.0)
+	_impact("whoosh")
+	_spread_to = 0.55 # wings half-folded for the dive
+	_flap_amp = 0.2
+	if _clip_dive != "":
+		_play(_clip_dive, 0.0, 0.1)
+		_anim.speed_scale = _anim.current_animation_length / maxf(length / dive_speed, 0.1) if _anim.current_animation_length > 0.0 else 1.0
+	else:
+		_play("land", LAND_AIR, 0.1)
+		_anim.speed_scale = (LAND_TOUCH - LAND_AIR) / maxf(length / dive_speed, 0.1)
+
+func _update_sky_dive(delta: float) -> void:
+	var step := dive_speed * delta
+	while step > 0.0 and _sky_path.size() > 1:
+		var to := _sky_path[1] - position
+		if to.length() <= step:
+			position = _sky_path[1]
+			step -= to.length()
+			_sky_path.remove_at(0)
+		else:
+			position += to.normalized() * step
+			step = 0.0
+	var flat := _sky_path[-1] - position
+	flat.y = 0.0
+	_face(flat, delta, 360.0)
+	if _tick(delta, 8.0):
+		_impact("whoosh")
+	if _sky_path.size() <= 1:
+		_dive_impact()
+
+func _dive_impact() -> void:
+	position.y = floor_y
+	_anim.speed_scale = 1.0
+	if _clip_dive != "":
+		_play("land", LAND_TOUCH, 0.1)
+	_impact("slam")
+	_say("roar", 6.0)
+	shake.emit(1.0)
+	_dust(position, 180, 3.0 * _k(), 8.5)
+	_rocks(position, 50, 10.0)
+	_sfx_accent("debris", position, 8.0)
+	_start_wave(position, false) # the shockwave itself; the damage is the slam below
+	if _player_ok():
+		var cb := player as CharacterBody3D
+		var airborne := cb != null and not cb.is_on_floor() and player.global_position.y > floor_y + dive_jump_clear_height
+		var in_reach := dive_slam_radius <= 0.0 or _flat_to_player().length() <= dive_slam_radius * _k()
+		var dmg := dive_slam_damage * (dive_airborne_damage_scale if airborne else 1.0)
+		if in_reach and dmg > 0.0:
+			slam_hit_player.emit(self, dmg)
+	_spread_to = 1.0
+	_flap_amp = 0.3
+	_enter(State.SKY_LAND)
+
+func _wingbeat(delta: float) -> void:
+	_sky_beat += delta
+	if _sky_beat >= 0.7:
+		_sky_beat = 0.0
+		_impact("whoosh")
 
 # ---------------------------------------------------------------- effects
 
@@ -1200,7 +1434,11 @@ func get_hit_center() -> Vector3:
 func take_hit(dmg: float) -> void:
 	if not alive or state == State.DROP or state == State.LAND or state == State.WAITING:
 		return
+	if state == State.SKY_LAUNCH and _t >= SKY_WINDUP or state == State.SKY_HOLD or state == State.SKY_DIVE:
+		return # out of reach
 	hp = maxf(hp - dmg, 0.0)
+	if not _sky_done and hp > 0.0 and hp <= max_hp * dive_hp_threshold:
+		_sky_pending = true
 	hp_changed.emit(hp, max_hp)
 	_recent_hits.append(_time)
 	var p := _particles(18, 0.6, Color(2.2, 0.8, 0.3, 1.0), 0.1)

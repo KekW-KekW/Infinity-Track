@@ -44,15 +44,33 @@ const EXTRA_ZOMBIES := [
 ## Hit points of a normal zombie (runners 0.6x, brutes 4x).
 @export var lost_city_zombie_hp: float = 3.0
 @export_group("Mutant Boss")
-@export var mutant_boss_hp: float = 45.0
+## The Mutant's hit points.
+@export var mutant_boss_max_hp: float = 45.0
 ## Size compared with a normal zombie (1.75 m): 2.2 = just under 4 m tall.
 @export_range(1.0, 4.0, 0.05) var mutant_boss_scale: float = 2.2
 ## Walking speed in m/s; he runs at twice this.
-@export var mutant_boss_speed: float = 2.6
-## Seconds between his attacks (shorter once he is below half health).
+@export var mutant_base_speed: float = 2.6
+## Seconds between his attacks (divided by the speed boost below half health).
 @export var mutant_attack_cooldown: float = 1.4
-## Data Chips that burst out of him when he falls.
-@export_range(0, 100) var mutant_boss_chip_reward: int = 25
+## Share of his HP at which he flexes, roars and speeds up (0.5 = half health).
+@export_range(0.05, 0.95, 0.05) var mutant_half_hp_threshold: float = 0.5
+## How much faster everything he does gets below that: walk, turning, wind-ups, blows, cooldowns.
+@export_range(1.0, 2.5, 0.05) var mutant_low_hp_speed_multiplier: float = 1.35
+## Degrees per second he turns to keep facing Space Nomad during a wind-up (until 0.1 s before the blow lands).
+@export_range(30.0, 720.0, 5.0) var mutant_tracking_turn_rate: float = 260.0
+## Seconds before each blow lands that he stops tracking (and a Skyfall stops steering its landing).
+@export_range(0.0, 0.5, 0.01) var mutant_track_lock_lead: float = 0.1
+## Metres the Stomp shockwave ring runs out to. Roll or jump it as it passes.
+@export_range(3.0, 30.0, 0.5) var stomp_shockwave_radius: float = 11.5
+## Debug: show the old floor wedges / landing circles before his attacks. Off = no destination indicators.
+@export var show_attack_destination_indicators: bool = false
+## Use the best clips in his library (Grab And Slam, Hard Floor Stomp, Overhead Smash); off = the older stand-in clips.
+@export var auto_bind_best_available_animations: bool = true
+## Boss totems he drops when he falls.
+@export_range(0, 5) var mutant_boss_relic_drop_count: int = 1
+## Data Chips that burst out of him when he falls (random between min and max).
+@export_range(0, 200) var mutant_boss_chip_reward_min: int = 22
+@export_range(0, 200) var mutant_boss_chip_reward_max: int = 30
 @export_subgroup("Grab & Ground Slam")
 ## How close (in metres) the player has to be for him to grab them.
 @export_range(1.5, 8.0, 0.1) var mutant_grab_range: float = 3.4
@@ -62,6 +80,14 @@ const EXTRA_ZOMBIES := [
 @export_range(0.0, 200.0, 1.0) var mutant_slam_damage: float = 30.0
 ## Seconds before he may try another grab, whether it caught anyone or not.
 @export_range(2.0, 60.0, 0.5) var mutant_slam_cooldown: float = 9.0
+
+@export_group("Collision")
+## Floor props this small or smaller (metres, about the length of the player's foot) get no collision, so the player's flat-bottomed
+## collider cannot snag on them: anything standing on the road or pavement whose top is at most this high, or whose footprint is at
+## most this wide. They are still drawn, and zombies stop walking round them. Raise it to walk through bigger clutter (0.4 adds the
+## lamp posts and dead trees, 0.65 the barrels and the low rubble heaps); walls, wrecks and barriers stay solid at any setting.
+## 0 = keep every collision.
+@export_range(0.0, 1.0, 0.01) var small_prop_no_collision_size: float = 0.3
 
 @export_group("Performance")
 ## 3D resolution in this car (1.0 = full screen resolution). Below 1 the 3D view is drawn smaller and sharpened back up with AMD FSR, so
@@ -210,9 +236,36 @@ func _build_world() -> void:
 	for f: Dictionary in bld.fires:
 		_add_fire(f.pos, f.size, f.smoke)
 	_add_trees()
+	_drop_small_floor_solids()
 	_build_collision()
 	_add_probes()
 	_add_ink()
+
+## Takes the collision off floor props no bigger than small_prop_no_collision_size (see the export). Only the collision box goes:
+## the props are drawn from separate meshes, and the zombies' path grid is cut from the same list, so they stop avoiding them too.
+func _drop_small_floor_solids() -> void:
+	if small_prop_no_collision_size <= 0.0:
+		return
+	var kept: Array[Dictionary] = []
+	for s: Dictionary in _solids:
+		if not _is_small_floor_prop(s):
+			kept.append(s)
+	_solids = kept
+
+func _is_small_floor_prop(s: Dictionary) -> bool:
+	var xf: Transform3D = s.xf
+	var size: Vector3 = s.size
+	var half_h := (absf(xf.basis.x.y) * size.x + absf(xf.basis.y.y) * size.y + absf(xf.basis.z.y) * size.z) * 0.5
+	var floor_y := Builder.ground_y(xf.origin.x, xf.origin.z)
+	var bottom := xf.origin.y - half_h
+	var limit := small_prop_no_collision_size / lost_city_scale
+	# Ground, pavement and kerb slopes reach a metre below the floor; car roofs and other raised boxes start above it. Neither is a
+	# floor prop. (Props on the pavement may start at road level, a kerb's height lower.)
+	if bottom < floor_y - 0.3 or bottom > floor_y + limit:
+		return false
+	var low := xf.origin.y + half_h - floor_y <= limit + 0.001
+	var narrow := maxf(size.x, size.z) <= limit + 0.001
+	return low or narrow
 
 func _build_collision() -> void:
 	var body := StaticBody3D.new()
@@ -506,10 +559,18 @@ func _spawn_boss() -> void:
 	boss.set("player", player)
 	boss.set("nav", nav)
 	boss.set("enemy_element", car_element)
-	boss.set("max_hp", mutant_boss_hp)
+	boss.set("max_hp", mutant_boss_max_hp)
 	boss.set("boss_scale", mutant_boss_scale)
-	boss.set("move_speed", mutant_boss_speed)
+	boss.set("move_speed", mutant_base_speed)
 	boss.set("attack_cooldown", mutant_attack_cooldown)
+	boss.set("half_hp_threshold", mutant_half_hp_threshold)
+	boss.set("low_hp_speed_multiplier", mutant_low_hp_speed_multiplier)
+	boss.set("tracking_turn_rate", mutant_tracking_turn_rate)
+	boss.set("track_lock_lead", mutant_track_lock_lead)
+	boss.set("stomp_shockwave_radius", stomp_shockwave_radius)
+	boss.set("show_attack_destination_indicators", show_attack_destination_indicators)
+	boss.set("auto_bind_best_available_animations", auto_bind_best_available_animations)
+	boss.set("relic_drop_count", mutant_boss_relic_drop_count)
 	boss.set("grab_range", mutant_grab_range)
 	boss.set("grab_hold_duration", mutant_grab_hold_duration)
 	boss.set("slam_cooldown", mutant_slam_cooldown)
@@ -526,6 +587,7 @@ func _spawn_boss() -> void:
 	boss.connect("woke_up", _on_boss_woke)
 	boss.connect("grabbed", _on_boss_grabbed)
 	boss.connect("slammed", _on_boss_slammed)
+	boss.connect("impact", _on_boss_impact)
 
 ## Once the street is down to the last few, they and the Mutant stop waiting to be found.
 func _on_enemy_defeated(e: Node3D) -> void:
@@ -572,9 +634,16 @@ func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 	var away := player.global_position - boss.global_position
 	away.y = 0.0
 	if away.length_squared() > 0.0001:
-		player.velocity += away.normalized() * 8.0
+		var kb := 8.0
+		if boss.get("last_hit_knockback") != null:
+			kb = float(boss.get("last_hit_knockback"))
+		player.velocity += away.normalized() * kb
 	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
 		player.call("play_action_clip", &"hit_chest", 1.0)
+
+## Landings, stomps and smashes jolt the camera.
+func _on_boss_impact(strength: float, seconds: float) -> void:
+	_shake(strength, seconds)
 
 func _on_boss_grabbed(_src: Node3D) -> void:
 	_set_prompt("GRABBED")
@@ -607,7 +676,8 @@ func _on_boss_defeated(b: Node3D) -> void:
 	mobs_defeated += 1
 	_show_banner("THE MUTANT IS DOWN")
 	_set_prompt("" if _mobs_left() == 0 else "CLEAR THE STREET TO OPEN THE GATE")
-	_spawn_chip_burst(b.global_position + Vector3(0.0, 1.2, 0.0), maxi(mutant_boss_chip_reward, 0))
+	var lo := maxi(mini(mutant_boss_chip_reward_min, mutant_boss_chip_reward_max), 0)
+	_spawn_chip_burst(b.global_position + Vector3(0.0, 1.2, 0.0), randi_range(lo, maxi(mutant_boss_chip_reward_max, lo)))
 	var tw := create_tween()
 	tw.tween_interval(0.8)
 	tw.tween_property(boss_bar, "modulate:a", 0.0, 0.6)
@@ -627,7 +697,7 @@ func _build_boss_bar() -> void:
 	boss_bar.modulate.a = 0.0
 	hud.add_child(boss_bar)
 	var title := Label.new()
-	title.text = "MUTANT ZOMBIE"
+	title.text = "THE MUTANT"
 	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	title.offset_bottom = 34.0
 	_style_label(title, 28, Color(0.55, 1.0, 1.0), Color(0.03, 0.1, 0.12))

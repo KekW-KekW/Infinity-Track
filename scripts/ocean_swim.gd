@@ -3,6 +3,7 @@ extends Node
 const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
 const CheatState := preload("res://scripts/cheats.gd")
+const StimPacks := preload("res://scripts/stim_packs.gd")
 ## Swimming controller for flooded cars (ocean_car_1). Drop it next to the Player node.
 ## It reuses player.gd for WASD + mouse look + weapon + animations, and adds the vertical axis:
 ##   Space = ascend, Ctrl = descend, W/S also follow the camera pitch (look down + W = dive).
@@ -77,7 +78,7 @@ func _physics_process(delta: float) -> void:
 
 	var moving := fwd != 0.0 or vert != 0.0 or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_LEFT) or Input.is_physical_key_pressed(KEY_RIGHT)
 	# OVER CHARGE: swimming drains slowly, Left Shift boosts (faster, drains faster).
-	var boost := moving and Input.is_physical_key_pressed(KEY_SHIFT) and PlayerOvercharge.can_boost()
+	var boost := moving and Input.is_physical_key_pressed(KEY_SHIFT) and PlayerOvercharge.can_boost() and not StimPacks.blocks_sprint()
 	if boost: # plain swimming is free so Over Charge can regenerate; only the Shift boost drains
 		PlayerOvercharge.drain(PlayerOvercharge.sprint_drain_rate * delta)
 	var speed := swim_speed * (PlayerOvercharge.sprint_speed_multiplier if boost else 1.0)

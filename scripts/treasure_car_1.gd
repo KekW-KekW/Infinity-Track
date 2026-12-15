@@ -37,6 +37,10 @@ const DAIS_FOOT_R := 3.0
 const PEDESTAL_TOP := 0.48
 const DAIS_Z := -9.0
 
+@export_group("Helper Text")
+## Objective / hint lines at the bottom of the screen. Off = hidden; only prompts marked necessary (_set_key_prompt)
+## still show. The ATTACK HINTS cheat also turns them back on.
+@export var show_helper_prompts: bool = false
 @export_group("Vault Car")
 ## Size of the whole vault hall (walls, vaulted ceiling, mezzanines, vault door, turrets). 1.0 = reference layout.
 ## The dais/cache (treasure_room_scale), the mini lockers and the player keep their own size.
@@ -817,7 +821,7 @@ func _update_counter() -> void:
 			counter_label.text = "EXIT UNLOCKED | %s" % lk
 			counter_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.5))
 		else:
-			counter_label.text = "EXIT LOCKED // OPEN THE VAULT CACHE | THREATS %d | %s" % [_threats_left(), lk]
+			counter_label.text = ("EXIT LOCKED // OPEN THE VAULT CACHE | THREATS %d | %s" if _helpers_on() else "EXIT LOCKED | THREATS %d | %s") % [_threats_left(), lk]
 	if exit_sub_label != null:
 		exit_sub_label.text = "LEAVE THE VAULT" if not exit_locked else "LOCKED // OPEN THE VAULT CACHE"
 
@@ -871,9 +875,17 @@ func _build_hud() -> void:
 	complete_label.text = "AREA COMPLETE // LEAVING THE VAULT"
 	complete_label.visible = false
 
+## Helper / objective prompt: hidden unless show_helper_prompts (or the ATTACK HINTS cheat) is on.
 func _set_prompt(text: String) -> void:
+	_set_key_prompt(text if _helpers_on() else "")
+
+## A prompt the player truly needs: always shown.
+func _set_key_prompt(text: String) -> void:
 	if prompt_label != null:
 		prompt_label.text = text
+
+func _helpers_on() -> bool:
+	return show_helper_prompts or preload("res://scripts/cheats.gd").cheat_attack_hints
 
 func _show_banner(text: String) -> void:
 	if banner_label == null:
@@ -944,9 +956,9 @@ func _process(delta: float) -> void:
 		_near_chest = near
 		_near_locker = near_locker
 		if near_locker != null:
-			_set_prompt("PRESS E TO OPEN LOCKER %02d" % int(near_locker.get("locker_number")))
+			_set_key_prompt("PRESS E TO OPEN LOCKER %02d" % int(near_locker.get("locker_number")))
 		elif near >= 0:
-			_set_prompt("PRESS E TO OPEN THE VAULT CACHE")
+			_set_key_prompt("PRESS E TO OPEN THE VAULT CACHE")
 		elif exit_locked:
 			_set_prompt("WALK TO THE VAULT CACHE // MINI LOCKERS PAY DATA CHIPS")
 		else:
@@ -1032,6 +1044,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_slash()
 
 func _try_slash() -> void:
+	if preload("res://scripts/weapon_archetype_combat.gd").intercept(self): # archetype weapons (weapon_archetypes_manager.gd) fight their own way
+		return
 	if player == null or is_exiting:
 		return
 	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):
@@ -1129,6 +1143,11 @@ func _grant_reward(at: Vector3, prefix: String) -> void:
 		var label := _drop_equipment(at)
 		if label != "":
 			got.append(label)
+	var sm := get_node_or_null("/root/ShopManager")
+	if sm != null and sm.has_method("try_bonus_weapon_drop"): # 25% extra weapon from the full drop pool
+		var bonus: Dictionary = sm.call("try_bonus_weapon_drop", self, at + Vector3(0.9, 0.0, 0.0), "chest")
+		if not bonus.is_empty():
+			got.append("%s %s" % [ItemRarity.name_of(int(bonus.get("rarity", 0))).to_upper(), str(bonus.get("name", "WEAPON")).to_upper()])
 	_show_banner("%s+%d DATA CHIPS%s" % [prefix, treasure_payout_chips, "" if got.is_empty() else " // " + " + ".join(got)])
 
 func _drop_equipment(at: Vector3) -> String:

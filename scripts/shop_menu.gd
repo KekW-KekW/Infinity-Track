@@ -1,6 +1,6 @@
 extends CanvasLayer
 ## Merchant shop overlay (opened by shop_manager.gd). Exactly three listings, paid in credits (DataChips):
-##   Health Potion, Random Piece of Armor, Random Elemental Weapon. Prices/stock live on ShopManager.
+##   HP Stim-Pack (was Health Potion), Random Piece of Armor, Random Elemental Weapon. Prices/stock live on ShopManager.
 ## Keys: 1-3 buy, ESC / Close button leave. Unlocks the cursor and dampens the train wobble while open.
 
 signal closed
@@ -102,11 +102,14 @@ func _exit_tree() -> void:
 
 func _refresh() -> void:
 	_credits_label.text = "CREDITS: %d" % DataChips.balance
-	var names := {"potion": "HEALTH POTION", "armor": "RANDOM ARMOR PIECE", "weapon": "RANDOM ELEMENTAL WEAPON"}
+	var names := {"potion": "HP STIM-PACK", "armor": "RANDOM ARMOR PIECE", "weapon": "RANDOM ELEMENTAL WEAPON"}
 	for i in KINDS.size():
 		var k := KINDS[i]
 		var left := int(manager.call("stock_left", k))
-		_buttons[i].text = "[%d]  %s  -  %d CREDITS  (%d LEFT)" % [i + 1, CheatState.display_name(names[k]), int(manager.call("price_of", k)), left] if left > 0 else "[%d]  %s  -  SOLD OUT" % [i + 1, CheatState.display_name(names[k])]
+		var price := int(manager.call("price_of", k))
+		var price_txt := "FREE" if CheatState.free_shop() else "%d CREDITS" % price
+		var left_txt := "UNLIMITED" if CheatState.unlimited_shop() else "%d LEFT" % left
+		_buttons[i].text = "[%d]  %s  -  %s  (%s)" % [i + 1, CheatState.display_name(names[k]), price_txt, left_txt] if left > 0 else "[%d]  %s  -  SOLD OUT" % [i + 1, CheatState.display_name(names[k])]
 		_buttons[i].disabled = left <= 0
 
 func _buy(i: int) -> void:

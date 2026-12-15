@@ -4,10 +4,15 @@ extends Node3D
 ## side aisles behind clustered piers, stained-glass lancets (several smashed, a whiteout blizzard outside), hanging chains,
 ## flickering candelabras, the altar and lectern, the pipe organ, and the stepped dais with the Black Knight's throne.
 ## THE BLACK KNIGHT (knight_boss.gd, tagged Earth) waits seated on the throne with his greatsword planted beside him and rises when
-## Space Nomad comes within black_knight_wake_distance or strikes him. Attacks: Greatsword Overhead Cleave, Dark Shadow Sweep,
-## Lunging Pursuit Strike. Each deals boss_attack_damage_fraction of the player's max health, multiplied by Elements (Earth > Water).
+## Space Nomad comes within black_knight_wake_distance or strikes him. Dec 15 moveset (see knight_boss.gd): Greatsword Overhead
+## Cleave, Shadow-Wave Sweep, Lunging Strike; below weapon_toss_threshold he throws the sword into the dais and fights bare-handed
+## (Haymaker, Knee Rush, Spinning Backfist, Ground-Pound Tremor, Shoulder Tackle); at half_hp_throne_threshold the throne cutscene
+## (letterboxed, player held still) has him reclaim the sword and open with the Sword Dash. He tracks Space Nomad until just before
+## each blow and draws no floor markers. Each hit deals boss_attack_damage_fraction x the move's fraction of the player's max
+## health, multiplied by Elements (Earth > Water), and shoves by the boss's last_hit_knockback.
 ## Weapons strong against Earth deal 1.5x through Elements.blade_hit. Defeating him hides the boss bar, drops
-## knight_boss_chip_reward_min..max Data Chips and opens the EXIT door (north-west corner room, beside the altar).
+## knight_boss_chip_reward_min..max Data Chips, knight_boss_relic_drop_count Black Knight totems (relics_live.gd reads the boss's
+## relic_drop_count) and opens the EXIT door (north-west corner room, beside the altar).
 ## praying_peasant_count peasants (praying_peasant_npc.gd) kneel in the hall: they cower once the fight starts, flinch at his blows
 ## and look up when he falls; they are scenery with collision and never touch the fight, the chips or the EXIT.
 ## Room-entry banner "ENTERING: BLACK KNIGHT HALL" comes from the Elements autoload (registered here at runtime). Boss music:
@@ -28,18 +33,28 @@ const FONT_PATH := "res://fonts/frosty_ui.tres"
 const BANNER_KEY := "knight_car_1"
 const BANNER_TEXT := "ENTERING: BLACK KNIGHT HALL"
 const SLASH_HALF_ANGLE_DEG := 70.0
+## Car exports pushed into knight_boss.gd under the same names.
+const BOSS_MOVESET_VARS := ["knight_tracking_turn_rate", "show_attack_destination_indicators", "auto_bind_best_available_animations",
+	"unarmed_melee_move_count", "weapon_toss_threshold", "half_hp_throne_threshold", "sword_dash_speed", "sword_dash_distance",
+	"sword_dash_damage", "cleave_damage", "sweep_damage", "shadow_wave_damage", "lunge_damage", "hook_damage", "knee_damage",
+	"backfist_damage", "pound_damage", "tremor_damage", "tackle_damage", "heavy_knockback", "tackle_knockback", "lunge_speed",
+	"tackle_distance", "shadow_wave_reach", "tremor_radius", "hit_stop_time", "cutscene_walk_speed", "cutscene_clip_speed"]
 
 enum Phase { THRONE, RISING, FIGHT, CLEARED }
 
+@export_group("Helper Text")
+## Objective / hint lines at the bottom of the screen. Off = hidden; only prompts marked necessary (_set_key_prompt)
+## still show. The ATTACK HINTS cheat also turns them back on.
+@export var show_helper_prompts: bool = false
 @export_group("Black Knight Hall")
 ## Scales the whole cathedral (floor plan and height). The throne is sized to the knight, not to this.
 @export_range(0.6, 1.6, 0.01) var knight_arena_scale: float = 1.0
 ## How many peasants kneel praying in the hall (up to 6 places).
 @export_range(0, 6, 1) var praying_peasant_count: int = 3
 @export_group("Black Knight")
-@export var black_knight_max_hp: float = 40.0
+@export var knight_boss_max_hp: float = 40.0
 ## His standing height in metres (the throne is built to fit).
-@export_range(2.0, 6.0, 0.05) var black_knight_scale: float = 3.4
+@export_range(2.0, 6.0, 0.05) var knight_scale: float = 3.4
 ## Multiplies how fast his attacks come: wind-ups and the pauses between attacks get shorter above 1, longer below.
 @export_range(0.4, 2.5, 0.05) var black_knight_attack_speed: float = 1.0
 ## He rises from the throne when the player comes this close (metres), or as soon as he is struck.
@@ -50,9 +65,49 @@ enum Phase { THRONE, RISING, FIGHT, CLEARED }
 ## Fraction of the player's max health dealt by one boss attack (before the element multiplier).
 @export_range(0.01, 1.0, 0.01) var boss_attack_damage_fraction: float = 0.2
 @export var boss_move_speed: float = 3.0
-@export var boss_charge_time: float = 1.3
-## Multiplies how fast boss attacks wind up (higher = shorter telegraph).
-@export var charge_speed_multiplier: float = 1.5
+@export_group("Black Knight Moveset")
+## Degrees per second he turns to face Space Nomad before each move (he stops 0.1 s before the blow lands).
+@export_range(60.0, 1440.0, 10.0) var knight_tracking_turn_rate: float = 420.0
+## Seconds before the blow at which he stops tracking and commits.
+@export_range(0.0, 0.5, 0.01) var knight_track_lock_lead: float = 0.1
+## Debug only: draw the old floor wedges / lanes before his attacks. Off = no destination or trajectory markers.
+@export var show_attack_destination_indicators: bool = false
+## Use the best clip found for every move (the Dec 15 Mixamo set); off = plain fallback clips.
+@export var auto_bind_best_available_animations: bool = true
+## How many bare-handed moves he uses after throwing the sword (1-5: Haymaker, Knee Rush, Backfist, Ground-Pound, Tackle).
+@export_range(1, 5, 1) var unarmed_melee_move_count: int = 5
+## Health fraction at which he throws his greatsword into the dais and fights bare-handed.
+@export_range(0.5, 1.0, 0.01) var weapon_toss_threshold: float = 0.75
+## Health fraction that triggers the throne cutscene (he reclaims the sword, then opens with the Sword Dash).
+@export_range(0.05, 0.95, 0.01) var half_hp_throne_threshold: float = 0.5
+## Hold Space Nomad still and letterbox the picture during the throne cutscene.
+@export var half_hp_cutscene_locks_player: bool = true
+@export var sword_dash_speed: float = 24.0
+@export var sword_dash_distance: float = 15.0
+## Damage fraction of the Sword Dash (x boss_attack_damage_fraction of max health).
+@export var sword_dash_damage: float = 1.2
+@export var cleave_damage: float = 1.25
+@export var sweep_damage: float = 0.9
+@export var shadow_wave_damage: float = 0.6
+@export var lunge_damage: float = 1.1
+@export var hook_damage: float = 0.95
+@export var knee_damage: float = 0.8
+@export var backfist_damage: float = 0.75
+@export var pound_damage: float = 1.0
+@export var tremor_damage: float = 0.55
+@export var tackle_damage: float = 0.85
+## Knockback speed of his heavy hits and of the Shoulder Tackle shove.
+@export var heavy_knockback: float = 12.0
+@export var tackle_knockback: float = 18.0
+@export var lunge_speed: float = 18.0
+@export var tackle_distance: float = 9.0
+@export var shadow_wave_reach: float = 14.0
+@export var tremor_radius: float = 6.5
+## Freeze-frame on each of his impacts (seconds).
+@export_range(0.0, 0.3, 0.01) var hit_stop_time: float = 0.08
+## Walk speed back to the throne and playback speed of the sit / grab / rise clips in the cutscene.
+@export var cutscene_walk_speed: float = 7.0
+@export var cutscene_clip_speed: float = 1.4
 @export_group("Red Hair")
 ## How firmly the red hair-plume holds its swept-back shape (0 = limp, 1 = stiff).
 @export_range(0.0, 1.0, 0.01) var red_hair_flow_stiffness: float = 0.35
@@ -61,6 +116,8 @@ enum Phase { THRONE, RISING, FIGHT, CLEARED }
 ## How far the hair lags behind his movement (0 = glued to the helm, 1 = natural, above 1 = exaggerated whip on lunges).
 @export_range(0.0, 2.0, 0.01) var red_hair_movement_influence: float = 1.0
 @export_group("Rewards")
+## Black Knight totems (relics) dropped on defeat, picked up into the Relics Slot.
+@export_range(0, 3) var knight_boss_relic_drop_count: int = 1
 @export var knight_boss_chip_reward_min: int = 15
 @export var knight_boss_chip_reward_max: int = 25
 @export_group("Laser Light Blade")
@@ -101,6 +158,8 @@ var entry_flash: ColorRect
 var boss_bar_fill: ColorRect
 var boss_bar_trail: ColorRect
 var boss_bar_box: Control
+var letterbox_top: ColorRect
+var letterbox_bottom: ColorRect
 var complete_label: Label
 var hit_tween: Tween
 var banner_tween: Tween
@@ -116,7 +175,7 @@ func _ready() -> void:
 	arc_shader = _make_arc_shader()
 	_register_banner()
 	hall = Cathedral.new()
-	hall.build(self, knight_arena_scale, black_knight_scale)
+	hall.build(self, knight_arena_scale, knight_scale)
 	_build_exit()
 	_build_hud()
 	var health_hud: CanvasLayer = HealthHUDScript.new()
@@ -214,11 +273,14 @@ func _spawn_boss() -> void:
 	boss.name = "enemy_black_knight"
 	boss.set("player", player)
 	boss.set("enemy_element", knight_boss_element)
-	boss.set("max_hp", black_knight_max_hp)
-	boss.set("model_scale", black_knight_scale)
+	boss.set("max_hp", knight_boss_max_hp)
+	boss.set("model_scale", knight_scale)
 	boss.set("move_speed", boss_move_speed)
-	boss.set("charge_time", boss_charge_time / maxf(charge_speed_multiplier, 0.1))
 	boss.set("attack_speed", black_knight_attack_speed)
+	for v: String in BOSS_MOVESET_VARS:
+		boss.set(v, get(v))
+	boss.set("track_lock_lead", knight_track_lock_lead)
+	boss.set("relic_drop_count", knight_boss_relic_drop_count)
 	boss.set("melee_radius", knight_sweep_radius)
 	boss.set("hair_stiffness", red_hair_flow_stiffness)
 	boss.set("hair_damping", red_hair_flow_damping)
@@ -236,6 +298,9 @@ func _spawn_boss() -> void:
 	boss.connect("shake", _on_boss_shake)
 	boss.connect("engaged", _on_boss_engaged)
 	boss.connect("awakened", _on_boss_awakened)
+	boss.connect("phase_changed", _on_boss_phase_changed)
+	boss.connect("cutscene_started", _on_boss_cutscene_started)
+	boss.connect("cutscene_finished", _on_boss_cutscene_finished)
 	add_child(boss)
 
 func _on_boss_engaged() -> void:
@@ -252,6 +317,36 @@ func _on_boss_engaged() -> void:
 func _on_boss_awakened() -> void:
 	phase = Phase.FIGHT
 	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE BLACK KNIGHT"))
+
+## He throws the sword down / takes it up again.
+func _on_boss_phase_changed(phase_name: String) -> void:
+	if phase_name == "unarmed":
+		_show_banner(CheatState.display_name("THE BLACK KNIGHT") + " CASTS DOWN HIS BLADE")
+	else:
+		_show_banner(CheatState.display_name("THE BLACK KNIGHT") + " RECLAIMS HIS BLADE")
+
+## knight_half_hp_cutscene: bars slide in and Space Nomad is held still while he goes back to the throne.
+func _on_boss_cutscene_started() -> void:
+	if not half_hp_cutscene_locks_player:
+		return
+	_set_letterbox(true)
+	if player != null and player.has_method("set_controls_enabled") and not PlayerHealth.is_dead:
+		player.call("set_controls_enabled", false, false)
+
+func _on_boss_cutscene_finished() -> void:
+	if not half_hp_cutscene_locks_player:
+		return
+	_set_letterbox(false)
+	if player != null and player.has_method("set_controls_enabled") and not PlayerHealth.is_dead and not is_exiting:
+		player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
+
+func _set_letterbox(on: bool) -> void:
+	if letterbox_top == null:
+		return
+	var h := 86.0 if on else 0.0
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(letterbox_top, "offset_bottom", h, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(letterbox_bottom, "offset_top", -h, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func _on_boss_hp_changed(hp: float, max_hp: float) -> void:
 	var f := clampf(hp / maxf(max_hp, 1.0), 0.0, 1.0)
@@ -289,8 +384,9 @@ func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 	_shake = maxf(_shake, 0.3)
 	var away := player.global_position - boss.global_position
 	away.y = 0.0
+	var shove := float(boss.get("last_hit_knockback")) if boss.get("last_hit_knockback") != null else 7.0
 	if away.length_squared() > 0.0001:
-		player.velocity += away.normalized() * 7.0
+		player.velocity += away.normalized() * shove
 	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
 		player.call("play_action_clip", &"hit_chest", 1.0)
 
@@ -388,6 +484,19 @@ func _build_hud() -> void:
 	entry_flash.color = Color(0, 0, 0, 0)
 	entry_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(entry_flash)
+	# Cinema bars for the half-health throne cutscene (zero height until it starts).
+	letterbox_top = ColorRect.new()
+	letterbox_top.color = Color(0.0, 0.0, 0.0, 1.0)
+	letterbox_top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	letterbox_top.offset_bottom = 0.0
+	letterbox_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(letterbox_top)
+	letterbox_bottom = ColorRect.new()
+	letterbox_bottom.color = Color(0.0, 0.0, 0.0, 1.0)
+	letterbox_bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	letterbox_bottom.offset_top = 0.0
+	letterbox_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(letterbox_bottom)
 	# Boss bar: wide, top centre, clear of the top-right AGE / DATA CHIPS counters. Hidden until he rises.
 	boss_bar_box = Control.new()
 	boss_bar_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -444,8 +553,17 @@ func _build_hud() -> void:
 	complete_label.text = "AREA COMPLETE // RETURNING TO STATION" if _resolve_next_level_path() == "" else "AREA COMPLETE // NEXT CAR"
 	complete_label.visible = false
 
+## Helper / objective prompt: hidden unless show_helper_prompts (or the ATTACK HINTS cheat) is on.
 func _set_prompt(text: String) -> void:
-	prompt_label.text = text
+	_set_key_prompt(text if _helpers_on() else "")
+
+## A prompt the player truly needs: always shown.
+func _set_key_prompt(text: String) -> void:
+	if prompt_label != null:
+		prompt_label.text = text
+
+func _helpers_on() -> bool:
+	return show_helper_prompts or preload("res://scripts/cheats.gd").cheat_attack_hints
 
 func _show_banner(text: String) -> void:
 	banner_label.text = text
@@ -551,6 +669,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_slash()
 
 func _try_slash() -> void:
+	if preload("res://scripts/weapon_archetype_combat.gd").intercept(self): # archetype weapons (weapon_archetypes_manager.gd) fight their own way
+		return
 	if player == null or is_exiting:
 		return
 	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):

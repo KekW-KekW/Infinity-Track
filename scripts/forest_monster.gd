@@ -2,7 +2,9 @@ extends Node3D
 ## Forest Monster: the Biodome Forest's miniboss (jungle_car_1). A moss-and-bark treant behemoth: the project's Mixamo Mutant rig and
 ## clips, re-skinned in living bark (monster_bark.gdshader; the Mutant's crystal mask becomes glowing knots) and dressed with branch
 ## antlers, a glowing heart-knot, bark pauldrons and moss. It sleeps standing among the trees until Space Nomad comes close or strikes
-## it, roars awake, then hunts him with four telegraphed attacks:
+## it, roars awake, then hunts him with four attacks. Dec 15: attacks play faster (attack_speed), the floor warning markers are hidden
+## (show_attack_markers) and every attack tracks him: the swipe turns and steps after him up to the blow, the leap retargets in the
+## air, the root lanes aim at him through the stomp and then bend toward him as they grow, the spores lead his movement and home in.
 ##   SWIPE   a wide clawing sweep in front of it (wedge marker)
 ##   SLAM    leaps onto the spot he stands on (circle marker) and sends a shockwave ring out (jump it)
 ##   ROOTS   stamps, and lanes of root spikes burst out of the ground toward him (strip markers)
@@ -50,6 +52,16 @@ var attack_cooldown: float = 1.1
 var display_name: String = "FOREST MONSTER"
 var font: Font
 var contact_damage: float = 20.0 ## damage of the blow that just landed (the car reads it on hit_player)
+# tracking / speed (pushed in by jungle_car_1.gd, see its Forest Monster exports)
+var attack_speed: float = 1.2 ## attack clips play this much faster (1 = original timing)
+var show_attack_markers: bool = false ## floor warning markers (wedge, leap circle, root lanes, spore spots); the shockwave ring always shows
+var track_turn_speed: float = 240.0 ## degrees per second it turns toward Space Nomad while winding up any attack
+var swipe_step_speed: float = 3.0 ## m/s it steps after Space Nomad while winding up the swipe (0 = stands still)
+var slam_max_leap: float = 9.0 ## longest leap of the SLAM (m)
+var slam_track_until: float = 0.2 ## clip seconds before landing when the leap stops following Space Nomad
+var root_homing: float = 70.0 ## degrees per second each root lane bends toward Space Nomad as it grows
+var spore_lead: float = 0.8 ## 0..1: how far ahead of Space Nomad's movement the spore volley aims
+var spore_homing: float = 3.0 ## m/s the spore landing spots drift after Space Nomad while in flight
 
 var state: int = State.DORMANT
 var attack_name: String = ""
@@ -406,6 +418,7 @@ func _mark(size: Vector2, at: Vector3, yaw: float, half: float, strip: bool, wav
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.top_level = true
+	mi.visible = show_attack_markers or wave
 	add_child(mi)
 	mi.global_transform = Transform3D(Basis(Vector3.UP, yaw), at + Vector3(0, 0.06, 0))
 	return mi
@@ -512,7 +525,7 @@ func _start_attack(a: String) -> void:
 	_atk = ATTACKS[a]
 	_hit_done = false
 	_enter(State.ATTACK)
-	_play(_atk.clip, 1.0, 0.15, _atk.from)
+	_play(_atk.clip, maxf(attack_speed, 0.1), 0.15, _atk.from)
 	var to := _to_player()
 	match a:
 		"SWIPE":
@@ -520,11 +533,7 @@ func _start_attack(a: String) -> void:
 			_marks.append(_mark(Vector2(r, r) * 2.0, position, rotation.y, deg_to_rad(80.0), false, false))
 		"SLAM":
 			_leap_from = position
-			var target := position + to.normalized() * clampf(to.length() - 0.6 * _u, 0.0, 7.5)
-			if not _free(target):
-				target = _nearest_free(target)
-			_leap_to = target
-			_leap_to.y = _height_at(target)
+			_leap_to = _slam_target()
 			_marks.append(_mark(Vector2(1.7, 1.7) * 2.0 * _u, _leap_to, 0.0, 3.3, false, false))
 		"ROOTS":
 			_roots_hit = false
@@ -536,9 +545,46 @@ func _start_attack(a: String) -> void:
 				var mid := position + d * (len * 0.5 + 0.8 * _u)
 				mid.y = _height_at(mid)
 				var lane_mark := _mark(Vector2(1.2 * _u, len), mid, yaw, 3.3, true, false)
-				_lanes.append({"dir": d, "len": len, "mark": lane_mark, "from": position + d * 0.8 * _u, "spikes": [], "t": -1.0, "done": 0, "hit": false})
+				_lanes.append({"dir": d, "len": len, "mark": lane_mark, "from": position + d * 0.8 * _u, "spikes": [], "t": -1.0, "done": 0, "hit": false, "off": (k - 1) * deg_to_rad(24.0)})
 		"SPORES":
 			pass
+
+## Where the SLAM lands: Space Nomad's current spot (seen from where the leap started), clamped to slam_max_leap.
+func _slam_target() -> Vector3:
+	var to := Vector3(0, 0, 1000)
+	if player != null and is_instance_valid(player):
+		to = player.global_position - _leap_from
+		to.y = 0.0
+	var target := _leap_from + to.normalized() * clampf(to.length() - 0.6 * _u, 0.0, slam_max_leap)
+	if not _free(target):
+		target = _nearest_free(target)
+	target.y = _height_at(target)
+	return target
+
+## Points the waiting root lanes at Space Nomad (keeping their fan spread).
+func _aim_lanes() -> void:
+	var to := _to_player()
+	var base := atan2(to.x, to.z)
+	for l: Dictionary in _lanes:
+		if float(l.t) >= 0.0:
+			continue
+		var yaw := base + float(l.off)
+		var d := Vector3(sin(yaw), 0, cos(yaw))
+		l.dir = d
+		l.from = position + d * 0.8 * _u
+		if is_instance_valid(l.mark):
+			var mid: Vector3 = position + d * (float(l.len) * 0.5 + 0.8 * _u)
+			mid.y = _height_at(mid) + 0.06
+			(l.mark as MeshInstance3D).global_transform = Transform3D(Basis(Vector3.UP, yaw), mid)
+
+## Space Nomad's flat velocity (zero if unknown).
+func _player_velocity() -> Vector3:
+	if player == null or not is_instance_valid(player):
+		return Vector3.ZERO
+	var v = player.get("velocity")
+	if v is Vector3:
+		return Vector3(v.x, 0.0, v.z)
+	return Vector3.ZERO
 
 func _nearest_free(p: Vector3) -> Vector3:
 	for r in [0.8, 1.6, 2.4, 3.2]:
@@ -560,8 +606,11 @@ func _update_attack(delta: float) -> void:
 			_set_fill(l.mark, f)
 	match attack_name:
 		"SWIPE":
-			if ct < hit - 0.35:
-				_face(_to_player(), delta, 90.0)
+			if ct < hit - 0.12:
+				var to_p := _to_player()
+				_face(to_p, delta, track_turn_speed)
+				if swipe_step_speed > 0.0 and to_p.length() > 1.6 * _u:
+					_step(_forward(), swipe_step_speed * delta)
 				if not _marks.is_empty():
 					_marks[0].global_rotation.y = rotation.y
 					_marks[0].global_position = position + Vector3(0, 0.06, 0)
@@ -573,6 +622,12 @@ func _update_attack(delta: float) -> void:
 				if to.length() < 1.95 * _u + 0.35 and ang < deg_to_rad(82.0):
 					_hurt("SWIPE")
 		"SLAM":
+			if ct < 0.62:
+				_face(_to_player(), delta, track_turn_speed)
+			if ct < hit - slam_track_until:
+				_leap_to = _slam_target()
+				if not _marks.is_empty():
+					_marks[0].global_position = _leap_to + Vector3(0, 0.06, 0)
 			if ct >= 0.62 and ct < hit:
 				var t := clampf((ct - 0.62) / (hit - 0.62), 0.0, 1.0)
 				var p := _leap_from.lerp(_leap_to, smoothstep(0.0, 1.0, t))
@@ -588,13 +643,16 @@ func _update_attack(delta: float) -> void:
 				_waves.append({"node": ring, "t": 0.0, "hit": false, "at": _leap_to})
 				_dust(_leap_to, 26, 1.4 * _u)
 		"ROOTS":
+			if not _hit_done:
+				_face(_to_player(), delta, track_turn_speed)
+				_aim_lanes()
 			if not _hit_done and ct >= hit:
 				_hit_done = true
 				for l: Dictionary in _lanes:
 					l.t = 0.0
 				_dust(position + _forward() * 0.8 * _u, 14, 0.9 * _u)
 		"SPORES":
-			_face(_to_player(), delta, 60.0)
+			_face(_to_player(), delta, track_turn_speed)
 			if not _hit_done and ct >= hit:
 				_hit_done = true
 				_launch_spores()
@@ -605,7 +663,9 @@ func _update_attack(delta: float) -> void:
 
 func _launch_spores() -> void:
 	var to := _to_player()
-	var target := position + to
+	var target := position + to + _player_velocity() * 0.95 * clampf(spore_lead, 0.0, 1.0)
+	if layout != null and not layout.walkable(target.x, target.z, 0.0):
+		target = position + to
 	var n := 4 if max_hp <= 0.0 or hp > max_hp * 0.5 else 6
 	var mouth := position + Vector3(0, _h * 0.85, 0) + _forward() * 0.4 * _u
 	for k in n:
@@ -622,12 +682,22 @@ func _launch_spores() -> void:
 		add_child(pod)
 		pod.global_position = mouth
 		var mk := _mark(Vector2(2.8, 2.8), spot, 0.0, 3.3, false, false)
-		_pods.append({"node": pod, "from": mouth, "to": spot, "t": 0.0, "dur": 0.95 + 0.12 * k, "mark": mk})
+		_pods.append({"node": pod, "from": mouth, "to": spot, "t": 0.0, "dur": (0.95 + 0.12 * k) / maxf(attack_speed, 0.1), "mark": mk, "off": spot - target})
 
 func _update_pods(delta: float) -> void:
 	for p: Dictionary in _pods.duplicate():
 		p.t = float(p.t) + delta
 		var u := clampf(float(p.t) / float(p.dur), 0.0, 1.0)
+		if u < 0.8 and spore_homing > 0.0 and alive and player != null and is_instance_valid(player):
+			var want: Vector3 = player.global_position + (p.off as Vector3)
+			var cur: Vector3 = p.to
+			var flat := Vector3(want.x - cur.x, 0.0, want.z - cur.z)
+			var nxt := cur + flat.limit_length(spore_homing * delta)
+			if layout == null or layout.walkable(nxt.x, nxt.z, 0.0):
+				nxt.y = _height_at(nxt)
+				p.to = nxt
+				if is_instance_valid(p.mark):
+					(p.mark as MeshInstance3D).global_position = nxt + Vector3(0, 0.06, 0)
 		var a: Vector3 = p.from
 		var b: Vector3 = p.to
 		if is_instance_valid(p.node):
@@ -654,9 +724,19 @@ func _update_lanes(delta: float) -> void:
 		var spacing := 0.85 * _u
 		var count := int(float(l.len) / spacing)
 		var due := mini(int(float(l.t) / 0.045) + 1, count)
+		if not l.has("head"):
+			l.head = (l.from as Vector3) - (l.dir as Vector3) * spacing * 0.5
+		if root_homing > 0.0 and alive and int(l.done) < count and player != null and is_instance_valid(player):
+			var tp: Vector3 = player.global_position - (l.head as Vector3)
+			tp.y = 0.0
+			if tp.length() > 0.5:
+				var cur_yaw := atan2((l.dir as Vector3).x, (l.dir as Vector3).z)
+				var turn := clampf(wrapf(atan2(tp.x, tp.z) - cur_yaw, -PI, PI), -deg_to_rad(root_homing) * delta, deg_to_rad(root_homing) * delta)
+				l.dir = Vector3(sin(cur_yaw + turn), 0, cos(cur_yaw + turn))
 		while int(l.done) < due:
 			var i: int = l.done
-			var p: Vector3 = (l.from as Vector3) + (l.dir as Vector3) * (spacing * (i + 0.5))
+			var p: Vector3 = (l.head as Vector3) + (l.dir as Vector3) * spacing
+			l.head = Vector3(p.x, 0.0, p.z)
 			p += Vector3(-(l.dir as Vector3).z, 0, (l.dir as Vector3).x) * randf_range(-0.25, 0.25) * _u
 			p.y = _height_at(p)
 			var sp := MeshInstance3D.new()

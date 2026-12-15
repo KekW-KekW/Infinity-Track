@@ -5,7 +5,7 @@
 [ext_resource type="PackedScene" path="res://assets/spaceman_3d/spaceman_combat.glb" id="3_spaceman"]
 [ext_resource type="Script" path="res://scripts/train_car_wobble.gd" id="4_wobble"]
 
-[sub_resource type="CylinderShape3D" id="CylinderShape3D_player"]
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 height = 1.8
 radius = 0.38
 
@@ -27,7 +27,7 @@ transform = Transform3D(1.8, 0, 0, 0, 1.8, 0, 0, 0, 1.8, 0, 0, 0)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
-shape = SubResource("CylinderShape3D_player")
+shape = SubResource("CapsuleShape3D_player")
 
 [node name="CameraPivot" type="Node3D" parent="Player"]
 transform = Transform3D(1, 0, 0, 0, 0.927184, -0.374607, 0, 0.374607, 0.927184, 0, 1.55, 0)

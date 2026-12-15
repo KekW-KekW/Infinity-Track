@@ -27,6 +27,7 @@ RoomCharacterSfxManager="*res://scripts/room_character_sfx_manager.gd"
 PotionDropWatcher="*res://scripts/potion_drop_watcher.gd"
 SkyrimLoadingViewer="*res://scripts/skyrim_loading_viewer.gd"
 ItemPickupPopup="*res://scripts/item_pickup_popup.gd"
+Relics="*res://scripts/relics_poc/relics_live.gd"
 
 [display]
 

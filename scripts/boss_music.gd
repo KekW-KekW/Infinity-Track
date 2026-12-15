@@ -17,6 +17,11 @@ var _streams := {}
 var _scene_owner: Node
 var _fade: Tween
 var _last_state := ""
+## Seconds the track takes to fade out once the scene that started it begins leaving (its is_exiting turns true, e.g. the
+## Station Shop's EXIT). Keep it shorter than the car's exit flash: the loading viewer pauses the tree right after the
+## flash, and a track that is still fading then is cut (see _notification) so it can never pick up again in the next car.
+@export var leave_fade_time: float = 0.5
+var _leaving := false
 
 func _ready() -> void:
 	for n in ["Music", "SFX"]:
@@ -51,6 +56,7 @@ func play_track(path: String, room_song: bool = false) -> void:
 		push_warning("BossMusic: could not load " + path)
 		return
 	_scene_owner = get_tree().current_scene
+	_leaving = false
 	if _fade != null:
 		_fade.kill()
 	if _player.playing and _player.stream == _stream:
@@ -62,7 +68,13 @@ func play_track(path: String, room_song: bool = false) -> void:
 
 func stop(fade_time: float = 1.5) -> void:
 	_scene_owner = null
-	if _player == null or not _player.playing:
+	if _player == null:
+		return
+	if not _player.playing:
+		# Not audible, but it may only be paused with the tree: drop it so it cannot pick up again later.
+		if _fade != null:
+			_fade.kill()
+		_player.stop()
 		return
 	if _fade != null:
 		_fade.kill()
@@ -76,7 +88,24 @@ func stop(fade_time: float = 1.5) -> void:
 func is_playing() -> bool:
 	return _player != null and _player.playing
 
+func _notification(what: int) -> void:
+	# The tree got paused (loading viewer, pause menu) while the leave fade was still running. The fade would freeze with
+	# the tree and the track would come back when the next car unpauses, so cut it here.
+	if what == NOTIFICATION_PAUSED and _leaving:
+		_leaving = false
+		if _fade != null:
+			_fade.kill()
+		if _player != null:
+			_player.stop()
+
 func _process(_delta: float) -> void:
+	# The scene that started the track is leaving (EXIT taken) -> fade out now, while the tree still runs. The loading
+	# viewer pauses the tree next; a track left playing would only be paused and would start again in the next car.
+	if _scene_owner != null and is_instance_valid(_scene_owner) and _player != null and _player.playing:
+		var exiting = _scene_owner.get("is_exiting")
+		if exiting is bool and exiting:
+			stop(leave_fade_time)
+			_leaving = true
 	# Left the scene that started the fight -> fade out.
 	if _scene_owner != null and (not is_instance_valid(_scene_owner) or get_tree().current_scene != _scene_owner):
 		stop(0.6)

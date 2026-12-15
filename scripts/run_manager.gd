@@ -29,6 +29,7 @@ const RUN_START_SCENE := "res://scenes/level_plane_1.tscn"
 	"res://scenes/island_car_1.tscn",
 	"res://scenes/ikea_car_1.tscn",
 	"res://scenes/asylum_car_1.tscn",
+	"res://scenes/asylum_return_car_1.tscn",
 	"res://scenes/mario_car_1.tscn",
 	"res://scenes/kart_car_1.tscn",
 	"res://scenes/frost_car_1.tscn",
@@ -89,10 +90,13 @@ signal run_won
 @export var shop_after_boss: bool = true
 ## Never the same regular car twice in a row, and never the same boss two cycles running (when the pool allows it).
 @export var avoid_repeat_cars: bool = true
-## The Undead Asylum's return visit (floor collapse, Undead Demon) counts as a boss. The first Asylum visit of a run stays a
-## regular car (this scene must be in car_pool); after it the Asylum leaves the regular cars and comes back only in boss slots,
-## as the return visit (asylum_completed). "" = the Asylum stays a regular car all run.
-@export var asylum_return_boss_scene: String = "res://scenes/asylum_car_1.tscn"
+## The Undead Asylum is two cars. asylum_first_visit_scene is the normal arena (a regular car, must be in car_pool).
+## asylum_return_boss_scene is the return visit (empty hall, floor collapse, Undead Demon): a boss, offered in boss slots only
+## once the first visit has come up this run. It must be in car_pool too (that also lists it in the TP ROOM cheat), but it is
+## never drawn as a regular car. After the first visit the normal arena leaves the regular cars for the rest of the run.
+## "" = no return visit: the normal arena stays a regular car all run.
+@export var asylum_first_visit_scene: String = "res://scenes/asylum_car_1.tscn"
+@export var asylum_return_boss_scene: String = "res://scenes/asylum_return_car_1.tscn"
 @export_group("")
 
 @export_group("Rarity Item Max-Age Bonus")
@@ -115,6 +119,9 @@ signal run_won
 @export var boss_luck_low_tier_penalty: float = 0.05
 @export_group("")
 
+## Special (non-boss) enemies that also get the 25% bonus weapon roll on death; every *_boss.gd gets it too. (The Treasure
+## Car Mimic is left out: beating it pays out as a chest, which already rolls the bonus.)
+@export var bonus_weapon_enemy_scripts: PackedStringArray = PackedStringArray(["forest_monster.gd"])
 const BOSS_CAR_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd"]
 ## Every boss fight that drops a reward item (the Boss Cars plus the Island car's Pirate Captain).
 const REWARD_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd"]
@@ -136,8 +143,8 @@ var _last_scene_id: int = 0
 var cycles_completed: int = 0
 var age: int = 0
 var cars_entered: int = 0  # cars entered this run (shown on the room banner)
-## Set by asylum_car_1 once the Undead Asylum has been cleared and left this run; a later visit in the same run is the
-## return visit (empty hall, floor collapse, Undead Demon). Cleared with the rest of the run state.
+## Set by asylum_car_1 (the normal arena) once it has been cleared and left this run: from then on the Asylum comes back only
+## as its return-visit boss car (asylum_return_boss_scene). Cleared with the rest of the run state.
 var asylum_completed: bool = false
 var _age_layer: CanvasLayer
 var _age_label: Label
@@ -336,6 +343,8 @@ func generate_sequence(offset: int = 0) -> Array[String]:
 	var normal: Array[String] = pool.duplicate()
 	for b in bosses:
 		normal.erase(b)
+	if asylum_return_boss_scene != "":
+		normal.erase(asylum_return_boss_scene) # the Asylum return visit is a boss only (see _generate_cycles)
 	var shop_scene := ""
 	var shop_interval := 0
 	var sm := get_node_or_null("/root/ShopManager")
@@ -406,9 +415,11 @@ func generate_sequence(offset: int = 0) -> Array[String]:
 ## (no regular cars / no enabled boss / no shop scene or shop_after_boss off) just drops that slot from the cycle.
 func _generate_cycles(offset: int, normal: Array[String], bosses: Array[String], shop_scene: String) -> Array[String]:
 	var out: Array[String] = []
-	# Asylum return as a boss (asylum_return_boss_scene): its first visit is a regular car, every later visit fills a boss slot.
-	var asylum := asylum_return_boss_scene if asylum_return_boss_scene != "" and normal.has(asylum_return_boss_scene) else ""
-	var asylum_seen := false # the Asylum's first visit is already in the run: from here on it is a boss only
+	# Asylum return as a boss (asylum_return_boss_scene): the normal arena (asylum_first_visit_scene) is a regular car; once it
+	# has come up, the return-visit car joins the boss options and the normal arena leaves the regular cars.
+	var asylum_first := asylum_first_visit_scene if normal.has(asylum_first_visit_scene) else ""
+	var asylum := asylum_return_boss_scene if asylum_first != "" and asylum_return_boss_scene != "" and car_pool.has(asylum_return_boss_scene) and ResourceLoader.exists(asylum_return_boss_scene) else ""
+	var asylum_seen := false # the Asylum's first visit is already in the run: from here on the return visit is a boss option
 	var slots: Array[String] = []
 	if not normal.is_empty():
 		for i in maxi(regular_cars_before_boss, 0):
@@ -427,12 +438,13 @@ func _generate_cycles(offset: int, normal: Array[String], bosses: Array[String],
 		var past := sequence.slice(0, mini(offset, sequence.size()))
 		for i in past.size():
 			var s := str(past[i])
-			if asylum != "" and s == asylum:
-				if asylum_seen: # a later Asylum visit = the return visit, a boss
-					prev_boss = s
-					if i >= _boss_cycle_start:
-						used_bosses.append(s)
-					continue
+			if asylum != "" and s == asylum: # the return visit, a boss
+				asylum_seen = true
+				prev_boss = s
+				if i >= _boss_cycle_start:
+					used_bosses.append(s)
+				continue
+			if asylum != "" and s == asylum_first:
 				asylum_seen = true
 			if normal.has(s):
 				prev_car = s
@@ -462,7 +474,7 @@ func _generate_cycles(offset: int, normal: Array[String], bosses: Array[String],
 					bdeck = options.duplicate()
 				# Never straight from the Asylum's first visit into its return visit (when there is another boss).
 				var last := str(out[-1]) if not out.is_empty() else (str(sequence[offset - 1]) if offset > 0 and offset <= sequence.size() else "")
-				if asylum != "" and last == asylum and options.size() > 1:
+				if asylum != "" and last == asylum_first and options.size() > 1:
 					bdeck.erase(asylum)
 					if bdeck.is_empty(): # the Asylum return was the last boss left this round: take another one now
 						bdeck = options.filter(func(b): return b != asylum)
@@ -470,7 +482,7 @@ func _generate_cycles(offset: int, normal: Array[String], bosses: Array[String],
 				out.append(prev_boss)
 				used_bosses.append(prev_boss)
 			else:
-				var deck := normal.filter(func(n): return not used_cars.has(n) and not (asylum_seen and n == asylum))
+				var deck := normal.filter(func(n): return not used_cars.has(n) and not (asylum != "" and asylum_seen and n == asylum_first))
 				if deck.is_empty():
 					if not loop_after_all_cars:
 						if shop_only_after_pool_exhausted and shop_scene != "":
@@ -482,13 +494,13 @@ func _generate_cycles(offset: int, normal: Array[String], bosses: Array[String],
 					_cycle_start = offset + out.size()
 					cycles_completed += 1
 					loop_completed.emit(cycles_completed)
-					deck = normal.filter(func(n): return not (asylum_seen and n == asylum))
+					deck = normal.filter(func(n): return not (asylum != "" and asylum_seen and n == asylum_first))
 					if deck.is_empty():
 						continue # the Asylum was the only regular car and it is a boss now
 				prev_car = _pick_avoiding(deck, prev_car)
 				out.append(prev_car)
 				used_cars.append(prev_car)
-				if asylum != "" and prev_car == asylum:
+				if asylum != "" and prev_car == asylum_first:
 					asylum_seen = true
 	return out
 
@@ -540,6 +552,8 @@ func rarity_item_max_age() -> int:
 		items.append_array(grid) # the equipped weapon stays in its grid cell, so it is counted here once
 	var years := 0
 	for it in items:
+		if it is Dictionary and str((it as Dictionary).get("type", "")) == "weapon":
+			continue # weapons never add age
 		var stats: Variant = (it as Dictionary).get("stats", null) if it is Dictionary else null
 		if stats is Dictionary:
 			years += int((stats as Dictionary).get(ItemRarity.RARITY_MAX_AGE_KEY, 0.0))
@@ -551,6 +565,11 @@ func rarity_item_max_age() -> int:
 ## Items that already make you ageless (NEVER DIE OF OLD AGE) get none.
 func assign_item_age_bonus(item: Dictionary) -> void:
 	if not item.has("rarity") or not (str(item.get("type", "")) in ["armor", "weapon"]):
+		return
+	if str(item.get("type", "")) == "weapon":
+		# Weapons never add age (user rule, Dec 15): drop any age bonus an older weapon still carries.
+		if item.get("stats", null) is Dictionary:
+			(item["stats"] as Dictionary).erase(ItemRarity.RARITY_MAX_AGE_KEY)
 		return
 	if not (item.get("stats", null) is Dictionary):
 		item["stats"] = {}
@@ -584,6 +603,9 @@ func _on_node_added(node: Node) -> void:
 	if scr != null and REWARD_BOSS_SCRIPTS.has(scr.resource_path.get_file()) and node.has_signal("defeated") \
 			and not node.is_connected("defeated", _drop_boss_reward):
 		node.connect("defeated", _drop_boss_reward, CONNECT_ONE_SHOT)
+	if scr != null and (scr.resource_path.ends_with("_boss.gd") or bonus_weapon_enemy_scripts.has(scr.resource_path.get_file())) \
+			and node.has_signal("defeated") and not node.is_connected("defeated", _bonus_weapon_drop):
+		node.connect("defeated", _bonus_weapon_drop, CONNECT_ONE_SHOT)
 	if scr != null and BOSS_CAR_BOSS_SCRIPTS.has(scr.resource_path.get_file()) and node.has_signal("defeated") \
 			and not node.is_connected("defeated", _on_boss_car_cleared):
 		node.connect("defeated", _on_boss_car_cleared, CONNECT_ONE_SHOT)
@@ -641,6 +663,25 @@ func _drop_boss_reward(boss: Node3D) -> void:
 	_show_notice("BOSS REWARD // %s %s" % [ItemRarity.name_of(tier).to_upper(), CheatState.display_name(str(item.get("name", "ITEM"))).to_upper()], ItemRarity.color_of(tier))
 	if debug_log:
 		print("[RunManager] boss reward: %s %s" % [ItemRarity.name_of(tier), str(item.get("name", "item"))])
+
+## Every boss (*_boss.gd) and special enemy (bonus_weapon_enemy_scripts) also has ShopManager.bonus_weapon_drop_chance (25%)
+## to drop an extra weapon from the full weapon drop pool, rarity rolled with the boss reward odds.
+func _bonus_weapon_drop(enemy: Node3D) -> void:
+	var scene := get_tree().current_scene
+	var sm := get_node_or_null("/root/ShopManager")
+	if scene == null or sm == null or PlayerHealth.is_dead or not is_instance_valid(enemy) or not sm.has_method("try_bonus_weapon_drop"):
+		return
+	var pos := enemy.global_position
+	var ray := PhysicsRayQueryParameters3D.create(pos + Vector3(0.0, 1.0, 0.0), pos + Vector3(0.0, -20.0, 0.0))
+	if enemy is CollisionObject3D:
+		ray.exclude = [(enemy as CollisionObject3D).get_rid()]
+	var hit := enemy.get_world_3d().direct_space_state.intersect_ray(ray)
+	if not hit.is_empty():
+		pos.y = (hit["position"] as Vector3).y
+	var item: Dictionary = sm.call("try_bonus_weapon_drop", scene, pos + Vector3(0.9, 0.1, 0.0), "boss")
+	if not item.is_empty():
+		var tier := int(item.get("rarity", 0))
+		_show_notice("BONUS WEAPON // %s %s" % [ItemRarity.name_of(tier).to_upper(), CheatState.display_name(str(item.get("name", "WEAPON"))).to_upper()], ItemRarity.color_of(tier))
 
 ## Big bold white text across the screen whenever a boss dies. Lives in the car scene, so leaving the car removes it.
 func _show_boss_slain(_boss: Node = null) -> void:

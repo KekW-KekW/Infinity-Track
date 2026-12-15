@@ -6,6 +6,9 @@ const PlayerInventoryUIScript := preload("res://scripts/player_inventory_ui.gd")
 const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
 const CheatState := preload("res://scripts/cheats.gd")
+const BladeGripFix := preload("res://scripts/blade_grip_fix.gd")
+const WeaponDropsScript := preload("res://scripts/weapon_drops.gd") # archetype weapon items (built in code)
+const HoldPosesScript := preload("res://scripts/weapon_hold_poses.gd")
 
 const INVENTORY_META_KEY :="infinity_train_inventory_state"
 const CONTROL_SCHEME_META_KEY := "infinity_train_control_scheme" # "wasd" (default) or "click"
@@ -100,12 +103,21 @@ const DEFAULT_WEAPON_MODELS := {
 		weapon_hand_scale = value
 		_apply_weapon_mount_transform()
 @export var inventory_toggle_key: String = "I"
+## Size of archetype weapons (weapon_drops.gd items) in the hand, on top of weapon_hand_scale.
+@export var archetype_weapon_scale: float = 1.4
 
 @export_group("Laser Light Blade Direction")
 ## Degrees the slash arc tilts, and the blade's glowing edge turns, toward the side being slashed (left slash = left, right = right).
 @export_range(0.0, 60.0, 1.0) var blade_directional_light_angle: float = 28.0
 ## Brightness of the light that sweeps along with a slash (0 = off).
 @export_range(0.0, 10.0, 0.1) var blade_sweep_light_energy: float = 3.0
+
+@export_group("Blade Grip Fix")
+## The model's built-in slash clips roll the right fist over mid-swing, which points the blade down and back. When on, the
+## corrected right forearm/hand keys in blade_grip_fix_dir are swapped into these clips at startup (scripts/blade_grip_fix.gd).
+@export var blade_grip_fix_enabled: bool = true
+@export var blade_grip_fix_dir: String = "res://animations/blade_grip_fix"
+@export var blade_grip_fix_clips: PackedStringArray = ["sword_regular_a", "sword_regular_b", "sword_regular_c", "sword_attack"]
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 var anim_player: AnimationPlayer
@@ -139,6 +151,7 @@ var _auto_face_until_msec: int = 0
 
 var hand_bone_attachment: BoneAttachment3D
 var weapon_grip_mount: Node3D
+var _archetype_holds: Node # weapon_hold_poses.gd, made the first time an archetype weapon is equipped
 var equipped_weapon_visual: Node3D
 ## Which way the current slash clip swings the blade: -1 = to the left, 1 = to the right.
 var slash_direction: float = -1.0
@@ -339,6 +352,12 @@ func _equip_weapon_in_hand(weapon_data: Dictionary) -> void:
 		equipped_weapon_visual.queue_free()
 		equipped_weapon_visual = null
 
+	if _archetype_holds != null:
+		_archetype_holds.call("set_weapon", "", null)
+	if str(weapon_data.get("archetype", "")) != "":
+		_equip_archetype_in_hand(weapon_data, w_id)
+		return
+
 	var model_path := str(weapon_data.get("model_path", DEFAULT_WEAPON_MODELS.get(w_id, "")))
 	if model_path == "" or not ResourceLoader.exists(model_path):
 		return
@@ -370,6 +389,28 @@ func _equip_weapon_in_hand(weapon_data: Dictionary) -> void:
 
 	equipped_weapon_visual = holder
 	equipped_weapon_id = w_id
+
+## Archetype weapons (weapon_drops.gd items: "archetype" key, no .glb) are built in code in their rarity and element, and
+## Space Nomad takes that weapon's hold stance (weapon_hold_poses.gd).
+func _equip_archetype_in_hand(weapon_data: Dictionary, w_id: String) -> void:
+	var m: Node = WeaponDropsScript.manager()
+	var arch := str(weapon_data.get("archetype", ""))
+	m.set("active_rarity", clampi(int(weapon_data.get("rarity", 0)), 0, 4))
+	m.set("active_element", str(weapon_data.get("element", "")))
+	var holder := Node3D.new()
+	holder.name = "EquippedWeapon_" + w_id
+	weapon_grip_mount.add_child(holder)
+	var model: Node3D = m.call("build_model", arch)
+	model.scale = Vector3.ONE * maxf(archetype_weapon_scale, 0.05)
+	holder.add_child(model)
+	equipped_weapon_visual = holder
+	equipped_weapon_id = w_id
+	if _archetype_holds == null:
+		_archetype_holds = HoldPosesScript.new()
+		_archetype_holds.name = "WeaponHoldPoses"
+		add_child(_archetype_holds)
+		_archetype_holds.call("setup", self)
+	_archetype_holds.call("set_weapon", arch, model)
 
 func _apply_laser_blade_glow(weapon_node: Node3D) -> void:
 	var blade_shader := Shader.new()
@@ -499,6 +540,8 @@ func _setup_animations() -> void:
 		sit_anim = crouch_fallback
 
 	_load_land_roll_clip()
+	if blade_grip_fix_enabled:
+		BladeGripFix.apply(anim_player, blade_grip_fix_dir, blade_grip_fix_clips)
 
 	if idle_anim != &"":
 		anim_player.play(idle_anim)

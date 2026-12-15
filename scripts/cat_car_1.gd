@@ -289,6 +289,6 @@ func _on_cat_provoked(_cat: Node3D) -> void:
 	for e in enemies:
 		if is_instance_valid(e) and e.has_method("enrage"):
 			e.call("enrage")
-	_show_banner("YOU ANGERED THE CATS // RUN OR FIGHT")
+	_show_banner(_helper("YOU ANGERED THE CATS // RUN OR FIGHT", "YOU ANGERED THE CATS"))
 	_set_prompt("THE SWARM IS COMING // THE EXIT IS STILL OPEN")
 	_update_counter()

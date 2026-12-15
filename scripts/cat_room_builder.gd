@@ -141,6 +141,8 @@ func _walls() -> void:
 	box(hall, Vector3(HW + WALL_T * 0.5, H * 0.5, zc), Vector3(WALL_T, H, d + WALL_T * 2.0), wall)
 	solid(Vector3(HW + WALL_T * 0.5, H * 0.5, zc), Vector3(WALL_T, H, d + WALL_T * 2.0))
 	box(hall, Vector3(0.0, H + 0.15, zc - HALL_D * 0.5), Vector3(HW * 2.0 + WALL_T * 2.0 + 0.4, 0.3, d + HALL_D + 1.0), mats.ceiling)
+	# solid ceiling: stops Space Nomad's head and the camera spring arm poking through into the sky
+	solid(Vector3(0.0, H + 0.3, zc - HALL_D * 0.5), Vector3(HW * 2.0 + WALL_T * 2.0 + 0.4, 0.6, d + HALL_D + 1.0))
 	# window wall (-x): solid below the sills, above the heads, and piers between units
 	var x := -HW - WALL_T * 0.5
 	box(hall, Vector3(x, SILL_Y * 0.5, zc), Vector3(WALL_T, SILL_Y, d + WALL_T * 2.0), wall)
@@ -263,15 +265,20 @@ func _timber() -> void:
 	# wall plates round the room under the ceiling
 	var d := Z_N - Z_S
 	var zc := (Z_N + Z_S) * 0.5
+	# (plates and beams run 0.1 m up into the ceiling slab so their tops never sit flush with it and flicker)
+	var bh := H + 0.1 - BEAM_Y
 	for s in [-1.0, 1.0]:
-		box(hall, Vector3(float(s) * (HW - 0.28), BEAM_Y + 0.32, zc), Vector3(0.56, 0.64, d), wood)
-	box(hall, Vector3(0.0, BEAM_Y + 0.32, Z_N - 0.28), Vector3(HW * 2.0, 0.64, 0.56), wood)
-	box(hall, Vector3(0.0, BEAM_Y + 0.32, Z_S + 0.28), Vector3(HW * 2.0, 0.64, 0.56), wood)
-	# main beams across the room, a lighter grid of joists along it
+		box(hall, Vector3(float(s) * (HW - 0.28), BEAM_Y + bh * 0.5, zc), Vector3(0.56, bh, d), wood)
+		solid(Vector3(float(s) * (HW - 0.28), BEAM_Y + bh * 0.5, zc), Vector3(0.56, bh, d))
+	for z0 in [Z_N - 0.28, Z_S + 0.28]:
+		box(hall, Vector3(0.0, BEAM_Y + bh * 0.5, float(z0)), Vector3(HW * 2.0, bh, 0.56), wood)
+		solid(Vector3(0.0, BEAM_Y + bh * 0.5, float(z0)), Vector3(HW * 2.0, bh, 0.56))
+	# main beams across the room (solid, so the camera and Space Nomad cannot pass into them), a lighter grid of joists along it
 	var nb := 8
 	for i in range(1, nb):
 		var z := Z_N - d * float(i) / nb
-		box(hall, Vector3(0.0, BEAM_Y + 0.33, z), Vector3(HW * 2.0, 0.66, 0.5), wood)
+		box(hall, Vector3(0.0, BEAM_Y + bh * 0.5, z), Vector3(HW * 2.0, bh, 0.5), wood)
+		solid(Vector3(0.0, BEAM_Y + bh * 0.5, z), Vector3(HW * 2.0, bh, 0.5))
 	for x in [-HW * 0.5, 0.0, HW * 0.5]:
 		box(hall, Vector3(float(x), BEAM_Y + 0.42, zc), Vector3(0.34, 0.36, d), wood, false)
 

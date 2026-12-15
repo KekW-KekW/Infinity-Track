@@ -4,7 +4,8 @@ extends SceneTree
 ## Writes to assets/enemies/abominable/:
 ##   yeti_body.res   the body of Mixamo's "Mutant", reshaped: the claw arm is replaced by a mirror of the good one, bulked up,
 ##                   with a fur map in the vertex colours (R = fur length, G = skin shade, B = random tuft) and two curved horns
-##   yeti_clips.res  "slam": the Mutant's leaping smash with the leap taken out (feet stay on the deck, fists go up and crash down)
+##   yeti_clips.res  "slam_leap": the Mutant's leaping smash with the leap taken out (feet stay on the deck, fists go up and crash down).
+##                   His other clips are added by build_abominable_moves.gd (run that one after this).
 ## Skeleton and skin stay those of Mutant.fbx, so every clip in assets/enemies/mutant/mutant_clips.res plays on it.
 
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
@@ -32,8 +33,13 @@ func _init() -> void:
 	var lib := load(CLIPS) as AnimationLibrary
 	_make_curl(lib.get_animation(&"breathe"))
 	var err := ResourceSaver.save(_build_mesh(mi), OUT + "yeti_body.res", ResourceSaver.FLAG_COMPRESS)
+	# Dec 15: yeti_clips.res now holds his whole moveset (build_abominable_moves.gd); only the grounded leap is refreshed here.
 	var clips := AnimationLibrary.new()
-	clips.add_animation(&"slam", _grounded(lib.get_animation(&"leap")))
+	if ResourceLoader.exists(OUT + "yeti_clips.res"):
+		clips = load(OUT + "yeti_clips.res") as AnimationLibrary
+	if clips.has_animation(&"slam_leap"):
+		clips.remove_animation(&"slam_leap")
+	clips.add_animation(&"slam_leap", _grounded(lib.get_animation(&"leap")))
 	err += ResourceSaver.save(clips, OUT + "yeti_clips.res", ResourceSaver.FLAG_COMPRESS)
 	body.free()
 	print("build finished, error code ", err)

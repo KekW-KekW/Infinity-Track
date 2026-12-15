@@ -53,11 +53,56 @@ const GROUND_Y := -2.8
 @export var abominable_slam_damage: float = 20.0
 ## HP taken by an ice boulder.
 @export var abominable_boulder_damage: float = 16.0
-## HP taken by the Howling Charge and the close-up swipe.
+## HP taken by the Howling Charge.
 @export var abominable_charge_damage: float = 18.0
+## HP taken by the close-up Claw Swipe.
+@export var abominable_swipe_damage: float = 16.0
 ## Data Chips he drops (random whole number, min..max).
 @export_range(0, 200) var abominable_chip_reward_min: int = 20
 @export_range(0, 200) var abominable_chip_reward_max: int = 35
+## Totems he drops into the Totem slots when beaten (read by relics_live.gd).
+@export_range(0, 4) var abominable_relic_drop_count: int = 1
+@export_group("Abominable Snowman Moveset")
+## Scales every wind-up and recovery (1.3 = 30% faster, 0.8 = slower).
+@export_range(0.3, 3.0, 0.05) var snowman_attack_speed_multiplier: float = 1.0
+## Degrees per second he turns to keep facing Space Nomad while winding up.
+@export var snowman_tracking_turn_rate: float = 360.0
+## He stops tracking this many seconds before each blow / throw / charge (0.1 = right before).
+@export_range(0.0, 1.0, 0.01) var track_lock_lead: float = 0.1
+## Off: no ground rings, lanes, wedges or landing circles before an attack (only his stance, frost build-up and sound give it away).
+@export var show_attack_destination_indicators: bool = false
+## Seconds from the start of each move until it lands (before the speed multiplier).
+@export var slam_windup: float = 1.2
+@export var throw_windup: float = 1.55
+@export var howl_time: float = 1.25
+@export var swipe_windup: float = 0.8
+## Seconds he waits between attacks, and stands after one.
+@export var attack_pause: float = 1.1
+@export var recover_time: float = 0.6
+## Freeze-frame on every heavy impact (seconds).
+@export_range(0.0, 0.3, 0.01) var hit_stop_time: float = 0.08
+## Knockback speed of his hits (charge and the slam itself use heavy).
+@export var heavy_knockback: float = 11.0
+@export var light_knockback: float = 7.0
+## Chill stacks put on Space Nomad by the slam, its ring and the boulders (0 = none).
+@export_range(0, 5) var frost_chill_stacks: int = 1
+## Frost Slam: radius of the blow, then the freezing ring's speed, reach and height (jump or roll through it).
+@export var slam_radius: float = 3.1
+@export var ring_speed: float = 9.5
+@export var ring_reach: float = 14.0
+@export var ring_height: float = 0.7
+## Ice Boulders: throws per attack, flight time, blast radius, lead on a running player (seconds of velocity).
+@export_range(1, 5) var boulder_count: int = 2
+@export var boulder_flight: float = 0.9
+@export var boulder_blast: float = 2.0
+@export var boulder_lead_time: float = 0.3
+## Howling Charge: speed (m/s), hit half-width, how far past the player he runs.
+@export var charge_speed: float = 15.0
+@export var charge_half_width: float = 1.7
+@export var charge_overrun: float = 4.5
+## Claw Swipe: reach (metres) and half-angle of the swing (degrees).
+@export var swipe_reach: float = 4.3
+@export var swipe_half_angle: float = 80.0
 @export_group("Outside")
 ## How fast the world rushes past the breach (m/s).
 @export var train_speed: float = 34.0
@@ -102,6 +147,12 @@ const BREACH_THRESHOLD_Z := -9.0
 const BEACON_SPOT := Vector3(3.4, 0.0, -29.4)
 const BEACON_RANGE := 2.6
 const CLEAR_SUMMON_DELAY := 1.2
+## "Abominable Snowman Moveset" exports, pushed into the boss by name (same names on abominable_snowman_boss.gd).
+const BOSS_MOVESET_VARS: PackedStringArray = ["snowman_attack_speed_multiplier", "snowman_tracking_turn_rate", "track_lock_lead",
+	"show_attack_destination_indicators", "slam_windup", "throw_windup", "howl_time", "swipe_windup", "attack_pause", "recover_time",
+	"hit_stop_time", "heavy_knockback", "light_knockback", "frost_chill_stacks", "slam_radius", "ring_speed", "ring_reach", "ring_height",
+	"boulder_count", "boulder_flight", "boulder_blast", "boulder_lead_time", "charge_speed", "charge_half_width", "charge_overrun",
+	"swipe_reach", "swipe_half_angle"]
 
 var _cables: Array = []
 var _spark_nodes: Array = []
@@ -151,7 +202,7 @@ func _start_prompt() -> String:
 
 func _counter_text() -> String:
 	if boss_summoned or _mobs_left() == 0:
-		return "EXIT LOCKED // DEFEAT THE " + CheatState.display_name("ABOMINABLE SNOWMAN")
+		return _helper("EXIT LOCKED // DEFEAT THE " + CheatState.display_name("ABOMINABLE SNOWMAN"), "EXIT LOCKED")
 	return "EXIT LOCKED // THREATS LEFT %d | HULL BREACH" % _mobs_left()
 
 func _update_counter() -> void:
@@ -160,7 +211,7 @@ func _update_counter() -> void:
 		if not exit_locked:
 			_exit_count.text = "UNLOCKED"
 		elif boss_summoned or _mobs_left() == 0:
-			_exit_count.text = "DEFEAT THE SNOWMAN"
+			_exit_count.text = _helper("DEFEAT THE SNOWMAN", "LOCKED")
 		else:
 			_exit_count.text = "THREATS LEFT: %d" % _mobs_left()
 	if exit_sub_label != null:
@@ -672,6 +723,10 @@ func _prepare_boss() -> void:
 	boss.set("slam_damage", abominable_slam_damage)
 	boss.set("boulder_damage", abominable_boulder_damage)
 	boss.set("charge_damage", abominable_charge_damage)
+	boss.set("swipe_damage", abominable_swipe_damage)
+	boss.set("relic_drop_count", abominable_relic_drop_count)
+	for v: String in BOSS_MOVESET_VARS:
+		boss.set(v, get(v))
 	# Clear of the walls and the EXIT at any size; the torn edges are part of the obstacles.
 	var reach := 1.1 * abominable_scale
 	boss.set("bounds", Rect2(-(CORRIDOR_HALF_WIDTH - reach), EXIT_Z + 4.0 + reach, (CORRIDOR_HALF_WIDTH - reach) * 2.0, (Z_MAX - reach) - (EXIT_Z + 4.0 + reach)))
@@ -791,7 +846,7 @@ func _on_boss_attack_started(attack: String) -> void:
 		"FROST SLAM":
 			tip = "JUMP THE SHOCKWAVE"
 		"ICE BOULDERS":
-			tip = "LEAVE THE CIRCLE"
+			tip = "KEEP MOVING"
 		"HOWLING CHARGE":
 			tip = "ROLL OUT OF HIS WAY"
 	if CheatState.show_attack_hints(): # boss attack captions: tutorial only unless the ATTACK HINTS cheat is on
@@ -806,8 +861,15 @@ func _on_boss_hit_player(src: Node3D, damage: float) -> void:
 	_show_banner("HIT // -%d HP" % int(round(dmg)))
 	var away := player.global_position - src.global_position
 	away.y = 0.0
+	var kb := 8.0
+	if src.get("last_hit_knockback") != null:
+		kb = float(src.get("last_hit_knockback"))
 	if away.length_squared() > 0.0001:
-		player.velocity += away.normalized() * 8.0
+		player.velocity += away.normalized() * kb
+	# Frost Slam, its ring and the boulders chill Space Nomad (Elements: slows movement and attacks, stacks to a freeze).
+	var chill := int(src.get("last_hit_chill")) if src.get("last_hit_chill") != null else 0
+	if chill > 0:
+		Elements.chill_player(player, chill)
 	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
 		player.call("play_action_clip", &"hit_chest", 1.0)
 	_add_shake(0.5)

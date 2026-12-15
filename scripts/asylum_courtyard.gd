@@ -10,9 +10,14 @@ extends RefCounted
 ##   - South end: the landing and the heavy timber doors Space Nomad came in through
 ## Built with the pirate geometry kit (bevelled blocks, lathes, chains) and the baked asylum textures (asylum_materials.gd).
 ## Exposes ground() / keep_in() / obstacles for the enemies and fills `torches`, `flames` for the car to flicker.
+## Every clay urn / jar is its own breakable node (scripts/asylum_pot.gd, listed in `pots`) with a collider cut to its outline;
+## the car breaks them with the blade. Dec 14 collision pass: stairs and steps collide along the middle of their treads (no
+## sinking at the nosings, no floating in front of the first step), rubble mounds are low walkable domes instead of tall flat
+## drums, the fallen column collides along its drums, and the swung-open cell gates are solid.
 
 const Kit := preload("res://scripts/pirate_kit.gd")
 const M := preload("res://scripts/asylum_materials.gd")
+const Pot := preload("res://scripts/asylum_pot.gd")
 const PROPS := "res://assets/asylum/props/"
 
 # ---------------------------------------------------------------- layout (hall-local metres)
@@ -43,6 +48,12 @@ const NORTH_TOP := 15.6
 const DOOR_HW := 2.0      # exit door half-width
 const DOOR_RECT := 3.8    # door rectangle height above the terrace
 const COL_STEP := (GAL_Z0 - GAL_Z1) / 8.0
+## Collision ramps of the steps (through the middle of the treads): north steps (3 x 0.3 m rise, 0.5 m treads), south steps
+## (3 x 0.15 m, 0.42 m treads).
+const TER_RAMP_Z0 := TER_Z0 + 0.25
+const TER_RAMP_Z1 := TER_Z0 - 1.25
+const LAND_RAMP_Z0 := 19.0 - 0.21
+const LAND_RAMP_Z1 := 19.0 + 0.42 * 2.5
 
 var car: Node3D
 var hall: Node3D
@@ -53,6 +64,8 @@ var k: Kit
 var obstacles: Array[Vector3] = []
 var torches: Array[OmniLight3D] = []
 var flames: Array[MeshInstance3D] = []
+## Breakable clay urns and jars (asylum_pot.gd), in build order.
+var pots: Array[Node3D] = []
 var door_leaves: Array[Node3D] = []
 var exit_glow: MeshInstance3D
 var exit_light: OmniLight3D
@@ -69,6 +82,8 @@ var rim_slabs: Array[Rect2] = []
 ## The flat floor collider and the dark bed under the slabs (_ground()).
 var ground_shape: CollisionShape3D
 var ground_under: MeshInstance3D
+## Where a rubble mound's collider meets the floor, as a share of the heap's radius.
+var rubble_dome_foot: float = 0.9
 
 func build(owner_car: Node3D, root: Node3D) -> void:
 	car = owner_car
@@ -279,10 +294,12 @@ func _paving_all() -> void:
 		_solid_box(Vector3(s * (CX + (OUT_X - CX) * 0.5), GAL_Y - 0.25, (GAL_Z0 + GAL_Z1) * 0.5), Vector3(OUT_X - CX, 0.5, GAL_Z0 - GAL_Z1))
 		_solid_ramp(Vector3(s * (CX - 0.8), 0.0, (GAL_Z0 + GAL_Z1) * 0.5), Vector3(s * (CX - 0.4), GAL_Y, (GAL_Z0 + GAL_Z1) * 0.5), (GAL_Z0 - GAL_Z1) * 0.5)
 	# Terrace and landing colliders + their step ramps.
-	_solid_box(Vector3(0, TER_Y - 0.4, (TER_Z1 + Z_N) * 0.5), Vector3(CX * 2.0, 0.8, TER_Z1 - Z_N))
-	_solid_ramp(Vector3(0, 0.0, TER_Z0 + 0.1), Vector3(0, TER_Y, TER_Z1), CX)
-	_solid_box(Vector3(0, LAND_Y - 0.4, (LAND_Z + Z_S) * 0.5), Vector3(CX * 2.0, 0.8, Z_S - LAND_Z))
-	_solid_ramp(Vector3(0, 0.0, 18.9), Vector3(0, LAND_Y, LAND_Z), CX)
+	# The ramps run through the middle of each tread (half a step in front of the first riser up to half a tread short of the
+	# top), so feet neither sink into the nosings nor float in front of the steps; the flat top colliders meet them there.
+	_solid_box(Vector3(0, TER_Y - 0.4, (TER_RAMP_Z1 + Z_N) * 0.5), Vector3(CX * 2.0, 0.8, TER_RAMP_Z1 - Z_N))
+	_solid_ramp(Vector3(0, 0.0, TER_RAMP_Z0), Vector3(0, TER_Y, TER_RAMP_Z1), CX)
+	_solid_box(Vector3(0, LAND_Y - 0.4, (LAND_RAMP_Z1 + Z_S) * 0.5), Vector3(CX * 2.0, 0.8, Z_S - LAND_RAMP_Z1))
+	_solid_ramp(Vector3(0, 0.0, LAND_RAMP_Z0), Vector3(0, LAND_Y, LAND_RAMP_Z1), CX)
 	# Masonry fill under the raised floors (shows only at joints and edges).
 	k.tint = Color(0.45, 0.44, 0.43)
 	k.box(M.RUBBLE, Vector3(0, (TER_Y - 0.14) * 0.5, (TER_Z1 + Z_N) * 0.5), Vector3(CX * 2.0 + 1.0, TER_Y - 0.14, TER_Z1 - Z_N), Basis.IDENTITY, 0, 0.0)
@@ -536,6 +553,10 @@ func _cell(s: float, za: float, zb: float, idx: int) -> void:
 	var gate_mode := idx % 3
 	if gate_mode == 0:
 		_bar_gate(Vector3(fx - s * 0.25, GAL_Y, zc + open_hw - 0.05), s, open_hw * 2.0 - 0.1, 2.9, -s * 1.9)
+		# The open gate stands in the cell: its bars are solid (they were walk-through).
+		var gw := open_hw * 2.0 - 0.1
+		var gb := Basis(Vector3.UP, -s * 1.9)
+		_solid_box(Vector3(fx - s * 0.25, GAL_Y, zc + open_hw - 0.05) + gb * Vector3(0.0, 1.45, -gw * 0.5), Vector3(0.1, 2.9, gw), gb)
 	elif gate_mode == 2:
 		_bar_gate(Vector3(s * (GAL_X - 1.3), GAL_Y + 0.05, zc - 1.2), s, open_hw * 1.8, 2.6, 0.0, true)
 	# Barred window in the outer wall with a cold glow behind it.
@@ -629,23 +650,31 @@ func _urn(pos: Vector3, kind: int, sc: float) -> void:
 			prof = PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.13, 0.0), Vector2(0.2, 0.15), Vector2(0.27, 0.55), Vector2(0.26, 0.95), Vector2(0.18, 1.22), Vector2(0.12, 1.3), Vector2(0.15, 1.36), Vector2(0.1, 1.37)])
 		_:
 			prof = PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.17, 0.0), Vector2(0.28, 0.1), Vector2(0.36, 0.35), Vector2(0.37, 0.52)])
-	var keep := k.xf
-	k.xf = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sc), pos)
-	k.tint = Color(rng.randf_range(0.75, 1.0), rng.randf_range(0.7, 0.95), rng.randf_range(0.68, 0.9))
-	k.lathe(M.CLAY, Vector3.ZERO, prof, 16)
+	# Same random draws in the same order as before, so the rest of the courtyard is unchanged.
+	var yaw := rng.randf() * TAU
+	var tint := Color(rng.randf_range(0.75, 1.0), rng.randf_range(0.7, 0.95), rng.randf_range(0.68, 0.9))
+	var pot := Pot.new()
+	pot.name = "ClayPot%d" % pots.size()
+	pot.position = pos
+	hall.add_child(pot)
+	var pk := Kit.new()
+	pk.xf = Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3.ZERO)
+	pk.tint = tint
+	pk.lathe(M.CLAY, Vector3.ZERO, prof, 16)
 	if kind == 3:
-		k.lathe(M.CLAY_IN, Vector3.ZERO, prof, 16)
+		pk.lathe(M.CLAY_IN, Vector3.ZERO, prof, 16)
 		# Jagged rim: a ring of shards standing up at uneven heights.
 		for i in 9:
 			var a := TAU * i / 9.0 + rng.randf() * 0.2
 			var hgt := rng.randf_range(0.05, 0.3)
 			var p := Vector3(cos(a) * 0.355, 0.52 + hgt * 0.5, sin(a) * 0.355)
-			k.box(M.CLAY, p, Vector3(0.035, hgt, 0.2), Basis(Vector3.UP, -a), 0, 0.01)
-	k.tint = Color(1, 1, 1)
-	k.xf = keep
-	var r := 0.36 * sc
-	_solid_cyl(pos, r, 1.1 * sc)
-	_ob(pos.x, pos.z, r + 0.15)
+			pk.box(M.CLAY, p, Vector3(0.035, hgt, 0.2), Basis(Vector3.UP, -a), 0, 0.01)
+	pk.tint = Color(1, 1, 1)
+	pot.setup(pk.commit(pot, true, "Pot"), prof, kind, sc, yaw, tint)
+	pot.court = self
+	pot.obstacle_index = obstacles.size()
+	pots.append(pot)
+	_ob(pos.x, pos.z, 0.36 * sc + 0.15)
 
 func _shards(pos: Vector3, n: int) -> void:
 	for i in n:
@@ -670,8 +699,24 @@ func _rubble_heap(c: Vector3, radius: float, height: float, solid: bool = true) 
 		var d := radius * rng.randf_range(0.7, 1.25)
 		_box(M.ASHLAR, c + Vector3(cos(a) * d, 0.03, sin(a) * d), Vector3(rng.randf_range(0.06, 0.16), 0.06, rng.randf_range(0.05, 0.14)), Basis.from_euler(Vector3(rng.randf(), rng.randf() * TAU, rng.randf())), 0.015, _tint(0.5, 0.75))
 	if solid:
-		_solid_cyl(c + Vector3(0, -0.1, 0), radius * 0.72, height + 0.1)
+		_solid_dome(c, radius, height)
 		_ob(c.x, c.z, radius * 0.85)
+
+## Low convex mound collider following a rubble heap's outline (was a tall flat-topped drum: you clipped into the outer stones
+## and stood on air at its rim). Its flanks stay under ~37 degrees, so Space Nomad walks up onto the heap.
+func _solid_dome(c: Vector3, radius: float, height: float) -> void:
+	var pts := PackedVector3Array()
+	var rings := [Vector2(rubble_dome_foot * radius, -0.05), Vector2(0.65 * radius, 0.28 * height + 0.05), Vector2(0.3 * radius, 0.55 * height + 0.1)]
+	for rg: Vector2 in rings:
+		for i in 12:
+			var a := TAU * i / 12.0
+			pts.append(c + Vector3(cos(a) * rg.x, rg.y, sin(a) * rg.x))
+	pts.append(c + Vector3(0.0, 0.65 * height + 0.15, 0.0))
+	var cs := CollisionShape3D.new()
+	var sh := ConvexPolygonShape3D.new()
+	sh.points = pts
+	cs.shape = sh
+	solids.add_child(cs)
 
 # ---------------------------------------------------------------- north end (exit)
 
@@ -701,7 +746,10 @@ func _north_end() -> void:
 			k.tint = Color(0.75, 0.73, 0.7)
 			k.box(M.RUBBLE, Vector3(sx, (TER_Y + top - rise) * 0.5, z), Vector3(CX - STAIR_X - 0.02, maxf(top - rise - TER_Y, 0.02), run), Basis.IDENTITY, 0, 0.0)
 			k.tint = Color(1, 1, 1)
-		_solid_ramp(Vector3(sx, TER_Y, STAIR_Z0 + 0.1), Vector3(sx, BAL_Y, BAL_Z + 0.05), (CX - STAIR_X) * 0.5, TER_Y - 0.2)
+		# Collision through the middle of the treads: from half a tread in front of the first riser to half a tread short of the
+		# balcony, then flat at balcony height for the last half tread.
+		_solid_ramp(Vector3(sx, TER_Y, STAIR_Z0 + run * 0.5), Vector3(sx, BAL_Y, BAL_Z + run * 0.5), (CX - STAIR_X) * 0.5, TER_Y - 0.2)
+		_solid_box(Vector3(sx, BAL_Y - 0.15, BAL_Z + run * 0.25 + 0.05), Vector3(CX - STAIR_X, 0.3, run * 0.5 + 0.1))
 		# Balustrade along the inner side of the stairs and round the balcony.
 		_balustrade(Vector3(s * (STAIR_X + 0.15), TER_Y, STAIR_Z0 - 0.3), Vector3(s * (STAIR_X + 0.15), BAL_Y, BAL_Z + 0.2))
 		_balustrade(Vector3(s * (STAIR_X + 0.15), BAL_Y, BAL_Z + 0.15), Vector3(s * (BAL_X + 0.15), BAL_Y, BAL_Z + 0.15))
@@ -1052,15 +1100,25 @@ func _courtyard_ruin() -> void:
 		var d2 := (dir + Vector3(rng.randf_range(-0.15, 0.15), 0, rng.randf_range(-0.15, 0.15))).normalized()
 		k.tint = _tint(0.62, 0.84)
 		k.cyl(M.ASHLAR, p - d2 * l * 0.5, p + d2 * l * 0.5, 0.36, 0.35, 14, true)
+		_solid_box(p, Vector3(0.68, 0.7, l), Basis.looking_at(d2, Vector3.UP)) # this drum, lying on the paving
 		at += l + rng.randf_range(0.05, 0.25)
 	k.tint = Color(1, 1, 1)
 	k.tint = _tint(0.6, 0.8)
 	k.lathe(M.ASHLAR, base + dir * (at + 0.4) + Vector3(0, 0.0, 0), PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.5, 0.0), Vector2(0.55, 0.12), Vector2(0.36, 0.3), Vector2(0.0, 0.3)]), 14, Basis(Vector3.FORWARD, 1.2))
 	k.tint = Color(1, 1, 1)
 	_box(M.ASHLAR, base + dir * (at + 0.8) + Vector3(0.0, 0.22, 0.3), Vector3(1.1, 0.22, 1.1), Basis.from_euler(Vector3(0.5, 0.6, 0.2)), 0.04, _tint(0.6, 0.8))
+	# The toppled base (a disc on its edge) and the loose block beside it collide as they lie.
+	var tb := Basis(Vector3.FORWARD, 1.2)
+	var cs_b := CollisionShape3D.new()
+	var sh_b := CylinderShape3D.new()
+	sh_b.radius = 0.53
+	sh_b.height = 0.3
+	cs_b.shape = sh_b
+	cs_b.transform = Transform3D(tb, base + dir * (at + 0.4) + tb * Vector3(0.0, 0.15, 0.0))
+	solids.add_child(cs_b)
+	_solid_box(base + dir * (at + 0.8) + Vector3(0.0, 0.22, 0.3), Vector3(1.1, 0.22, 1.1), Basis.from_euler(Vector3(0.5, 0.6, 0.2)))
 	for i in 3:
 		var p := base + dir * (0.8 + i * 1.1)
-		_solid_cyl(Vector3(p.x, 0.0, p.z), 0.42, 0.72)
 		_ob(p.x, p.z, 0.6)
 	_rubble_heap(base + dir * 2.2 + Vector3(0.7, 0, 0.4), 0.9, 0.3, false)
 	# Broken column stump standing in the courtyard (cover).
@@ -1170,14 +1228,14 @@ func _ash_motes() -> void:
 
 ## Height of the walkable floor under (x, z).
 func ground(x: float, z: float) -> float:
-	if z <= TER_Z1:
+	if z <= TER_RAMP_Z1:
 		return TER_Y
-	if z < TER_Z0:
-		return lerpf(0.0, TER_Y, (TER_Z0 - z) / (TER_Z0 - TER_Z1))
-	if z >= LAND_Z:
+	if z < TER_RAMP_Z0:
+		return lerpf(0.0, TER_Y, (TER_RAMP_Z0 - z) / (TER_RAMP_Z0 - TER_RAMP_Z1))
+	if z >= LAND_RAMP_Z1:
 		return LAND_Y
-	if z > 18.9 and absf(x) < CX - 0.4:
-		return lerpf(0.0, LAND_Y, (z - 18.9) / (LAND_Z - 18.9))
+	if z > LAND_RAMP_Z0 and absf(x) < CX - 0.4:
+		return lerpf(0.0, LAND_Y, (z - LAND_RAMP_Z0) / (LAND_RAMP_Z1 - LAND_RAMP_Z0))
 	var ax := absf(x)
 	if ax >= CX - 0.4:
 		return GAL_Y

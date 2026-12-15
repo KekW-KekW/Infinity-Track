@@ -9,6 +9,8 @@ const PlayerHealth := preload("res://scripts/player_health.gd")
 const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
+const StimPacks := preload("res://scripts/stim_packs.gd")
+const StimPackHud := preload("res://scripts/stim_pack_hud.gd")
 const DEATH_SONG_PATH := "res://Music/Hotel You Died.mp3"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 
@@ -44,8 +46,32 @@ const FONT_PATH := "res://fonts/frosty_ui.tres"
 @export var max_data_chips_drop: int = 3
 ## Chips fly toward Space Nomad when closer than this (metres).
 @export var chip_magnet_radius: float = 4.5
-## Chance (0-1) that any enemy kill, bosses included, drops a health potion (heals half of max HP). 0.25 = 25%.
-@export_range(0.0, 1.0, 0.01) var potion_drop_chance: float = 0.25
+## Chance (0-1) that any enemy kill, bosses included, drops an HP Stim-Pack (it used to be an instant health potion). 0.2 = 20%.
+@export_range(0.0, 1.0, 0.01) var potion_drop_chance: float = 0.2
+## Chance (0-1) of that drop while the luck cheat is on. 0.5 = 50%.
+@export_range(0.0, 1.0, 0.01) var potion_drop_chance_lucky: float = 0.5
+@export_group("HP Stim-Pack")
+## Key that injects a stim and heals Space Nomad.
+@export var stim_heal_key: String = "V"
+## Most Stim-Packs that can be carried.
+@export var stim_pack_max: int = 6
+## Stim-Packs carried at the start of a run (and again after YOU DIED).
+@export var stim_pack_starting_count: int = 3
+## HP restored by one injection.
+@export var stim_heal_amount: float = 35.0
+## Seconds between injections.
+@export var stim_use_cooldown: float = 1.0
+## Data Chips one Stim-Pack costs at the Shop Car and the vending machine.
+@export var stim_shop_cost: int = 5
+## Data Chips paid instead when a dropped Stim-Pack is picked up while already carrying stim_pack_max.
+@export var stim_full_pickup_chips: int = 2
+## Where the STIMS plate sits: offset (pixels, 1280x720 canvas) of its bottom-right corner from the screen's
+## bottom-right corner. Negative = inward (left / up).
+@export var stim_hud_offset: Vector2 = Vector2(-28.0, -24.0)
+## Colour of the Stim-Pack everywhere: injector liquid and glow, pickup lamp, injection / heal effects, STIMS plate.
+@export var stim_color: Color = Color(1.0, 0.1, 0.12)
+## true: no Shift sprint (or swim boost) while a stim is being used (injection + gradual heal, about 2 s).
+@export var stim_blocks_sprint: bool = true
 @export_group("Item Rarity Roll Weights")
 ## Shop / chest items roll a number 1..(sum of these) and the weight ranges pick the rarity.
 @export var rarity_weight_common: int = 75
@@ -142,6 +168,16 @@ func _ready() -> void:
 	DataChips.max_data_chips_drop = max_data_chips_drop
 	DataChips.chip_magnet_radius = chip_magnet_radius
 	DataChips.potion_drop_chance = potion_drop_chance
+	DataChips.potion_drop_chance_lucky = potion_drop_chance_lucky
+	StimPacks.stim_heal_key = stim_heal_key
+	StimPacks.stim_pack_max = stim_pack_max
+	StimPacks.stim_pack_starting_count = stim_pack_starting_count
+	StimPacks.stim_heal_amount = stim_heal_amount
+	StimPacks.stim_use_cooldown = stim_use_cooldown
+	StimPacks.stim_shop_cost = stim_shop_cost
+	StimPacks.stim_full_pickup_chips = stim_full_pickup_chips
+	StimPacks.stim_color = stim_color
+	StimPacks.stim_blocks_sprint = stim_blocks_sprint
 	ItemRarity.rarity_weight_common = rarity_weight_common
 	ItemRarity.rarity_weight_uncommon = rarity_weight_uncommon
 	ItemRarity.rarity_weight_rare = rarity_weight_rare
@@ -377,6 +413,12 @@ void fragment() {
 	_last_chips = DataChips.balance
 	_chips_label.text = "DATA CHIPS: %d" % _last_chips
 
+	# HP Stim-Pack counter ("STIMS: X/6") in the bottom-right corner + the heal key (stim_pack_hud.gd).
+	var stim_hud := StimPackHud.new()
+	stim_hud.plate_offset = stim_hud_offset
+	stim_hud.setup(_player, _font, _bar_fill, _bar_w)
+	add_child(stim_hud)
+
 	# Death screen.
 	_death_dim = ColorRect.new()
 	_full(_death_dim)
@@ -513,7 +555,7 @@ func _physics_process(delta: float) -> void:
 	var enabled := bool(_player.get("controls_enabled")) and not bool(_player.get("inventory_open"))
 	var vel := _player.get("velocity") as Vector3
 	var moving := enabled and Vector2(vel.x, vel.z).length() > 0.8
-	var sprinting := moving and Input.is_physical_key_pressed(KEY_SHIFT) and PlayerOvercharge.can_boost()
+	var sprinting := moving and Input.is_physical_key_pressed(KEY_SHIFT) and PlayerOvercharge.can_boost() and not StimPacks.blocks_sprint()
 	if sprinting:
 		PlayerOvercharge.drain(sprint_drain_rate * delta)
 	_player.set("move_speed", _base_speed * (sprint_speed_multiplier if sprinting else 1.0))
@@ -597,6 +639,7 @@ func _return_to_main_menu() -> void:
 	_dying = false
 	PlayerHealth.reset()
 	PlayerOvercharge.reset()
+	StimPacks.reset()
 	DataChips.reset_on_death()
 	Engine.set_meta("infinity_train_return_to_hub", false) # false => hub plays the full intro sequence
 	# Fade the death song out first so the Train Title Intro starts without overlap.
