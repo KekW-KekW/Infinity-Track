@@ -32,6 +32,7 @@ const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
 const Projectile := preload("res://scripts/weapon_archetype_projectile.gd")
 const Models := preload("res://scripts/weapon_archetype_models.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
+const WeightKnockback := preload("res://scripts/weight_knockback_system.gd")
 
 const TIER_LOW := "low"
 const TIER_MEDIUM := "medium"
@@ -145,10 +146,16 @@ var _combo: Dictionary = {}  # weapon id -> int (swing counter)
 var _momentum: Dictionary = {} # weapon id -> {stacks, until}
 var _marker_frame: int = -1
 var guard_until_msec: int = 0
+## Enemy Weight Registry & Weight-Based Knockback (scripts/weight_knockback_system.gd): weights decide the shove when both
+## the weapon and the enemy have one; otherwise the tier knockback above is used.
+var weight_system: Node
 
 func _init() -> void:
 	process_priority = 900 # after every enemy has moved, before the EnemyBody solver (1000) separates overlaps
 	_build_table()
+	weight_system = WeightKnockback.new()
+	weight_system.name = "WeightKnockbackSystem"
+	add_child(weight_system)
 
 # ---------------------------------------------------------------- weapon table
 
@@ -677,7 +684,7 @@ func resolve_melee(id: String, car: Node3D, player: Node3D, origin: Vector3, fac
 			apply_pull(t, player, str(d["tier"]), kb_scale)
 			apply_hold(t, 0.2, float(d.get("entangle", 0.8)))
 		else:
-			apply_knockback(t, kb_dir, str(d["tier"]), kb_scale, player)
+			apply_knockback(t, kb_dir, str(d["tier"]), kb_scale, player, id)
 		if d.has("stagger"):
 			apply_hold(t, 0.0, float(d["stagger"]))
 		if d.has("pin"):
@@ -706,7 +713,7 @@ func _follow_up(id: String, car: Node3D, player: Node3D, dmg: float) -> void:
 		var t: Node3D = p["target"]
 		_deal(id, t, dmg, {"follow_up": true, "tier": str(d["tier"])})
 		if is_instance_valid(t) and t.get("alive") != false:
-			apply_knockback(t, p["dir"], str(d["tier"]), float(d.get("tier_scale", 1.0)), player)
+			apply_knockback(t, p["dir"], str(d["tier"]), float(d.get("tier_scale", 1.0)), player, id)
 
 ## Throws / fires a ranged weapon from `origin` along `dir`. Projectiles are added under `car`. Returns the spawned nodes.
 func fire(id: String, car: Node3D, player: Node3D, origin: Vector3, dir: Vector3) -> Array:
@@ -900,7 +907,7 @@ func projectile_hit(id: String, target: Node3D, dir: Vector3, travelled: float, 
 	if bool(d.get("pull", false)):
 		apply_pull(target, thrower, tier, kb_scale)
 	elif push:
-		apply_knockback(target, dir, tier, kb_scale, thrower)
+		apply_knockback(target, dir, tier, kb_scale, thrower, id)
 	if d.has("snare"):
 		apply_hold(target, float(d.get("snare_factor", 0.2)), float(d["snare"]))
 	if d.has("stagger"):
@@ -920,14 +927,14 @@ func explode(id: String, car: Node3D, centre: Vector3, thrower: Node3D = null) -
 		if effect == "flash":
 			_deal(id, t, 0.0, {"tier": str(d["tier"]), "stun": true})
 			apply_hold(t, 0.0, float(d.get("stun", 2.0)))
-			apply_knockback(t, p["dir"], str(d["tier"]), float(d.get("tier_scale", 1.0)) * (1.0 - 0.5 * f), thrower)
+			apply_knockback(t, p["dir"], str(d["tier"]), float(d.get("tier_scale", 1.0)) * (1.0 - 0.5 * f), thrower, id)
 		else:
 			_deal(id, t, damage_of(id) * lerpf(1.0, 0.4, f), {"tier": str(d["tier"]), "explosion": true})
 			if is_instance_valid(t) and t.get("alive") != false:
 				var dir: Vector3 = p["dir"]
 				if dir == Vector3.ZERO:
 					dir = Vector3(randf() - 0.5, 0.0, randf() - 0.5).normalized()
-				apply_knockback(t, dir, str(d["tier"]), float(d.get("tier_scale", 1.0)) * lerpf(1.0, 0.45, f), thrower)
+				apply_knockback(t, dir, str(d["tier"]), float(d.get("tier_scale", 1.0)) * lerpf(1.0, 0.45, f), thrower, id)
 		caught.append(t)
 	return caught
 
@@ -945,7 +952,7 @@ func zone_tick(id: String, centre: Vector3, radius: float, damaging: bool) -> Ar
 			if d.has("snare"):
 				apply_hold(t, float(d.get("snare_factor", 0.4)), float(d["snare"]))
 			if damaging and float(d.get("tier_scale", 1.0)) > 0.0 and p["dir"] != Vector3.ZERO:
-				apply_knockback(t, p["dir"], str(d["tier"]), float(d.get("tier_scale", 1.0)))
+				apply_knockback(t, p["dir"], str(d["tier"]), float(d.get("tier_scale", 1.0)), null, id)
 		caught.append(t)
 	return caught
 
@@ -996,9 +1003,11 @@ func _radius(enemy: Node3D) -> float:
 	return r if r > 0.0 else EnemyBody.DEFAULT_RADIUS
 
 ## Shoves `enemy` along `direction` by its tier distance x `scale`. Returns the distance asked for (0 = immovable).
-func apply_knockback(enemy: Node3D, direction: Vector3, tier: String, scale: float = 1.0, source: Node3D = null) -> float:
-	var dist := knockback_distance(tier) * scale * knockback_factor(enemy)
-	if _push(enemy, direction, dist, source) <= 0.0:
+## `weapon_id` lets the weight system (weight_knockback_system.gd) decide the distance from weapon vs enemy weight.
+func apply_knockback(enemy: Node3D, direction: Vector3, tier: String, scale: float = 1.0, source: Node3D = null, weapon_id: String = "") -> float:
+	var weighted := _weighted_distance(enemy, weapon_id, scale)
+	var dist := weighted if weighted >= 0.0 else knockback_distance(tier) * scale * knockback_factor(enemy)
+	if _push(enemy, direction, dist, source, weighted >= 0.0) <= 0.0:
 		return 0.0
 	knockback_applied.emit(enemy, tier, dist)
 	return dist
@@ -1016,7 +1025,31 @@ func apply_pull(enemy: Node3D, toward: Node3D, tier: String, scale: float = 1.0)
 	knockback_applied.emit(enemy, tier, -dist)
 	return dist
 
-func _push(enemy: Node3D, direction: Vector3, dist: float, source: Node3D = null) -> float:
+## Weight-based shove in metres for `weapon_id` on `enemy`; negative = no weights apply (use the tier knockback).
+## The hit's falloff (blast edge, shock ring) still scales it: `scale` / the weapon's tier_scale, capped at 1.
+func _weighted_distance(enemy: Node3D, weapon_id: String, scale: float) -> float:
+	if weight_system == null or enemy == null or not is_instance_valid(enemy) or not knockback_enabled:
+		return -1.0
+	var m := float(weight_system.call("knockback_meters", weapon_id, enemy))
+	if m < 0.0:
+		return -1.0
+	if _hard_immovable(enemy):
+		return 0.0
+	var falloff := 1.0
+	if weapon_id != "" and has_weapon(weapon_id):
+		var ts := float(_def(weapon_id).get("tier_scale", 1.0))
+		falloff = clampf(scale / ts, 0.0, 1.0) if ts > 0.0 else 0.0
+	return m * falloff
+
+## Immovable whatever the weights: knockback-immune, frozen solid, or held still by its own scripted move.
+func _hard_immovable(enemy: Node3D) -> bool:
+	if enemy.get("knockback_immune") == true:
+		return true
+	if not enemy.is_processing() and not enemy.is_physics_processing():
+		return true
+	return enemy.has_method(&"_body_pinned") and bool(enemy.call(&"_body_pinned"))
+
+func _push(enemy: Node3D, direction: Vector3, dist: float, source: Node3D = null, weighted: bool = false) -> float:
 	if enemy == null or not is_instance_valid(enemy) or not enemy.is_inside_tree() or enemy.get("alive") == false:
 		return 0.0
 	direction.y = 0.0
@@ -1026,6 +1059,7 @@ func _push(enemy: Node3D, direction: Vector3, dist: float, source: Node3D = null
 	var id := enemy.get_instance_id()
 	var cur: Dictionary = _kb.get(id, {})
 	if not cur.is_empty():
+		weighted = weighted or bool(cur.get("weighted", false))
 		var sum: Vector3 = (cur["dir"] as Vector3) * float(cur["remaining"]) + direction * dist
 		if sum.length() > 0.01:
 			dist = minf(sum.length(), maxf(float(cur["remaining"]), dist) * 1.2)
@@ -1033,7 +1067,7 @@ func _push(enemy: Node3D, direction: Vector3, dist: float, source: Node3D = null
 	var exclude: Array[RID] = []
 	if source is CollisionObject3D:
 		exclude.append((source as CollisionObject3D).get_rid())
-	_kb[id] = {"node": enemy, "dir": direction, "remaining": dist, "exclude": exclude}
+	_kb[id] = {"node": enemy, "dir": direction, "remaining": dist, "exclude": exclude, "weighted": weighted}
 	return dist
 
 func is_knocked_back(enemy: Node3D) -> bool:
@@ -1086,7 +1120,8 @@ func _step_knockback(delta: float) -> void:
 	for id in _kb.keys():
 		var k: Dictionary = _kb[id]
 		var e: Node3D = k["node"] if is_instance_valid(k["node"]) else null
-		if e == null or not e.is_inside_tree() or e.get("alive") == false or knockback_factor(e) <= 0.0:
+		if e == null or not e.is_inside_tree() or e.get("alive") == false \
+				or (_hard_immovable(e) if bool(k.get("weighted", false)) else knockback_factor(e) <= 0.0):
 			_kb.erase(id)
 			continue
 		var remaining := float(k["remaining"])
