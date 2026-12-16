@@ -4,8 +4,9 @@ extends Node
 ## archetype-weapon shove. Every number lives in the exports below: change the defaults here to retune the whole game.
 ##
 ## Rules (weapon weight vs enemy weight):
-##   enemy heavier than weapon  -> heavier_enemy_knockback_feet (0 = does not move)
-##   equal weight               -> equal_weight_knockback_feet (1 ft)
+##   enemy 2+ classes heavier   -> enemy_plus_two_or_more_knockback_feet (0 = does not move)
+##   enemy 1 class heavier      -> enemy_plus_one_class_knockback_feet (0.5 ft)
+##   even weight class          -> even_weight_knockback_feet (1 ft)
 ##   weapon heavier             -> knockback_step_distances[steps - 1] (2 / 4 / 6 / 8 ft), steps = (weapon - enemy) / weight_per_step;
 ##                                 past the end of the table each extra step adds feet_per_step_past_table
 ##   Biodome Forest             -> any of its enemies with weight >= biodome_immovable_min_weight never moves
@@ -18,10 +19,12 @@ extends Node
 @export var weight_knockback_enabled: bool = true
 
 @export_group("Knockback Rules")
-## Feet an enemy moves when it is heavier than the weapon.
-@export var heavier_enemy_knockback_feet: float = 0.0
-## Feet an enemy moves when the weapon weighs the same.
-@export var equal_weight_knockback_feet: float = 1.0
+## Feet an enemy moves when it is 2 or more weight classes heavier than the weapon.
+@export var enemy_plus_two_or_more_knockback_feet: float = 0.0
+## Feet an enemy moves when it is exactly 1 weight class heavier than the weapon.
+@export var enemy_plus_one_class_knockback_feet: float = 0.5
+## Feet an enemy moves when the weapon is in the same weight class.
+@export var even_weight_knockback_feet: float = 1.0
 ## Feet for 1, 2, 3, 4 ... steps of extra weapon weight (weight-5 reference: weapon 6 = 2 ft, 7 = 4 ft, 8 = 6 ft, 9 = 8 ft).
 @export var knockback_step_distances: PackedFloat32Array = PackedFloat32Array([2.0, 4.0, 6.0, 8.0])
 ## Weight difference that counts as one step.
@@ -62,17 +65,26 @@ extends Node
 	"Lord of Snow": 6.0, "Conductor (Cindermaw)": 6.0, "Mutant": 6.0, "Black Knight": 6.0, "Undead Demon": 6.0,
 	"Abominable Snowman": 6.0, "Surge (Red Spaceman)": 5.0, "Pirate Captain": 5.0,
 }
-## Weapon weights by archetype id. Negative = not assigned yet (that weapon keeps the old tier knockback).
+## Weapon weight classes (1 light .. 5 heaviest) by archetype id. Negative = unassigned (keeps the old tier knockback).
+## The starting Dagger (Laser Light Blade) is class 1 but has no knockback at all, so it is not listed.
 @export var weapon_weights: Dictionary = {
-	"katana": -1.0, "greatsword": -1.0, "zweihander": -1.0, "fire_axe": -1.0, "battleaxe": -1.0, "rapier": -1.0,
-	"scimitar": -1.0, "cleaver": -1.0, "machete": -1.0, "scythe": -1.0, "trident": -1.0, "glaive": -1.0, "lance": -1.0,
-	"morning_star": -1.0, "club": -1.0, "sledgehammer": -1.0, "tonfa": -1.0, "nunchaku": -1.0, "kusarigama": -1.0,
-	"whip": -1.0, "katar": -1.0, "claws": -1.0, "chainsaw": -1.0,
-	"throwing_knife": -1.0, "shuriken": -1.0, "kunai": -1.0, "tomahawk": -1.0, "javelin": -1.0, "pilum": -1.0,
-	"boomerang": -1.0, "chakram": -1.0, "bolas": -1.0, "dart": -1.0, "harpoon": -1.0, "throwing_club": -1.0,
-	"frag_grenade": -1.0, "flashbang": -1.0, "smoke_grenade": -1.0, "incendiary_grenade": -1.0, "molotov": -1.0,
-	"pipe_bomb": -1.0, "dynamite": -1.0, "caltrops": -1.0,
-	"pistol": -1.0, "bow": -1.0, "machine_gun": -1.0, "shotgun": -1.0, "grenade_launcher": -1.0, "sniper_rifle": -1.0,
+	# Class 1
+	"cleaver": 1.0, "tonfa": 1.0, "nunchaku": 1.0, "katar": 1.0, "claws": 1.0,
+	"chainsaw": 1.0, "whip": 1.0, "kusarigama": 1.0, "harpoon": 1.0, "boomerang": 1.0, "bow": 1.0, "pistol": 1.0, "machine_gun": 1.0,
+	"smoke_grenade": 1.0, "incendiary_grenade": 1.0, "molotov": 1.0, "caltrops": 1.0, "throwing_knife": 1.0, "dart": 1.0,
+	"shuriken": 1.0, "kunai": 1.0, "tomahawk": 1.0,
+	# Class 2
+	"katana": 2.0, "rapier": 2.0, "scimitar": 2.0, "machete": 2.0, "club": 2.0,
+	"javelin": 2.0, "chakram": 2.0, "bolas": 2.0, "pilum": 2.0,
+	# Class 3
+	"shotgun": 3.0, "throwing_club": 3.0,
+	# Class 4
+	"zweihander": 4.0, "scythe": 4.0, "trident": 4.0, "glaive": 4.0, "morning_star": 4.0,
+	"frag_grenade": 4.0, "pipe_bomb": 4.0, "dynamite": 4.0, "flashbang": 4.0,
+	# Class 5
+	"sledgehammer": 5.0, "greatsword": 5.0, "lance": 5.0, "battleaxe": 5.0, "grenade_launcher": 5.0, "sniper_rifle": 5.0,
+	# Not in your class list yet
+	"fire_axe": -1.0,
 }
 
 @export_group("Lookup (script -> table entry)")
@@ -218,14 +230,17 @@ func knockback_feet(weapon_id: String, enemy: Node) -> float:
 
 ## The weight table itself: feet for a weapon weight against an enemy weight.
 func feet_for_weights(weapon_w: float, enemy_w: float) -> float:
-	if is_equal_approx(weapon_w, enemy_w):
-		return maxf(equal_weight_knockback_feet, 0.0)
-	if enemy_w > weapon_w:
-		return maxf(heavier_enemy_knockback_feet, 0.0)
+	var class_delta := enemy_w - weapon_w
+	if is_equal_approx(class_delta, 0.0):
+		return maxf(even_weight_knockback_feet, 0.0)
+	if class_delta > 0.0:
+		if class_delta < 2.0 * maxf(weight_per_step, 0.001) - 0.0001:
+			return maxf(enemy_plus_one_class_knockback_feet, 0.0)
+		return maxf(enemy_plus_two_or_more_knockback_feet, 0.0)
 	var steps := maxi(int(floor((weapon_w - enemy_w) / maxf(weight_per_step, 0.001) + 0.0001)), 1)
 	var n := knockback_step_distances.size()
 	if n == 0:
-		return maxf(equal_weight_knockback_feet, 0.0)
+		return maxf(even_weight_knockback_feet, 0.0)
 	if steps <= n:
 		return maxf(knockback_step_distances[steps - 1], 0.0)
 	return maxf(knockback_step_distances[n - 1] + feet_per_step_past_table * float(steps - n), 0.0)
