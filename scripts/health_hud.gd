@@ -79,14 +79,14 @@ const FONT_PATH := "res://fonts/frosty_ui.tres"
 @export var rarity_weight_rare: int = 13
 @export var rarity_weight_epic: int = 9
 @export var rarity_weight_legend: int = 5
-@export_group("Armor Overshield (per piece, max 20)")
+@export_group("Armor Overshield (per piece, max 40)")
 ## Centre overshield per rarity; each piece rolls this +/- the spread.
-@export_range(1, 20) var overshield_common: int = 4
-@export_range(1, 20) var overshield_uncommon: int = 8
-@export_range(1, 20) var overshield_rare: int = 12
-@export_range(1, 20) var overshield_epic: int = 16
-@export_range(1, 20) var overshield_legend: int = 20
-@export var overshield_roll_spread: int = 2
+@export_range(1, 40) var overshield_common: int = 8
+@export_range(1, 40) var overshield_uncommon: int = 16
+@export_range(1, 40) var overshield_rare: int = 24
+@export_range(1, 40) var overshield_epic: int = 32
+@export_range(1, 40) var overshield_legend: int = 40
+@export var overshield_roll_spread: int = 4
 @export_group("Legendary Necklace Age")
 ## Death age raised by this many years (random in min..max) while a Legendary necklace is worn.
 @export var necklace_age_bonus_min: int = 20
@@ -95,11 +95,11 @@ const FONT_PATH := "res://fonts/frosty_ui.tres"
 @export_range(0.0, 100.0, 0.1) var necklace_immortal_chance: float = 1.0
 @export_group("Armor Max Over Charge (per piece)")
 ## Max OVER CHARGE each armor piece adds, by rarity.
-@export var oc_max_common: float = 5.0
-@export var oc_max_uncommon: float = 10.0
-@export var oc_max_rare: float = 15.0
-@export var oc_max_epic: float = 25.0
-@export var oc_max_legend: float = 40.0
+@export var oc_max_common: float = 10.0
+@export var oc_max_uncommon: float = 20.0
+@export var oc_max_rare: float = 30.0
+@export var oc_max_epic: float = 50.0
+@export var oc_max_legend: float = 80.0
 @export_group("Item Scrapping (Data Chips)")
 ## Data Chips paid when scrapping an item of this rarity in the inventory (hover it + press X).
 @export var scrap_yield_common: int = 1

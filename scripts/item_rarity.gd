@@ -26,13 +26,13 @@ static var rarity_weight_legend: int = 5
 ## Overshield range per piece by tier (hard cap 20).
 ## Each piece rolls its tier's centre value +/- overshield_roll_spread, clamped to 1..OVERSHIELD_CAP
 ## (defaults give Common 2-6, Uncommon 6-10, Rare 10-14, Epic 14-18, Legend 18-20; pushed in from HealthHUD exports).
-static var overshield_common: int = 4
-static var overshield_uncommon: int = 8
-static var overshield_rare: int = 12
-static var overshield_epic: int = 16
-static var overshield_legend: int = 20
-static var overshield_roll_spread: int = 2
-const OVERSHIELD_CAP := 20
+static var overshield_common: int = 8
+static var overshield_uncommon: int = 16
+static var overshield_rare: int = 24
+static var overshield_epic: int = 32
+static var overshield_legend: int = 40
+static var overshield_roll_spread: int = 4
+const OVERSHIELD_CAP := 40
 ## Weapons always roll BLADE DAMAGE as one of their bonus effects (value grows with rarity, see EFFECT_VALUES), and a Common
 ## weapon gets that one; the other effects are picked at random as before.
 static var weapon_always_damage_bonus: bool = true
@@ -66,11 +66,11 @@ static var scrap_yield_legend: int = 20
 static var scrap_yield_starter_blade: int = 1
 static var scrap_yield_find_me_note: int = 1
 ## Max OVER CHARGE added per armor piece by rarity (pushed in from the HealthHUD exports).
-static var oc_max_common: float = 5.0
-static var oc_max_uncommon: float = 10.0
-static var oc_max_rare: float = 15.0
-static var oc_max_epic: float = 25.0
-static var oc_max_legend: float = 40.0
+static var oc_max_common: float = 10.0
+static var oc_max_uncommon: float = 20.0
+static var oc_max_rare: float = 30.0
+static var oc_max_epic: float = 50.0
+static var oc_max_legend: float = 80.0
 ## Legendary necklace (neck slot): raises the death age by a random min..max years, or (immortal chance, percent) lets
 ## you never die of old age. Pushed in from the HealthHUD exports.
 static var necklace_age_bonus_min: int = 20
@@ -248,6 +248,7 @@ static func roll_item(item: Dictionary, max_tier: int = -1) -> Dictionary:
 		var centre: int = [overshield_common, overshield_uncommon, overshield_rare, overshield_epic, overshield_legend][tier]
 		stats["overshield"] = clampi(randi_range(centre - overshield_roll_spread, centre + overshield_roll_spread), 1, OVERSHIELD_CAP)
 		stats["oc_max"] = oc_max_bonus(tier)
+		item["armor_x2"] = true # rolled at the doubled values: the inventory must not double it again
 	if tier == 4 and str(item.get("slot", "")) == "neck":
 		if randf() * 100.0 < necklace_immortal_chance:
 			stats["no_old_age"] = 1.0

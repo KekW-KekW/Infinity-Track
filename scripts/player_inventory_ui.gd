@@ -227,6 +227,7 @@ func _normalize_state() -> void:
 		var a: Variant = armor.get(s, {})
 		armor[s] = a if a is Dictionary else {}
 	_state["armor"] = armor
+	_double_old_armor_values()
 
 	_state["character_name"] = str(_state.get("character_name", "Space Nomad"))
 	WeaponDrops.merge_stacks(_state["grid"], str((_state.get("equipped_weapon", {}) as Dictionary).get("id", ""))) # explosives / throwables stack up to their caps
@@ -477,6 +478,21 @@ func _quick_action(kind: String, key: Variant) -> void:
 				_flash_status("UNKNOWN ARMOR SLOT")
 		_:
 			_flash_status("NOTHING TO EQUIP")
+
+## One-time migration: armor made before the x2 change (no "armor_x2" flag) gets its overshield and over charge doubled.
+func _double_old_armor_values() -> void:
+	var items: Array = (_state.get("grid", []) as Array).duplicate()
+	for s in ARMOR_SLOTS:
+		items.append((_state["armor"] as Dictionary).get(s, {}))
+	for it in items:
+		if not (it is Dictionary) or str((it as Dictionary).get("type", "")) != "armor" or bool((it as Dictionary).get("armor_x2", false)):
+			continue
+		var st: Variant = (it as Dictionary).get("stats", {})
+		if st is Dictionary:
+			for k in ["overshield", "oc_max"]:
+				if (st as Dictionary).has(k):
+					(st as Dictionary)[k] = float((st as Dictionary)[k]) * 2.0 if k == "oc_max" else int((st as Dictionary)[k]) * 2
+		(it as Dictionary)["armor_x2"] = true
 
 func _recalc_armor_stats() -> void:
 	var totals: Dictionary = {}
