@@ -40,7 +40,7 @@ const _HelperCheats := preload("res://scripts/cheats.gd")
 ## Name shown in the room-entry banner.
 @export var car_display_name: String = ""
 @export_group("Laser Light Blade")
-@export var blade_attack_cooldown: float = 0.45
+@export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
 @export var blade_reach: float = 2.4
 @export var blade_hit_delay: float = 0.14

@@ -85,6 +85,74 @@ var slam_windup: float = 1.2
 var throw_windup: float = 1.55
 var howl_time: float = 1.25
 var swipe_windup: float = 0.8
+
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): swirling snow/wind gusts, frost-rimed arm wind-ups, snow/ice debris on slams, boulders, howling charge, claw swipes.
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"FROST SLAM": 1.0, "ICE BOULDERS": 1.0, "HOWLING CHARGE": 1.0, "CLAW SWIPE": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"FROST SLAM": 1.35, "HOWLING CHARGE": 1.25}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+
+func _howl_time() -> float:
+	return howl_time * _tele_k("HOWLING CHARGE")
+
+## Called as each attack winds up: snow, wind and frost on his arms; no rings or lanes on the deck.
+func _telegraph_attack(a: String) -> void:
+	if _fx == null:
+		return
+	var k := _k()
+	var f := _forward()
+	match a:
+		"FROST SLAM": # CHARGED: frost rimes both arms as they rise, snow on the deck ahead cracks and lifts
+			var w := slam_windup * _tele_k(a) / _speed()
+			_fx.charge(self, Vector3(0.0, 1.9 * k, 0.3 * k), w, "frost", 1.1 * k)
+			var at := global_position + f * 0.55 * k
+			_fx.ground_tremor(at, slam_radius * 1.3, w, "frost", global_position.y)
+		"HOWLING CHARGE": # CHARGED: the howl whips snow up round him and a gust tears down the deck ahead
+			var w2 := _howl_time() / _speed()
+			_fx.updraft(global_position, 1.4 * k, w2, "frost")
+			_fx.lane_gust(global_position, f, 16.0, 1.6 * k, w2, "frost")
+		"CLAW SWIPE": # frost-rimed claws drawn back; snow swirls round the side they'll rake
+			var w3 := swipe_windup * _tele_k(a) / _speed()
+			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, swipe_reach, swipe_half_angle * 2.0, w3, "frost", 1.2 * k)
+
+## Each boulder: snow is scooped and packed, ice dust swirls round his hands.
+func _telegraph_throw(windup: float) -> void:
+	if _fx == null:
+		return
+	_fx.charge(self, Vector3(0.0, 1.3 * _k(), 0.45 * _k()), windup / _speed(), "frost", 0.8 * _k())
+	_fx.updraft(global_position + _forward() * 0.6 * _k(), 0.7 * _k(), minf(windup / _speed(), 0.9), "frost")
 ## Seconds he waits between attacks, and stands after one.
 var attack_pause: float = 1.1
 var recover_time: float = 0.6
@@ -178,6 +246,9 @@ func _ready() -> void:
 	_thud = _make_audio()
 	_make_sounds()
 	_rock_mesh()
+	if show_exact_target_markers:
+		show_attack_destination_indicators = true
+	_make_fx("frost")
 	visible = false
 	set_process(false)
 
@@ -301,7 +372,7 @@ func _play(clip: String, from_second: float = 0.0, blend: float = 0.2) -> void:
 	while not _anim.has_animation(StringName(clip)) and CLIP_FALLBACK.has(clip):
 		clip = CLIP_FALLBACK[clip]
 	_anim.speed_scale = 1.0
-	_anim.play(StringName(clip), blend)
+	_anim.play(StringName(clip), maxf(blend, animation_blend_min))
 	_anim.seek(from_second, false)
 
 func _keep(clip: String, speed: float) -> void:
@@ -570,7 +641,7 @@ func _start_attack(a: String) -> void:
 	match a:
 		"FROST SLAM":
 			_enter(State.SLAM)
-			_begin_blow("slam", SLAM_HIT, slam_windup)
+			_begin_blow("slam", SLAM_HIT, slam_windup * _tele_k(a))
 			_say("growl", 0.0)
 			if show_attack_destination_indicators:
 				_show_circle(position + _forward() * 0.55 * _k(), slam_radius, 180.0)
@@ -581,18 +652,19 @@ func _start_attack(a: String) -> void:
 		"HOWLING CHARGE":
 			_enter(State.HOWL)
 			_play("howl", 0.3, 0.2)
-			_wind_speed = clampf((HOWL_TO - 0.3) / maxf(howl_time / _speed(), 0.3), 0.4, 3.0)
+			_wind_speed = clampf((HOWL_TO - 0.3) / maxf(_howl_time() / _speed(), 0.3), 0.4, 3.0)
 			_say("howl", 4.0)
 			_charge_dir = _forward()
 			if show_attack_destination_indicators:
 				_aim_charge()
 		"CLAW SWIPE":
 			_enter(State.SWIPE)
-			_begin_blow("swipe", SWIPE_HIT, swipe_windup)
+			_begin_blow("swipe", SWIPE_HIT, swipe_windup * _tele_k(a))
 			_say("growl", 0.0)
 			_fists_frost(true)
 			if show_attack_destination_indicators:
 				_show_circle(position, swipe_reach, swipe_half_angle)
+	_telegraph_attack(a)
 	attack_started.emit(a)
 
 func _recover() -> void:
@@ -705,7 +777,9 @@ func _update_waves(delta: float) -> void:
 func _next_throw(first: bool) -> void:
 	_throws_left -= 1
 	_t = 0.0
-	_begin_blow("throw", THROW_AT, throw_windup * (1.0 if first else 0.75), 0.0 if first else THROW_AGAIN_FROM)
+	var tw := throw_windup * _tele_k("ICE BOULDERS") * (1.0 if first else 0.75)
+	_begin_blow("throw", THROW_AT, tw, 0.0 if first else THROW_AGAIN_FROM)
+	_telegraph_throw(tw)
 	_say("growl", -2.0)
 	_throw_goal = _aim_goal()
 	_held = MeshInstance3D.new()
@@ -869,7 +943,7 @@ func _aim_charge() -> void:
 func _update_howl(delta: float) -> void:
 	_anim.speed_scale = _wind_speed
 	var t := _clip_t()
-	var left := howl_time / _speed() - _t
+	var left := _howl_time() / _speed() - _t
 	# Tell: he hunches and screams, breath steaming out, frost on his fur, the car shaking with it.
 	if t >= HOWL_FROM and t <= HOWL_TO + 0.2:
 		if not _breath.emitting:
@@ -879,7 +953,7 @@ func _update_howl(delta: float) -> void:
 		_track(delta, 1.2)
 		if show_attack_destination_indicators:
 			_aim_charge()
-			_fill(1.0 - left / maxf(howl_time / _speed(), 0.01))
+			_fill(1.0 - left / maxf(_howl_time() / _speed(), 0.01))
 	elif not _locked:
 		_locked = true
 		_aim_charge()
@@ -1150,6 +1224,8 @@ func _die() -> void:
 	state = State.DEAD
 	remove_from_group("blade_target")
 	_mark.visible = false
+	if _fx != null:
+		_fx.stop_all()
 	_breath.emitting = false
 	_fists_frost(false)
 	_stop_left = 0.0

@@ -41,6 +41,8 @@ extends "res://scripts/car_base.gd"
 @export_range(0, 12) var casino_npc_count: int = 8
 ## Seconds after entering the car before the despairing gambler's last bet (it waits while you have a table open).
 @export var despair_gambler_trigger_time: float = 120.0
+## Seconds after entering when every gambler stands, says "This can't be..." and collapses (replaces the despair scene; 0 = off, keeps the despair scene).
+@export var gambler_collapse_time: float = 60.0
 
 const CheatState := preload("res://scripts/cheats.gd")
 const Parlor := preload("res://scripts/casino_parlor.gd")
@@ -290,7 +292,7 @@ func _post_build() -> void:
 	if player != null:
 		player.global_position = player_start
 	crowd.player_busy = func() -> bool: return ui_open
-	crowd.start(tables, parlor, hall, casino_npc_count, despair_gambler_trigger_time)
+	crowd.start(tables, parlor, hall, casino_npc_count, despair_gambler_trigger_time, gambler_collapse_time)
 	_finish_prints()
 
 ## The printed felt, wheel and cards are drawn into viewports on the first frame, then kept as plain textures.

@@ -127,7 +127,7 @@ const LOCK_RED := Color(2.3, 0.22, 0.26)
 @export_range(0, 20) var ocean_chip_reward_max: int = 3
 
 @export_group("Laser Light Blade")
-@export var blade_attack_cooldown: float = 0.45
+@export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
 @export var blade_reach: float = 2.6
 @export var blade_hit_delay: float = 0.14

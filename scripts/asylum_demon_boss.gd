@@ -103,6 +103,89 @@ var tracking_turn_rate: float = 180.0
 var show_attack_indicators: bool = false
 ## Totems dropped on his defeat (read by the Relics autoload, relics_live.gd).
 var relic_drop_count: int = 1
+
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): falling rubble, dark demonic aura, wing updrafts on the sky ascent, heavy air pressure before the dive slam.
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"GREATAXE CLEAVE": 1.0, "WINGED LUNGE": 1.0, "DEMON SWEEP": 1.0, "DEMON ROAR": 1.0, "SKY DIVE": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"GREATAXE CLEAVE": 1.4, "WINGED LUNGE": 1.15}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+var _fx_dive_cued: bool = false
+
+func _cleave_wind() -> float:
+	return cleave_windup * _tele_k("GREATAXE CLEAVE")
+
+func _lunge_wind() -> float:
+	return lunge_windup * _tele_k("WINGED LUNGE")
+
+func _sweep_wind() -> float:
+	return sweep_windup * _tele_k("DEMON SWEEP")
+
+## His local (arena-space) direction turned into a world direction.
+func _wdir(v: Vector3) -> Vector3:
+	var par := get_parent() as Node3D
+	var w := par.global_basis * v if par != null else v
+	w.y = 0.0
+	return w.normalized() if w.length_squared() > 0.0001 else Vector3.FORWARD
+
+## Called as each attack winds up: demonic heat and air, never an outline on the floor.
+func _telegraph_attack(a: String) -> void:
+	if _fx == null:
+		return
+	var feet := _local_to_world(Vector3(position.x, floor_y, position.z))
+	var f := _wdir(_forward())
+	match a:
+		"GREATAXE CLEAVE": # CHARGED: axe held high, embers crawl up the haft, the slabs ahead crack and smoke
+			var w := _cleave_wind() + (CLEAVE_HIT - CLEAVE_TOP)
+			if _axe_tip != null:
+				_fx.charge(_axe_tip, Vector3.ZERO, w, "demon", 0.9)
+				_fx.edge_glint(_axe_tip, Vector3.ZERO, w, "demon", 1.4)
+			_fx.ground_tremor(_local_to_world(_cleave_point()), CLEAVE_RADIUS * _k() * 1.5, w, "demon", feet.y)
+		"WINGED LUNGE": # CHARGED: wings beat dust up round him, hot air is dragged down the lane he'll take
+			var w2 := _lunge_wind()
+			_fx.updraft(feet, 1.8 * _k(), w2, "demon")
+			_fx.charge(self, Vector3(0.0, body_height * 0.6, 0.0), w2, "shadow", 1.3 * _k())
+			_fx.lane_gust(feet + Vector3(0.0, 0.2, 0.0), _wdir(_lunge_dir), 14.0, LUNGE_HALF_WIDTH * _k(), w2, "demon")
+		"DEMON SWEEP": # the axe is drawn back: ash and air swirl round the side it will sweep
+			var w3 := _sweep_wind() + (SWEEP_HIT - SWEEP_BACK)
+			_fx.sweep_air(feet, f, 1.0, SWEEP_RANGE * _k(), SWEEP_HALF_ANGLE * 2.0, w3, "demon", 1.2 * _k())
+			if _axe_tip != null:
+				_fx.edge_glint(_axe_tip, Vector3.ZERO, w3, "demon", 1.2)
+		"DEMON ROAR": # heat swells in his chest, grit shivers off the floor all round him
+			var w4 := ROAR_PEAK - ROAR_FROM - 0.25
+			_fx.charge(self, Vector3(0.0, body_height * 0.65, 0.0), w4, "demon", 1.6 * _k())
+			_fx.ground_tremor(feet, BLAST_RADIUS * _k(), w4, "demon", feet.y)
 ## Use better clips when the clip library has them (a "fly"/"hover"/"dive" clip baked into demon_clips.res); otherwise the
 ## built-in fallbacks (battle cry, the leap and fall of the "land" clip).
 var auto_bind_best_available_animations: bool = true
@@ -196,6 +279,9 @@ func _ready() -> void:
 	_voice = _make_audio()
 	_thud = _make_audio()
 	_make_sounds()
+	if show_exact_target_markers:
+		show_attack_indicators = true
+	_make_fx("demon")
 	visible = false
 	set_process(false)
 
@@ -635,7 +721,7 @@ func _face(dir: Vector3, delta: float, degrees_per_s: float) -> void:
 
 func _play(clip: String, from_second: float = 0.0, blend: float = 0.2) -> void:
 	_anim.speed_scale = 1.0
-	_anim.play(StringName(clip), blend)
+	_anim.play(StringName(clip), maxf(blend, animation_blend_min))
 	_anim.seek(from_second, false)
 
 func _keep(clip: String, speed: float) -> void:
@@ -902,6 +988,7 @@ func _start_attack(a: String) -> void:
 			_say("growl", 2.0)
 			_spread_to = 1.0
 			_show_circle(position, BLAST_RADIUS * _k(), 180.0)
+	_telegraph_attack(a)
 	attack_started.emit(a)
 
 func _recover() -> void:
@@ -932,12 +1019,12 @@ func _cleave_point() -> Vector3:
 
 func _update_cleave(delta: float) -> void:
 	var t := _clip_t()
-	_anim.speed_scale = CLEAVE_TOP / maxf(cleave_windup, 0.2) if t < CLEAVE_TOP else 1.0
+	_anim.speed_scale = CLEAVE_TOP / maxf(_cleave_wind(), 0.2) if t < CLEAVE_TOP else 1.0
 	if _hit_done:
 		if t >= CLEAVE_END:
 			_recover()
 		return
-	_fill(_t / (cleave_windup + (CLEAVE_HIT - CLEAVE_TOP)))
+	_fill(_t / (_cleave_wind() + (CLEAVE_HIT - CLEAVE_TOP)))
 	if t < CLEAVE_TOP * 0.85:
 		_face(_flat_to_player(), delta, tracking_turn_rate)
 	var at := _cleave_point()
@@ -1023,15 +1110,16 @@ func _aim_lunge() -> void:
 	_mark.visible = show_attack_indicators
 
 func _update_lunge_windup(delta: float) -> void:
-	_fill(_t / lunge_windup)
+	var lw := _lunge_wind()
+	_fill(_t / lw)
 	shake.emit(0.15)
 	_flap_amp = 0.35
-	if _t < lunge_windup * 0.8: # tracks almost to the moment he commits
+	if _t < lw * 0.8: # tracks almost to the moment he commits
 		_face(_flat_to_player(), delta, maxf(200.0, tracking_turn_rate))
 		_aim_lunge()
 	else:
 		_face(_lunge_dir, delta, 300.0)
-	if _t >= lunge_windup:
+	if _t >= lw:
 		_mark.visible = false
 		_hit_done = false
 		_enter(State.LUNGE)
@@ -1063,12 +1151,12 @@ func _update_lunge(delta: float) -> void:
 
 func _update_sweep(delta: float) -> void:
 	var t := _clip_t()
-	_anim.speed_scale = SWEEP_BACK / maxf(sweep_windup, 0.2) if t < SWEEP_BACK else 1.0
+	_anim.speed_scale = SWEEP_BACK / maxf(_sweep_wind(), 0.2) if t < SWEEP_BACK else 1.0
 	if _hit_done:
 		if t >= SWEEP_END:
 			_recover()
 		return
-	_fill(_t / (sweep_windup + SWEEP_HIT - SWEEP_BACK))
+	_fill(_t / (_sweep_wind() + SWEEP_HIT - SWEEP_BACK))
 	if t < SWEEP_BACK:
 		_face(_flat_to_player(), delta, tracking_turn_rate)
 		_mark.global_rotation = Vector3(0.0, global_rotation.y, 0.0)
@@ -1136,6 +1224,12 @@ func _start_sky() -> void:
 	var under := _hole_clamp(position, 1.2 * _k())
 	under.y = sky_ceiling_y - 1.2 * _k()
 	_sky_path = [under, Vector3(sky_hole.get_center().x, sky_ceiling_y + sky_height, sky_hole.get_center().y)]
+	if _fx != null: # wing updrafts tear grit off the floor, a dark aura clings to him for the whole ascent
+		_fx_dive_cued = false
+		var feet := _local_to_world(Vector3(position.x, floor_y, position.z))
+		_fx.updraft(feet, 2.4 * _k(), SKY_WINDUP + SKY_RISE_TIME * 0.6, "demon")
+		_fx.charge(self, Vector3(0.0, body_height * 0.55, 0.0), sky_duration, "shadow", 1.8 * _k())
+		_fx.falling_debris(_local_to_world(Vector3(sky_hole.get_center().x, floor_y, sky_hole.get_center().y)), 2.5, 7.0, sky_duration, "demon")
 	attack_started.emit("SKY DIVE")
 
 func _update_sky_launch(delta: float) -> void:
@@ -1190,6 +1284,11 @@ func _update_sky_hold(delta: float) -> void:
 			_dust(_hole_clamp(Vector3(player.global_position.x if _player_ok() else c.x, floor_y, player.global_position.z if _player_ok() else c.z), 0.5), 24, 1.4, 1.2)
 		return
 	# Lining up: over Space Nomad (as far as the shaft allows), facing them, until the dive commits.
+	if not _fx_dive_cued and _fx != null and _player_ok():
+		# heavy air pressure presses down round Space Nomad: something huge is about to land
+		_fx_dive_cued = true
+		var pf := player.global_position
+		_fx.air_pressure(Vector3(pf.x, _local_to_world(Vector3(0.0, floor_y, 0.0)).y, pf.z), 3.0 * _k(), maxf(left, 0.1) + 0.6, "shadow")
 	var over := _hole_clamp(player.global_position if _player_ok() else c, 1.0 * _k())
 	over.y = c.y - 2.0 * _k()
 	position = position.lerp(over, clampf(5.0 * delta, 0.0, 1.0))
@@ -1475,6 +1574,8 @@ func _die() -> void:
 	state = State.DEAD
 	remove_from_group("blade_target")
 	_mark.visible = false
+	if _fx != null:
+		_fx.stop_all()
 	_glow_to = 1.0
 	_spread_to = 0.0
 	_flap_amp = 0.0

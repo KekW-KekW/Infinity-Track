@@ -2,13 +2,17 @@ extends Node3D
 ## Station Shop Car (shop_car_1). RunManager puts it on every `ShopManager.shop_car_interval`-th car (5, 10, ...).
 ## A warm, cluttered curio-merchant train car: weathered timber, riveted arched ribs, hanging lanterns and charms,
 ## woven rugs, cabinets full of jars and scrolls. A hooded, masked shopkeeper (the project's techno statue model)
-## stands behind a patched-awning booth. Walk up and press E to open the shop UI (shop_menu.gd, three items, prices on
-## ShopManager). The EXIT portal at the far end is always open.
+## stands behind a patched-awning booth. Walk up and press E and he lifts his tray of wares (shop_merchant_menu.gd:
+## 3 totems, 3 armor, 6 weapons, HP Vial; stock and prices on ShopManager, group "Merchant Display"). Beside the booth stands
+## a little black grenade vending machine (vending_machine_menu.gd, machine "grenade": 4 random throwables, ShopManager
+## group "Grenade Vending Machine"). The EXIT portal at the far end is always open.
 
 const HealthHUDScript := preload("res://scripts/health_hud.gd")
-const ShopMenu := preload("res://scripts/shop_menu.gd")
+const ShopMenu := preload("res://scripts/shop_merchant_menu.gd") # the merchant tray (totems, 6 weapons, HP Vial)
+const VendingMenu := preload("res://scripts/vending_machine_menu.gd")
+const AmmoMenu := preload("res://scripts/ammo_crate_menu.gd")
 const STATUE_MODEL := "res://assets/hub/techno_statue.glb"
-const FONT_PATH := "res://fonts/frosty_ui.tres"
+const FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf" # plain sign font in the shop (user, Dec 16), not the frosty one
 
 const HALF_W := 5.0
 const Z_MIN := -15.0
@@ -36,7 +40,36 @@ const EXIT_Z := -13.6
 ## Extra yaw (degrees) if the statue's face does not point at the player.
 @export var shopkeeper_yaw_offset_deg: float = 0.0
 
+@export_group("Grenade Vending Machine")
+## Puts the little grenade vending machine beside the merchant booth.
+@export var grenade_machine_enabled: bool = true
+## Floor point under the centre of the machine.
+@export var grenade_machine_position: Vector3 = Vector3(4.36, 0.0, -0.55)
+## Turn of the machine (degrees). -90 = back against the right wall, glass facing the aisle; 0 = facing the car entrance.
+@export var grenade_machine_yaw_deg: float = -90.0
+## Uniform scale of the machine (1.0 = 1.9 m tall).
+@export var grenade_machine_scale: float = 1.0
+## How close (metres from its front) Space Nomad must stand for its "PRESS E" prompt.
+@export var grenade_machine_interact_range: float = 1.8
+## Highest rarity its throwables can roll (0 Common .. 4 Legendary), like the hub machine's max_rarity.
+@export_range(0, 4) var grenade_machine_max_rarity: int = 1
+## Name on the machine's header (3D sign and screen).
+@export var grenade_machine_title: String = "GRENADES"
+
+@export_group("Ammo Crate")
+## Puts the ammo crate on the shop counter (press E at it to refill ranged weapons, ShopManager group "Ammo Crate").
+@export var ammo_crate_enabled: bool = true
+## Where the crate sits, in booth space (the counter top is at y 1.18, its front edge at z 1.1).
+@export var ammo_crate_offset: Vector3 = Vector3(1.1, 1.18, 0.62)
+## Turn of the crate on the counter (degrees).
+@export var ammo_crate_yaw_deg: float = -10.0
+## How close (metres from the counter in front of the crate) Space Nomad must stand for its "PRESS E" prompt.
+@export var ammo_crate_interact_range: float = 1.4
+
 var player: CharacterBody3D
+var _ammo_crate: Node3D
+var _grenade_machine: Node3D
+var _prompt_target: String = ""
 var font: Font
 var is_exiting: bool = false
 var exit_trigger: Area3D
@@ -57,6 +90,10 @@ func _ready() -> void:
 	_build_room()
 	_build_booth()
 	_build_shopkeeper()
+	if grenade_machine_enabled:
+		_build_grenade_machine()
+	if ammo_crate_enabled:
+		_build_ammo_crate()
 	_build_exit()
 	_build_hud()
 	BossMusic.play_shop()
@@ -661,8 +698,8 @@ func _build_booth() -> void:
 	_cyl(booth, Vector3(-0.5, 1.26, 0.7), 0.045, 0.045, 0.45, _mat(Color(0.8, 0.7, 0.5), 0.9, 0.0), Vector3(0, 0, 90), 8)
 	for c in range(4):
 		_cyl(booth, Vector3(0.05 + c * 0.07, 1.2, 0.95 - c * 0.02), 0.035, 0.035, 0.012, _glow(Color(1.0, 0.8, 0.3), 0.8), Vector3.ZERO, 8)
-	# Brass scales (right of centre).
-	var sx0 := 1.0
+	# Brass scales (right of centre; moved in a little so the ammo crate fits beside the cauldron).
+	var sx0 := 0.5
 	_cyl(booth, Vector3(sx0, 1.18 + 0.02, 0.6), 0.1, 0.12, 0.04, brass, Vector3.ZERO, 10)
 	_cyl(booth, Vector3(sx0, 1.18 + 0.32, 0.6), 0.016, 0.016, 0.6, brass, Vector3.ZERO, 6)
 	_box(booth, Vector3(sx0, 1.18 + 0.62, 0.6), Vector3(0.7, 0.02, 0.02), brass, false)
@@ -793,6 +830,188 @@ func _dress_keeper(h: float) -> void:
 	for k in range(4):
 		_cyl(cloak, Vector3(-0.2 + k * 0.13, h * 0.6, h * 0.14), 0.02, 0.02, 0.03, _brass(), Vector3(90, 0, 0), 8)
 
+# ---------------------------------------------------------------- grenade vending machine
+
+## A little all-black snack-style vending machine (after the user's reference photo): lit glass bay with chrome spiral coils
+## holding throwables, green LED, keypad and bill slot in the right column, black PUSH flap below.
+func _build_grenade_machine() -> void:
+	var m := Node3D.new()
+	m.name = "GrenadeVendingMachine"
+	m.position = grenade_machine_position
+	m.rotation_degrees.y = grenade_machine_yaw_deg
+	m.scale = Vector3.ONE * grenade_machine_scale
+	add_child(m)
+	_grenade_machine = m
+	var w := 0.95
+	var h := 1.9
+	var d := 0.8
+	var fz := d * 0.5
+	var black := _mat(Color(0.045, 0.047, 0.052), 0.42, 0.35)
+	var satin := _mat(Color(0.08, 0.082, 0.09), 0.35, 0.5)
+	var chrome := _mat(Color(0.86, 0.87, 0.9), 0.16, 1.0)
+	var steel := _mat(Color(0.55, 0.57, 0.6), 0.3, 0.9)
+	# body and feet
+	_box(m, Vector3(0.0, 0.06 + h * 0.5, 0.0), Vector3(w, h, d), black, true, true)
+	for fx in [-w * 0.5 + 0.08, w * 0.5 - 0.08]:
+		for fzz in [-d * 0.5 + 0.08, d * 0.5 - 0.08]:
+			_box(m, Vector3(fx, 0.03, fzz), Vector3(0.07, 0.06, 0.07), black, false)
+	_box(m, Vector3(0.0, 0.06 + h + 0.02, 0.0), Vector3(w + 0.02, 0.04, d + 0.02), satin, false)
+	# glass bay (left part of the front)
+	var bx0 := -w * 0.5 + 0.06
+	var bx1 := w * 0.5 - 0.3
+	var bw := bx1 - bx0
+	var bcx := (bx0 + bx1) * 0.5
+	var by0 := 0.66
+	var by1 := 1.84
+	var bcy := (by0 + by1) * 0.5
+	_box(m, Vector3(bcx, bcy, fz + 0.004), Vector3(bw, by1 - by0, 0.008), _mat(Color(0.1, 0.105, 0.115), 0.6, 0.2), false)
+	_box(m, Vector3(bcx, by1 - 0.03, fz + 0.06), Vector3(bw - 0.04, 0.02, 0.02), _glow(Color(0.9, 0.96, 1.0), 4.0), false)
+	_light(m, Vector3(bcx, by1 - 0.12, fz + 0.18), Color(0.88, 0.94, 1.0), 0.55, 1.6)
+	# side walls of the bay and the window frame
+	for sx in [bx0 - 0.015, bx1 + 0.015]:
+		_box(m, Vector3(sx, bcy, fz + 0.075), Vector3(0.03, by1 - by0 + 0.03, 0.15), black, false)
+	_box(m, Vector3(bcx, by1 + 0.015, fz + 0.075), Vector3(bw + 0.06, 0.03, 0.15), black, false)
+	_box(m, Vector3(bcx, by0 - 0.015, fz + 0.075), Vector3(bw + 0.06, 0.03, 0.15), black, false)
+	# shelves with chrome coils and price tags
+	var shelf_y := [by0 + 0.06, by0 + 0.62]
+	var props := ["frag", "dynamite", "molotov", "pipe"]
+	var pi := 0
+	for sy in shelf_y:
+		_box(m, Vector3(bcx, sy, fz + 0.07), Vector3(bw, 0.015, 0.14), _mat(Color(0.2, 0.21, 0.23), 0.4, 0.7), false)
+		_box(m, Vector3(bcx, sy - 0.02, fz + 0.141), Vector3(bw, 0.03, 0.004), _mat(Color(0.06, 0.06, 0.065), 0.5, 0.3), false)
+		for k in 2:
+			var cx := bx0 + bw * (0.25 + 0.5 * k)
+			for ring in 6:
+				var t := TorusMesh.new()
+				t.inner_radius = 0.058
+				t.outer_radius = 0.066
+				t.rings = 16
+				t.ring_segments = 6
+				var tor := _mesh_node(m, t, Vector3(cx, sy + 0.075, fz + 0.015 + ring * 0.022), chrome, Vector3(90, 0, 0))
+				tor.rotation_degrees.z = ring * 8.0
+			_box(m, Vector3(cx, sy - 0.02, fz + 0.145), Vector3(0.07, 0.022, 0.004), _neon(Color(0.95, 0.95, 0.92)), false)
+			_grenade_prop(m, str(props[pi % props.size()]), Vector3(cx, sy + 0.08, fz + 0.08))
+			pi += 1
+	# glass pane
+	var glass := StandardMaterial3D.new()
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.albedo_color = Color(0.75, 0.88, 1.0, 0.1)
+	glass.roughness = 0.04
+	glass.metallic = 0.3
+	_box(m, Vector3(bcx, bcy, fz + 0.15), Vector3(bw, by1 - by0, 0.006), glass, false)
+	var streak := _neon(Color(1, 1, 1, 0.12))
+	streak.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var st := _box(m, Vector3(bcx - 0.1, bcy + 0.2, fz + 0.155), Vector3(0.05, 0.7, 0.002), streak, false)
+	st.rotation_degrees.z = -22.0
+	# right control column
+	var px := w * 0.5 - 0.15
+	_box(m, Vector3(px, 1.36, fz + 0.012), Vector3(0.2, 0.5, 0.024), _mat(Color(0.13, 0.135, 0.15), 0.3, 0.7), false)
+	_box(m, Vector3(px, 1.56, fz + 0.026), Vector3(0.15, 0.04, 0.006), _glow(Color(0.25, 1.0, 0.4), 2.2), false)
+	for r in 4:
+		for c in 3:
+			_box(m, Vector3(px - 0.055 + c * 0.038, 1.47 - r * 0.042, fz + 0.03), Vector3(0.026, 0.03, 0.014), steel, false)
+	_box(m, Vector3(px, 1.24, fz + 0.03), Vector3(0.12, 0.08, 0.02), _mat(Color(0.03, 0.03, 0.035), 0.5, 0.3), false)
+	_box(m, Vector3(px, 1.24, fz + 0.041), Vector3(0.08, 0.008, 0.002), _glow(Color(0.25, 1.0, 0.4), 1.5), false)
+	_box(m, Vector3(px + 0.04, 0.98, fz + 0.012), Vector3(0.05, 0.08, 0.024), steel, false)
+	_box(m, Vector3(px, 0.46, fz + 0.012), Vector3(0.09, 0.07, 0.024), _mat(Color(0.1, 0.1, 0.11), 0.4, 0.5), false)
+	# black lower front with the PUSH flap
+	_box(m, Vector3(bcx, 0.56, fz + 0.04), Vector3(bw + 0.04, 0.1, 0.08), satin, false)
+	_box(m, Vector3(bcx, 0.38, fz + 0.012), Vector3(bw - 0.04, 0.2, 0.024), _mat(Color(0.12, 0.125, 0.14), 0.35, 0.5), false)
+	var push := _label3d("PUSH", Vector3(bcx, 0.38, fz + 0.026), 40, Color(0.32, 0.33, 0.36))
+	push.pixel_size = 0.0022
+	push.outline_size = 2
+	m.add_child(push)
+	_box(m, Vector3(0.0, 0.2, fz + 0.006), Vector3(w - 0.06, 0.006, 0.012), _mat(Color(0.02, 0.02, 0.022), 0.6, 0.2), false)
+	# header sign
+	var sign := _label3d(grenade_machine_title, Vector3(0.0, 0.06 + h + 0.2, fz - 0.05), 52, Color(0.35, 1.0, 0.5))
+	sign.pixel_size = 0.004
+	m.add_child(sign)
+
+## Small throwable props on the coils (decoration; the real stock is on the screen).
+func _grenade_prop(parent: Node3D, kind: String, pos: Vector3) -> void:
+	match kind:
+		"frag":
+			_sph(parent, pos + Vector3(0, 0.04, 0), 0.04, _mat(Color(0.22, 0.3, 0.16), 0.6, 0.3), 1.15, 10)
+			_cyl(parent, pos + Vector3(0, 0.09, 0), 0.014, 0.016, 0.02, _mat(Color(0.5, 0.5, 0.52), 0.3, 0.9), Vector3.ZERO, 8)
+			_box(parent, pos + Vector3(0.018, 0.07, 0.02), Vector3(0.01, 0.05, 0.012), _mat(Color(0.5, 0.5, 0.52), 0.3, 0.9), false)
+		"dynamite":
+			for k in 3:
+				_cyl(parent, pos + Vector3(-0.022 + k * 0.022, 0.045, 0), 0.011, 0.011, 0.09, _mat(Color(0.75, 0.12, 0.08), 0.6, 0.0), Vector3.ZERO, 8)
+			_cyl(parent, pos + Vector3(0, 0.045, 0), 0.036, 0.036, 0.012, _mat(Color(0.1, 0.1, 0.1), 0.6, 0.0), Vector3.ZERO, 10)
+		"molotov":
+			_cyl(parent, pos + Vector3(0, 0.035, 0), 0.026, 0.028, 0.07, _glow(Color(1.0, 0.55, 0.15), 0.6), Vector3.ZERO, 10)
+			_cyl(parent, pos + Vector3(0, 0.085, 0), 0.01, 0.014, 0.035, _mat(Color(0.3, 0.45, 0.3, 1.0), 0.2, 0.0), Vector3.ZERO, 8)
+			_cyl(parent, pos + Vector3(0, 0.11, 0), 0.008, 0.008, 0.02, _mat(Color(0.85, 0.8, 0.7), 0.9, 0.0), Vector3.ZERO, 6)
+		_:
+			_cyl(parent, pos + Vector3(0, 0.035, 0), 0.022, 0.022, 0.08, _mat(Color(0.45, 0.46, 0.48), 0.35, 0.9), Vector3(0, 0, 90), 10)
+			for ex in [-0.042, 0.042]:
+				_cyl(parent, pos + Vector3(ex, 0.035, 0), 0.026, 0.026, 0.014, _mat(Color(0.3, 0.31, 0.33), 0.35, 0.9), Vector3(0, 0, 90), 10)
+
+# ---------------------------------------------------------------- ammo crate
+
+## A generic olive-drab ammo crate on the counter: ribbed steel body, darker lid with a carry handle, latches, stencilled
+## markings, and a few loose cartridges beside it.
+func _build_ammo_crate() -> void:
+	var c := Node3D.new()
+	c.name = "AmmoCrate"
+	c.position = ammo_crate_offset
+	c.rotation_degrees.y = ammo_crate_yaw_deg
+	get_node("ShopBooth").add_child(c)
+	_ammo_crate = c
+	var olive := _mat(Color(0.27, 0.31, 0.17), 0.62, 0.35)
+	var olive_dark := _mat(Color(0.19, 0.22, 0.12), 0.6, 0.4)
+	var steel := _mat(Color(0.5, 0.5, 0.48), 0.35, 0.9)
+	var w := 0.42
+	var h := 0.22
+	var d := 0.24
+	_box(c, Vector3(0, h * 0.5, 0), Vector3(w, h, d), olive, false, true)
+	for k in 3: # pressed ribs on the front and back
+		var rx := -w * 0.3 + k * w * 0.3
+		for sz in [-1.0, 1.0]:
+			_box(c, Vector3(rx, h * 0.45, sz * (d * 0.5 + 0.004)), Vector3(0.05, h * 0.62, 0.008), olive_dark, false)
+	_box(c, Vector3(0, h + 0.022, 0), Vector3(w + 0.02, 0.044, d + 0.02), olive_dark, false, true)
+	_box(c, Vector3(0, h - 0.004, 0), Vector3(w + 0.012, 0.012, d + 0.012), _mat(Color(0.08, 0.08, 0.07), 0.8, 0.0), false)
+	# carry handle on the lid
+	for hx in [-0.07, 0.07]:
+		_box(c, Vector3(hx, h + 0.06, 0), Vector3(0.016, 0.03, 0.03), steel, false)
+	_box(c, Vector3(0, h + 0.078, 0), Vector3(0.16, 0.014, 0.03), steel, false)
+	# latches on the ends
+	for sx in [-1.0, 1.0]:
+		_box(c, Vector3(sx * (w * 0.5 + 0.008), h - 0.03, 0), Vector3(0.016, 0.07, 0.07), steel, false)
+		_box(c, Vector3(sx * (w * 0.5 + 0.017), h - 0.05, 0), Vector3(0.008, 0.03, 0.05), _mat(Color(0.35, 0.35, 0.33), 0.4, 0.9), false)
+	# stencilled markings on the front
+	var mark := _label3d("AMMO", Vector3(0, h * 0.58, d * 0.5 + 0.01), 48, Color(0.95, 0.82, 0.3))
+	mark.pixel_size = 0.0019
+	mark.outline_size = 0
+	mark.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	c.add_child(mark)
+	var lot := _label3d("CAL .50  //  1 x 200", Vector3(0, h * 0.26, d * 0.5 + 0.01), 30, Color(0.9, 0.86, 0.7))
+	lot.pixel_size = 0.0011
+	lot.outline_size = 0
+	lot.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	c.add_child(lot)
+	# loose cartridges beside the crate
+	var brass := _brass()
+	var tip := _mat(Color(0.65, 0.42, 0.25), 0.35, 0.85)
+	for k in 3:
+		var bp := Vector3(-w * 0.5 - 0.06 - k * 0.03, 0.012, 0.06 - k * 0.045)
+		var shell := _cyl(c, bp, 0.011, 0.011, 0.055, brass, Vector3(0, 20.0 * k, 90), 8)
+		shell.rotation_degrees = Vector3(0, 30.0 * k, 90)
+		var t := _cyl(c, bp + Vector3(0.0, 0.0, 0.0), 0.0, 0.011, 0.022, tip, Vector3.ZERO, 8)
+		t.transform = shell.transform * Transform3D(Basis.IDENTITY, Vector3(0, 0.038, 0))
+
+## Point in front of the counter where Space Nomad stands to use the crate (world space, y ignored).
+func _ammo_crate_stand() -> Vector3:
+	if _ammo_crate == null:
+		return Vector3(INF, INF, INF)
+	var booth := get_node("ShopBooth") as Node3D
+	return booth.global_transform * Vector3(ammo_crate_offset.x, 0.0, 1.1)
+
+func _grenade_front() -> Vector3:
+	if _grenade_machine == null:
+		return Vector3(INF, INF, INF)
+	return _grenade_machine.global_transform * Vector3(0.0, 0.0, 0.4 + 0.5)
+
 func _build_exit() -> void:
 	var ex := Node3D.new()
 	ex.name = "ExitPortal"
@@ -852,12 +1071,23 @@ func _process(delta: float) -> void:
 		(_flames[i] as Node3D).scale = Vector3.ONE * (1.0 + 0.18 * sin(_t * 9.0 + i * 2.1))
 	if player == null or is_exiting:
 		return
-	var near := player.global_position.distance_to(booth_position + Vector3(0.0, 0.0, 0.6 * booth_scale)) <= merchant_interact_range
+	var md := player.global_position.distance_to(booth_position + Vector3(0.0, 0.0, 0.6 * booth_scale))
+	var gd := Vector2(player.global_position.x - _grenade_front().x, player.global_position.z - _grenade_front().z).length() if _grenade_machine != null else INF
+	var cs := _ammo_crate_stand()
+	var cd := Vector2(player.global_position.x - cs.x, player.global_position.z - cs.z).length() if _ammo_crate != null else INF
+	# the nearest thing in range wins (the crate measures from the counter edge in front of it, the merchant from the counter centre)
+	_prompt_target = ""
+	var best := INF
+	for t in [["merchant", md, merchant_interact_range], ["grenade", gd, grenade_machine_interact_range], ["ammo", cd, ammo_crate_interact_range]]:
+		if float(t[1]) <= float(t[2]) and float(t[1]) < best:
+			best = float(t[1])
+			_prompt_target = str(t[0])
 	var free := _shop == null and bool(player.get("controls_enabled")) and not bool(player.get("inventory_open"))
-	prompt_label.visible = near and free
-	var mgr := get_node_or_null("/root/ShopManager")
-	var closed_shop := mgr != null and bool(mgr.call("is_sold_out"))
-	prompt_label.text = "SHOP CLOSED // SOLD OUT" if closed_shop else "SHOPKEEPER // PRESS E TO SHOP"
+	prompt_label.visible = _prompt_target != "" and free
+	match _prompt_target:
+		"grenade": prompt_label.text = "%s // PRESS E TO BUY" % grenade_machine_title
+		"ammo": prompt_label.text = "AMMO CRATE // PRESS E TO REFILL"
+		_: prompt_label.text = "SHOPKEEPER // PRESS E TO SHOP"
 	if exit_trigger != null and exit_trigger.overlaps_body(player):
 		_leave()
 
@@ -868,10 +1098,20 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _open_shop() -> void:
 	var mgr := get_node_or_null("/root/ShopManager")
-	if mgr == null or _shop != null or bool(mgr.call("is_sold_out")):
+	if mgr == null or _shop != null:
 		return
-	_shop = ShopMenu.new()
-	_shop.name = "ShopMenu"
+	if _prompt_target == "ammo":
+		_shop = AmmoMenu.new()
+		_shop.name = "AmmoCrateMenu"
+	elif _prompt_target == "grenade":
+		_shop = VendingMenu.new()
+		_shop.name = "GrenadeVendingMenu"
+		_shop.set("machine", "grenade")
+		_shop.set("max_rarity", grenade_machine_max_rarity)
+		_shop.set("title_text", grenade_machine_title)
+	else:
+		_shop = ShopMenu.new()
+		_shop.name = "ShopMenu"
 	_shop.set("manager", mgr)
 	add_child(_shop)
 	_shop.connect("closed", func() -> void:

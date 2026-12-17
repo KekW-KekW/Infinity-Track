@@ -211,6 +211,21 @@ func _start_cracking() -> void:
 		var d := _dust(Vector3(r.position.x, 0.02, r.position.y), 22, 0.4, 2.0, 0.9, Color(0.66, 0.62, 0.56, 0.3), 0.9)
 		d.emitting = false
 		_crack_dust.append(d)
+	_rumble_telegraph()
+
+## boss_effect_telegraphs (Dec 16): rubble and grit sift down from the vaulting and the weak slabs shudder
+## for the whole rumble and fall, so the collapse reads as coming before the floor goes.
+func _rumble_telegraph() -> void:
+	if boss != null and is_instance_valid(boss) and not bool(boss.get("telegraph_effects_enabled")):
+		return
+	var fx := DemonScript.BossEffectTelegraphs.new()
+	add_child(fx)
+	fx.camera_tremor_enabled = false # the event already shakes the camera
+	fx.setup("earth", true, float(boss.get("telegraph_effect_intensity")) if boss != null and is_instance_valid(boss) else 1.0)
+	var c := hall.to_global(Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y))
+	fx.falling_debris(c, HOLE.size.x * 0.45 * _s(), 9.0, rumble_duration + fall_watch_duration, "earth")
+	fx.ground_tremor(c, HOLE.size.y * 0.45 * _s(), rumble_duration, "earth", c.y)
+	get_tree().create_timer(rumble_duration + fall_watch_duration + 4.0).timeout.connect(fx.queue_free)
 
 ## prevent_escape_during_rumble: while the floor rumbles Space Nomad can't step back off the breaking section (or roll out).
 func _hold_on_weak_floor(player: CharacterBody3D, p: Vector3) -> void:

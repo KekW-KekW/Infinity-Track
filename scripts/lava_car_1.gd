@@ -34,6 +34,9 @@ const RESPAWN_DELAY := 0.55
 ## Enemies placed on each safe platform (random between min and max, 0..4).
 @export_range(0, 4) var enemies_per_platform_min: int = 2
 @export_range(0, 4) var enemies_per_platform_max: int = 3
+## How much of each platform the enemies are confined to (0 = anywhere on the platform, 1 = a tight third of it). Each platform
+## picks a different zone (left, right, far, near, a corner, or everywhere), never the same one twice in a row.
+@export_range(0.0, 1.0, 0.05) var enemy_spawn_zone_bias: float = 0.6
 ## Damage for each touch of the lava (then a respawn on the last safe platform).
 @export var lava_touch_damage: float = 15.0
 ## Extra upward speed (m/s) added to a jump taken while sprinting with Over Charge (Shift). 0 = off.
@@ -53,6 +56,7 @@ var _za: float = 0.0
 var _zb: float = 0.0
 var _rng := RandomNumberGenerator.new()
 var _platforms: Array = [] # {"rect": Rect2 (x, z), "top": float, "respawn": Vector3}
+var _last_spawn_zone: int = -1
 var _zones: Array = [] # {"rect", "top", "enemies": Array, "cleared": bool, "lamp_mat", "lamp_light"}
 var _rib_z: Array[float] = []
 var _chain_xf: Array = []
@@ -864,6 +868,31 @@ func _enemy_spots(rect: Rect2, top: float, kinds: Array) -> Array:
 	var area := Rect2(rect.position.x + 1.2, rect.position.y + 1.0, rect.size.x - 2.4, rect.size.y - 2.8)
 	if area.size.x < 0.5 or area.size.y < 0.5:
 		area = rect.grow(-0.9)
+	# Mix it up: each platform confines its enemies to a different part of the platform (0 all, 1 left, 2 right, 3 far, 4 near, 5-8 corners).
+	var zone_pick := randi() % 9
+	while zone_pick == _last_spawn_zone:
+		zone_pick = randi() % 9
+	_last_spawn_zone = zone_pick
+	var frac := lerpf(1.0, 0.4, clampf(enemy_spawn_zone_bias, 0.0, 1.0))
+	var sx := area.size.x * frac
+	var sy := area.size.y * frac
+	var zx := area.position.x
+	var zy := area.position.y
+	var zw := area.size.x
+	var zh := area.size.y
+	if zone_pick == 1 or zone_pick == 5 or zone_pick == 6:
+		zx = area.position.x
+		zw = sx
+	elif zone_pick == 2 or zone_pick == 7 or zone_pick == 8:
+		zx = area.end.x - sx
+		zw = sx
+	if zone_pick == 3 or zone_pick == 5 or zone_pick == 7:
+		zy = area.position.y
+		zh = sy
+	elif zone_pick == 4 or zone_pick == 6 or zone_pick == 8:
+		zy = area.end.y - sy
+		zh = sy
+	area = Rect2(zx, zy, zw, zh)
 	var out: Array = []
 	for k in kinds.size():
 		var best := Vector3(area.get_center().x, top, area.get_center().y)

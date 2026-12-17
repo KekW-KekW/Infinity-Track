@@ -4,10 +4,11 @@ extends Node3D
 ## side aisles behind clustered piers, stained-glass lancets (several smashed, a whiteout blizzard outside), hanging chains,
 ## flickering candelabras, the altar and lectern, the pipe organ, and the stepped dais with the Black Knight's throne.
 ## THE BLACK KNIGHT (knight_boss.gd, tagged Earth) waits seated on the throne with his greatsword planted beside him and rises when
-## Space Nomad comes within black_knight_wake_distance or strikes him. Dec 15 moveset (see knight_boss.gd): Greatsword Overhead
-## Cleave, Shadow-Wave Sweep, Lunging Strike; below weapon_toss_threshold he throws the sword into the dais and fights bare-handed
-## (Haymaker, Knee Rush, Spinning Backfist, Ground-Pound Tremor, Shoulder Tackle); at half_hp_throne_threshold the throne cutscene
-## (letterboxed, player held still) has him reclaim the sword and open with the Sword Dash. He tracks Space Nomad until just before
+## Space Nomad comes within black_knight_wake_distance or strikes him. Moveset (see knight_boss.gd): up from the throne he throws
+## the sword away and fights bare-handed (Haymaker, Knee Rush, Spinning Backfist, Ground-Pound Tremor, Shoulder Tackle); at
+## half_hp_throne_threshold the summon cutscene (cutscene camera on him, letterboxed, player held still) calls the sword back up
+## through violet spell circles and he opens with the Sword Dash, then fights with Greatsword Overhead Cleave, Shadow-Wave Sweep,
+## Lunging Strike and the Sword Dash. He tracks Space Nomad until just before
 ## each blow and draws no floor markers. Each hit deals boss_attack_damage_fraction x the move's fraction of the player's max
 ## health, multiplied by Elements (Earth > Water), and shoves by the boss's last_hit_knockback.
 ## Weapons strong against Earth deal 1.5x through Elements.blade_hit. Defeating him hides the boss bar, drops
@@ -35,10 +36,10 @@ const BANNER_TEXT := "ENTERING: BLACK KNIGHT HALL"
 const SLASH_HALF_ANGLE_DEG := 70.0
 ## Car exports pushed into knight_boss.gd under the same names.
 const BOSS_MOVESET_VARS := ["knight_tracking_turn_rate", "show_attack_destination_indicators", "auto_bind_best_available_animations",
-	"unarmed_melee_move_count", "weapon_toss_threshold", "half_hp_throne_threshold", "sword_dash_speed", "sword_dash_distance",
+	"unarmed_melee_move_count", "toss_distance", "half_hp_throne_threshold", "sword_dash_speed", "sword_dash_distance",
 	"sword_dash_damage", "cleave_damage", "sweep_damage", "shadow_wave_damage", "lunge_damage", "hook_damage", "knee_damage",
 	"backfist_damage", "pound_damage", "tremor_damage", "tackle_damage", "heavy_knockback", "tackle_knockback", "lunge_speed",
-	"tackle_distance", "shadow_wave_reach", "tremor_radius", "hit_stop_time", "cutscene_walk_speed", "cutscene_clip_speed"]
+	"tackle_distance", "shadow_wave_reach", "tremor_radius", "hit_stop_time", "summon_sink_time", "summon_clip_speed"]
 
 enum Phase { THRONE, RISING, FIGHT, CLEARED }
 
@@ -74,14 +75,17 @@ enum Phase { THRONE, RISING, FIGHT, CLEARED }
 @export var show_attack_destination_indicators: bool = false
 ## Use the best clip found for every move (the Dec 15 Mixamo set); off = plain fallback clips.
 @export var auto_bind_best_available_animations: bool = true
-## How many bare-handed moves he uses after throwing the sword (1-5: Haymaker, Knee Rush, Backfist, Ground-Pound, Tackle).
+## How many bare-handed moves he uses before the sword comes back (1-5: Haymaker, Knee Rush, Backfist, Ground-Pound, Tackle).
 @export_range(1, 5, 1) var unarmed_melee_move_count: int = 5
-## Health fraction at which he throws his greatsword into the dais and fights bare-handed.
-@export_range(0.5, 1.0, 0.01) var weapon_toss_threshold: float = 0.75
-## Health fraction that triggers the throne cutscene (he reclaims the sword, then opens with the Sword Dash).
+## How far out to the side of the dais he throws the greatsword when he stands up (metres).
+@export var toss_distance: float = 7.0
+## Health fraction that triggers the summon cutscene (the sword comes back to him, then he opens with the Sword Dash).
 @export_range(0.05, 0.95, 0.01) var half_hp_throne_threshold: float = 0.5
-## Hold Space Nomad still and letterbox the picture during the throne cutscene.
+## Hold Space Nomad still, letterbox the picture and show the cutscene camera during the summon cutscene.
 @export var half_hp_cutscene_locks_player: bool = true
+## Cutscene camera: distance from the knight and height above the floor (metres).
+@export var cutscene_camera_distance: float = 9.0
+@export var cutscene_camera_height: float = 3.2
 @export var sword_dash_speed: float = 24.0
 @export var sword_dash_distance: float = 15.0
 ## Damage fraction of the Sword Dash (x boss_attack_damage_fraction of max health).
@@ -105,9 +109,9 @@ enum Phase { THRONE, RISING, FIGHT, CLEARED }
 @export var tremor_radius: float = 6.5
 ## Freeze-frame on each of his impacts (seconds).
 @export_range(0.0, 0.3, 0.01) var hit_stop_time: float = 0.08
-## Walk speed back to the throne and playback speed of the sit / grab / rise clips in the cutscene.
-@export var cutscene_walk_speed: float = 7.0
-@export var cutscene_clip_speed: float = 1.4
+## Seconds the sword takes to sink through the floor, and playback speed of his stoop-and-draw clip, in the summon cutscene.
+@export var summon_sink_time: float = 0.9
+@export var summon_clip_speed: float = 1.2
 @export_group("Red Hair")
 ## How firmly the red hair-plume holds its swept-back shape (0 = limp, 1 = stiff).
 @export_range(0.0, 1.0, 0.01) var red_hair_flow_stiffness: float = 0.35
@@ -121,7 +125,7 @@ enum Phase { THRONE, RISING, FIGHT, CLEARED }
 @export var knight_boss_chip_reward_min: int = 15
 @export var knight_boss_chip_reward_max: int = 25
 @export_group("Laser Light Blade")
-@export var blade_attack_cooldown: float = 0.45
+@export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
 @export var blade_reach: float = 2.4
 @export var blade_hit_delay: float = 0.14
@@ -160,6 +164,7 @@ var boss_bar_trail: ColorRect
 var boss_bar_box: Control
 var letterbox_top: ColorRect
 var letterbox_bottom: ColorRect
+var cutscene_cam: Camera3D
 var complete_label: Label
 var hit_tween: Tween
 var banner_tween: Tween
@@ -318,27 +323,76 @@ func _on_boss_awakened() -> void:
 	phase = Phase.FIGHT
 	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE BLACK KNIGHT"))
 
-## He throws the sword down / takes it up again.
+## He throws the sword away / summons it back.
 func _on_boss_phase_changed(phase_name: String) -> void:
 	if phase_name == "unarmed":
-		_show_banner(CheatState.display_name("THE BLACK KNIGHT") + " CASTS DOWN HIS BLADE")
+		_show_banner(CheatState.display_name("THE BLACK KNIGHT") + " CASTS ASIDE HIS BLADE")
 	else:
 		_show_banner(CheatState.display_name("THE BLACK KNIGHT") + " RECLAIMS HIS BLADE")
 
-## knight_half_hp_cutscene: bars slide in and Space Nomad is held still while he goes back to the throne.
+## knight_half_hp_cutscene: bars slide in, Space Nomad is held still and a camera frames the knight while he calls the sword.
 func _on_boss_cutscene_started() -> void:
 	if not half_hp_cutscene_locks_player:
 		return
 	_set_letterbox(true)
 	if player != null and player.has_method("set_controls_enabled") and not PlayerHealth.is_dead:
 		player.call("set_controls_enabled", false, false)
+	_start_cutscene_camera()
 
 func _on_boss_cutscene_finished() -> void:
 	if not half_hp_cutscene_locks_player:
 		return
 	_set_letterbox(false)
+	_end_cutscene_camera()
 	if player != null and player.has_method("set_controls_enabled") and not PlayerHealth.is_dead and not is_exiting:
 		player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
+
+## Swings a camera in from the player's view to a low three-quarter shot of the knight, on Space Nomad's side of him.
+func _start_cutscene_camera() -> void:
+	if boss == null or not is_instance_valid(boss):
+		return
+	var pcam := player.get("player_camera") as Camera3D if player != null else null
+	cutscene_cam = Camera3D.new()
+	cutscene_cam.name = "KnightCutsceneCam"
+	cutscene_cam.fov = 55.0
+	add_child(cutscene_cam)
+	if pcam != null:
+		cutscene_cam.global_transform = pcam.global_transform
+		cutscene_cam.fov = pcam.fov
+	cutscene_cam.make_current()
+	var tw := create_tween().set_parallel(true)
+	tw.tween_method(_frame_knight, 0.0, 1.0, 0.9).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(cutscene_cam, "fov", 50.0, 0.9)
+
+## Places the cutscene camera between where it started (u = 0) and its shot of the knight (u = 1); _process keeps it on him.
+func _frame_knight(u: float) -> void:
+	if cutscene_cam == null or boss == null or not is_instance_valid(boss):
+		return
+	var shot := _knight_shot()
+	if not cutscene_cam.has_meta("from"):
+		cutscene_cam.set_meta("from", cutscene_cam.global_transform)
+	var from: Transform3D = cutscene_cam.get_meta("from")
+	cutscene_cam.global_transform = from.interpolate_with(shot, u)
+	cutscene_cam.set_meta("u", u)
+
+func _knight_shot(push: float = 0.0) -> Transform3D:
+	var bp := boss.global_position
+	var to_p := player.global_position - bp if player != null else Vector3.FORWARD
+	to_p.y = 0.0
+	var dir := to_p.normalized() if to_p.length() > 0.1 else Vector3(sin(boss.rotation.y), 0.0, cos(boss.rotation.y))
+	dir = dir.rotated(Vector3.UP, deg_to_rad(28.0))
+	var eye := bp + dir * maxf(cutscene_camera_distance - push, 3.0) + Vector3(0.0, cutscene_camera_height, 0.0)
+	var look := bp + Vector3(0.0, knight_scale * 0.42, 0.0)
+	return Transform3D(Basis.looking_at(look - eye, Vector3.UP), eye)
+
+func _end_cutscene_camera() -> void:
+	if cutscene_cam == null:
+		return
+	var pcam := player.get("player_camera") as Camera3D if player != null else null
+	if pcam != null:
+		pcam.make_current()
+	cutscene_cam.queue_free()
+	cutscene_cam = null
 
 func _set_letterbox(on: bool) -> void:
 	if letterbox_top == null:
@@ -580,6 +634,11 @@ func _process(delta: float) -> void:
 	_time += delta
 	if hall != null:
 		hall.update(delta)
+	if cutscene_cam != null and float(cutscene_cam.get_meta("u", 0.0)) >= 1.0 and boss != null and is_instance_valid(boss):
+		# Hold the shot on him and push in slowly while he summons the sword.
+		var push := float(cutscene_cam.get_meta("push", 0.0)) + delta * 0.35
+		cutscene_cam.set_meta("push", push)
+		cutscene_cam.global_transform = _knight_shot(push)
 	_update_shake(delta)
 	if player == null or is_exiting or PlayerHealth.is_dead:
 		return

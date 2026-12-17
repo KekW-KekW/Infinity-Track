@@ -1,10 +1,11 @@
 extends Node3D
 ## Vending machine on the hub station platform (child of the hub scene root, next to BenchNote).
-## Walk up and press E to open the same shop menu as the Station Shop car (shop_menu.gd + ShopManager: potion, armor,
-## weapon, paid in credits). Its stock never rolls above `max_rarity` (default 1 = Common / Uncommon only).
+## Walk up and press E to open the vending machine screen (vending_machine_menu.gd): 1 random totem, 2 random armor pieces
+## and 1 random weapon behind the glass (counts and prices on ShopManager, group "Vending Machine"). Its armor and weapons
+## never roll above `max_rarity` (default 1 = Common / Uncommon only).
 
-const ShopMenu := preload("res://scripts/shop_menu.gd")
-const FONT_PATH := "res://fonts/frosty_ui.tres"
+const ShopMenu := preload("res://scripts/vending_machine_menu.gd")
+const FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf" # plain sign font in the shop (user, Dec 16), not the frosty one
 
 ## World position in front of the machine (the VendingPillarCol box in hub.tscn is centred at x 0.31, z -1.8).
 @export var machine_position: Vector3 = Vector3(0.31, 0.0, -1.2)
@@ -70,7 +71,6 @@ func _open_shop() -> void:
 	_shop.name = "VendingShopMenu"
 	_shop.set("manager", mgr)
 	_shop.set("max_rarity", max_rarity)
-	_shop.set("title_text", "VENDING MACHINE")
 	add_child(_shop)
 	_shop.connect("closed", func() -> void:
 		_shop.queue_free()

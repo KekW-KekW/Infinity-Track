@@ -8,7 +8,7 @@ extends SceneTree
 ## Writes assets/enemies/black_knight/black_knight_clips.res. Library metadata: "model" (character scene) and "height" (rest
 ## height in model units). Clips that walk, lunge or leap are baked in place with "travel" = [from s, to s, distance in model
 ## units] so the boss moves himself. "hit" = the moment the blow lands: the fastest point of the named bone for swings, or the
-## lowest point after the highest raise for slams.
+## lowest point after the highest raise for slams, the highest point for "peak" (summon), the lowest point for "low" (pick-up).
 ## lord_of_snow_clips.res (frost_boss.gd) is not touched.
 
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
@@ -25,6 +25,9 @@ const CLIPS := {
 	"rise": [OLD + "Sit To Stand", false, true, "", ""],
 	"sit": [NEW + "Stand To Sit", false, true, "", ""],
 	"grab": [NEW + "Sitting Weapon Grab", false, false, "swing", "RightHand"],
+	# Half-health summon: he raises a hand to call the sword through the floor, then stoops to take it as it rises.
+	"summon": [NEW + "Standing 1H Cast Spell 01", false, false, "peak", "RightHand"],
+	"pickup": [NEW + "Unarmed Grab Torch From Floor", false, false, "low", "LeftHand"],
 	# Armed.
 	"idle": [OLD + "Great Sword Idle", true, false, "", ""],
 	"walk": [OLD + "Great Sword Walk", true, true, "", ""],
@@ -136,6 +139,14 @@ func _hit_time(key: String, a: Animation, b: int, mode: String) -> float:
 			var v := pts[k + 1].distance_to(pts[k - 1])
 			if k > n * 0.15 and v > top:
 				top = v
+				best = k
+	elif mode == "peak":
+		for k in pts.size():
+			if pts[k].y > pts[best].y:
+				best = k
+	elif mode == "low":
+		for k in pts.size():
+			if pts[k].y < pts[best].y:
 				best = k
 	else: # slam: highest raise first, then the lowest point after it
 		var hi := 0

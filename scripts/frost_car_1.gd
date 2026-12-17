@@ -166,7 +166,7 @@ const KIND_BRUTE := 2
 ## When no tier rolls: true = a Rare dagger anyway, false = the normal boss item reward instead.
 @export var guarantee_dagger_drop: bool = true
 @export_group("Laser Light Blade")
-@export var blade_attack_cooldown: float = 0.45
+@export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
 @export var blade_reach: float = 2.4
 @export var blade_hit_delay: float = 0.14

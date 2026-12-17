@@ -157,7 +157,7 @@ const AMBER := Color(2.4, 1.1, 0.25)
 ## The furnace in the engine's mouth casts shadows (the legs throw long shadows across the shed).
 @export var boss_fire_casts_shadows: bool = true
 @export_group("Laser Light Blade")
-@export var blade_attack_cooldown: float = 0.45
+@export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
 @export var blade_reach: float = 2.4
 @export var blade_hit_delay: float = 0.14

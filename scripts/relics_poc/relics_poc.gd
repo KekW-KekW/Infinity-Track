@@ -142,7 +142,12 @@ const DataChips := preload("res://scripts/data_chips.gd")
 @export var buckshot_knockback: float = 5.0
 
 @export_group("08 Volleyball")
+## (unused since the kill-trigger rework; the cooldown is volleyball_cooldown below)
 @export var volleyball_interval_scale: float = 1.5
+## The orb only appears when an enemy is killed, and despawns after this many touches (floor or enemy), even mid-air.
+@export var volleyball_max_touches: int = 3
+## Seconds before a new orb can be summoned, counted from the moment the previous one despawns.
+@export var volleyball_cooldown: float = 4.0
 @export var volleyball_base_damage: float = 0.5
 ## Extra impact damage per second the orb has been airborne.
 @export var volleyball_damage_per_air_second: float = 1.6
@@ -398,7 +403,7 @@ func _interval(id: String) -> float:
 	match id:
 		"lasso": return relic_timer_interval * lasso_interval_scale
 		"water_cannon": return relic_timer_interval * water_cannon_interval_scale
-		"volleyball": return relic_timer_interval * volleyball_interval_scale
+		"volleyball": return volleyball_cooldown
 		"frost_crown": return relic_timer_interval
 		"raygun": return relic_timer_interval * raygun_interval_scale
 		"throwing_axe": return relic_timer_interval * throwing_axe_interval_scale
@@ -498,6 +503,9 @@ func _tick_timers(delta: float) -> void:
 	for id in all_owned():
 		if str(RelicDefs.get_def(id).get("trigger", "")) != "timer":
 			continue
+		if id == "volleyball":
+			_tick_volleyball(delta)
+			continue
 		var left := float(_cd.get(id, 0.0)) - delta
 		if left <= 0.0:
 			if bool(call("_fire_" + id)):
@@ -571,6 +579,9 @@ func deal_damage(target: Node3D, amount: float, element: String = "", _relic_id:
 	var mult := 1.0
 	if element != "":
 		mult = Elements.get_multiplier(element, Elements.get_enemy_element(target))
+	if _relic_id == "volleyball":
+		_vb_touches += 1
+		_vb_resync = true
 	target.call("take_hit", amount * mult)
 
 func _chest() -> Vector3:
@@ -958,15 +969,54 @@ func _spawn_projectile(kind: int, id: String, pos: Vector3, vel: Vector3, props:
 
 # ---------------------------------------------------------------- 08 VOLLEYBALL
 
+var _vb_ball: Node3D
+var _vb_touches: int = 0
+var _vb_prev_vy: float = 0.0
+var _vb_resync: bool = true
+var _vb_seen: Dictionary = {}
+
+## Volleyball: summoned only by an enemy kill, despawns after volleyball_max_touches touches, then volleyball_cooldown starts.
+func _tick_volleyball(delta: float) -> void:
+	var now_seen: Dictionary = {}
+	for e in get_enemies():
+		now_seen[(e as Node).get_instance_id()] = true
+	var killed := false
+	for id in _vb_seen:
+		if not now_seen.has(id):
+			killed = true
+	_vb_seen = now_seen
+	if _vb_ball != null and not is_instance_valid(_vb_ball):
+		_vb_ball = null
+		_cd["volleyball"] = maxf(volleyball_cooldown, 0.05) # orb expired on its own
+	if _vb_ball != null:
+		var vy: float = _vb_ball.get("velocity").y
+		if _vb_resync:
+			_vb_resync = false
+		elif _vb_prev_vy < 0.0 and vy > 0.0:
+			_vb_touches += 1 # floor bounce
+		_vb_prev_vy = vy
+		if _vb_touches >= maxi(volleyball_max_touches, 1):
+			_vb_ball.call("_finish", true)
+			_vb_ball = null
+			_cd["volleyball"] = maxf(volleyball_cooldown, 0.05)
+		return
+	var left := float(_cd.get("volleyball", 0.0)) - delta
+	_cd["volleyball"] = maxf(left, 0.0)
+	if killed and left <= 0.0 and _fire_volleyball():
+		relic_triggered.emit("volleyball")
+
 func _fire_volleyball() -> bool:
 	var from := _chest() + Vector3(0.0, 0.5, 0.0)
 	var t := nearest_enemy(from, relic_target_range, [], false)
-	if t == null:
-		return false
+	var aim := from + _facing() * 4.0 - Vector3(0.0, 0.5, 0.0)
+	if t != null:
+		aim = _center(t)
 	var hop := maxf(volleyball_hop_time, 0.2)
-	var v := (_center(t) - from) / hop
+	var v := (aim - from) / hop
 	v.y += 0.5 * volleyball_gravity * hop
-	_spawn_projectile(RelicProjectile.Kind.ORB, "volleyball", from, v, {
+	_vb_touches = 0
+	_vb_resync = true
+	_vb_ball = _spawn_projectile(RelicProjectile.Kind.ORB, "volleyball", from, v, {
 		"damage": volleyball_base_damage, "damage_per_second": volleyball_damage_per_air_second, "max_damage": volleyball_max_damage,
 		"hop_time": hop, "gravity": volleyball_gravity, "lifetime": volleyball_lifetime, "floor_keep": volleyball_floor_keep,
 		"retarget_range": relic_target_range, "color": RelicDefs.color_of("volleyball")})

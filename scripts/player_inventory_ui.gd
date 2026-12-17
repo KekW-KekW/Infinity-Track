@@ -20,6 +20,7 @@ const CheatState := preload("res://scripts/cheats.gd")
 const CharacterRoster := preload("res://scripts/character_roster.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
+const WeaponDrops := preload("res://scripts/weapon_drops.gd")
 
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
@@ -228,6 +229,8 @@ func _normalize_state() -> void:
 	_state["armor"] = armor
 
 	_state["character_name"] = str(_state.get("character_name", "Space Nomad"))
+	WeaponDrops.merge_stacks(_state["grid"], str((_state.get("equipped_weapon", {}) as Dictionary).get("id", ""))) # explosives / throwables stack up to their caps
+	_sync_equipped_count()
 
 	# Starting / equipped weapon must exist as a grid item.
 	var eq: Dictionary = _state.get("equipped_weapon", {}) if _state.get("equipped_weapon", {}) is Dictionary else {}
@@ -248,7 +251,8 @@ func _normalize_state() -> void:
 	# Collected "find me" note.
 	if Engine.has_meta(COLLECTED_NOTES_META):
 		var notes: Variant = Engine.get_meta(COLLECTED_NOTES_META)
-		if notes is Array and "find_me_note" in (notes as Array) and not _has_item("find_me_note"):
+		if notes is Array and "find_me_note" in (notes as Array) and not _has_item("find_me_note") \
+				and not ("find_me_note" in (_state.get("scrapped_notes", []) as Array)): # scrapped notes stay gone
 			_add_to_grid({
 				"id": "find_me_note",
 				"name": "\"Find Me\" Note",
@@ -326,6 +330,8 @@ func _try_move(src_kind: String, src_key: Variant, dst_kind: String, dst_key: Va
 	var b := _get_item(dst_kind, dst_key)
 	if a.is_empty():
 		return false
+	if _try_load_launcher(a, b) or _try_stack(a, src_kind, src_key, b):
+		return true
 	if not _can_place(a, dst_kind, dst_key) or not _can_place(b, src_kind, src_key):
 		_flash_status("THAT ITEM DOES NOT FIT THE %s SLOT" % str(dst_key).to_upper() if dst_kind == "armor" else "CANNOT SWAP INTO THE %s SLOT" % str(src_key).to_upper())
 		return false
@@ -337,6 +343,45 @@ func _try_move(src_kind: String, src_key: Variant, dst_kind: String, dst_key: Va
 		_flash_status("%s UNEQUIPPED" % str(a.get("name", "ITEM")).to_upper())
 	_commit()
 	return true
+
+## An explosive dropped / clicked onto a grenade launcher loads that grenade type (the grenade stays where it is).
+func _try_load_launcher(a: Dictionary, b: Dictionary) -> bool:
+	if not WeaponDrops.is_explosive(a) or str(b.get("archetype", "")) != "grenade_launcher":
+		return false
+	var arch := str(a.get("archetype", ""))
+	b["loaded"] = arch
+	b["loaded_icon"] = str(a.get("icon_path", ""))
+	var eq: Dictionary = _state.get("equipped_weapon", {})
+	if str(eq.get("id", "")) != "" and str(eq.get("id", "")) == str(b.get("id", "")):
+		eq["loaded"] = arch
+		eq["loaded_icon"] = b["loaded_icon"]
+	_flash_status("LAUNCHER LOADED: %s" % str(a.get("name", arch)).to_upper())
+	_commit()
+	return true
+
+## An explosive dropped onto the same explosive tops that stack up (to the stack cap).
+func _try_stack(a: Dictionary, src_kind: String, src_key: Variant, b: Dictionary) -> bool:
+	if not WeaponDrops.can_stack(a, b) or WeaponDrops.count_of(b) >= WeaponDrops.stack_max_of(b) or _is_weapon_equipped(a):
+		return false
+	var move := mini(WeaponDrops.count_of(a), WeaponDrops.stack_max_of(b) - WeaponDrops.count_of(b))
+	b["count"] = WeaponDrops.count_of(b) + move
+	_sync_equipped_count()
+	if WeaponDrops.count_of(a) - move <= 0:
+		_set_item(src_kind, src_key, {})
+	else:
+		a["count"] = WeaponDrops.count_of(a) - move
+	_commit()
+	return true
+
+## The equipped weapon is a copy of its grid item: keep its stack count in step.
+func _sync_equipped_count() -> void:
+	var eq: Variant = _state.get("equipped_weapon", {})
+	if not (eq is Dictionary) or str((eq as Dictionary).get("id", "")) == "":
+		return
+	for it: Variant in (_state.get("grid", []) as Array):
+		if it is Dictionary and str((it as Dictionary).get("id", "")) == str((eq as Dictionary)["id"]) and (it as Dictionary).has("count"):
+			(eq as Dictionary)["count"] = (it as Dictionary)["count"]
+			return
 
 func _is_weapon_equipped(item: Dictionary) -> bool:
 	if item.is_empty() or str(item.get("type", "")) != "weapon":
@@ -366,6 +411,10 @@ func _scrap_slot(slot: InvSlot) -> void:
 		return
 	_clear_selection()
 	_set_item(slot.kind, slot.key, {})
+	if str(item.get("type", "")) == "note":
+		var gone: Array = _state.get("scrapped_notes", [])
+		gone.append(str(item.get("id", "")))
+		_state["scrapped_notes"] = gone
 	DataChips.add(chips)
 	_play_scrap_sound()
 	_flash_status("%s SCRAPPED // +%d DATA CHIP%s" % [CheatState.display_name(str(item.get("name", "ITEM"))).to_upper(), chips, "" if chips == 1 else "S"])
@@ -434,6 +483,8 @@ func _recalc_armor_stats() -> void:
 	var armor: Dictionary = _state.get("armor", {})
 	for s in ARMOR_SLOTS:
 		var piece: Dictionary = armor.get(s, {})
+		if not piece.is_empty() and not piece.has("shield_uid"):
+			piece["shield_uid"] = "%d_%d" % [Time.get_ticks_usec(), randi()] # PlayerHealth remembers each piece's remaining overshield by this
 		var stats: Variant = piece.get("stats", {})
 		if stats is Dictionary:
 			for k in (stats as Dictionary):
@@ -1113,6 +1164,7 @@ func _refresh_slot(slot: InvSlot) -> void:
 		slot.name_lbl.text = str(slot.key).to_upper() if armor_slot else ""
 		slot.name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		slot.name_lbl.visible = armor_slot
+		_refresh_slot_extras(slot, {})
 		return
 	var tex := _tex_for(item)
 	slot.icon.texture = tex
@@ -1120,6 +1172,59 @@ func _refresh_slot(slot: InvSlot) -> void:
 	slot.name_lbl.visible = tex == null
 	slot.name_lbl.text = CheatState.display_name(str(item.get("name", "ITEM")))
 	slot.badge.visible = _is_weapon_equipped(item)
+	_refresh_slot_extras(slot, item)
+
+## Stack count ("x4") on explosives and the loaded grenade's small icon on top of a grenade launcher.
+func _refresh_slot_extras(slot: InvSlot, item: Dictionary) -> void:
+	var cnt := slot.get_node_or_null("StackCount") as Label
+	var n := WeaponDrops.count_of(item) if WeaponDrops.is_stackable(item) else 0
+	if n > 1 and cnt == null:
+		cnt = Label.new()
+		cnt.name = "StackCount"
+		cnt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_style_label(cnt, 13, Color(1.0, 0.9, 0.6))
+		cnt.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.0))
+		cnt.add_theme_constant_override("outline_size", 4)
+		slot.add_child(cnt)
+		cnt.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		cnt.offset_left = -34.0
+		cnt.offset_right = -3.0
+		cnt.offset_top = 1.0
+		cnt.offset_bottom = 18.0
+	if cnt != null:
+		cnt.visible = n > 1
+		cnt.text = "x%d" % n
+	var mark := slot.get_node_or_null("LoadedIcon") as TextureRect
+	var lp := str(item.get("loaded_icon", "")) if str(item.get("archetype", "")) == "grenade_launcher" else ""
+	if lp != "" and mark == null:
+		var back := Panel.new()
+		back.name = "LoadedBack"
+		back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.03, 0.02, 0.08, 0.85)
+		sb.border_color = Color(1.0, 0.55, 0.15, 0.95)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(4)
+		back.add_theme_stylebox_override("panel", sb)
+		slot.add_child(back)
+		back.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		back.offset_left = 2.0
+		back.offset_top = 2.0
+		back.offset_right = 26.0
+		back.offset_bottom = 26.0
+		mark = TextureRect.new()
+		mark.name = "LoadedIcon"
+		mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		mark.material = _white_key_mat
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		back.add_child(mark)
+		mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_KEEP_SIZE, 2)
+	if mark != null:
+		(mark.get_parent() as Control).visible = lp != ""
+		if lp != "":
+			mark.texture = _tex_for({"icon_path": lp})
 
 func _restyle_all() -> void:
 	for slot in _grid_slots:

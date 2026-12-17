@@ -66,6 +66,9 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 @export var permafrost_chill_stacks: int = 1
 @export var permafrost_burst_radius: float = 2.4
 @export var permafrost_burst_damage: float = 1.0
+## Seconds before the cryo burst can proc again.
+@export var permafrost_cooldown: float = 5.0
+var _permafrost_ready_msec: int = 0
 @export var throne_rune_freeze_seconds: float = 2.5
 @export var glacial_halberd_arc_bonus_degrees: float = 25.0
 @export var glacial_wave_range: float = 4.6
@@ -177,6 +180,9 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 @export var frost_fang_interval: float = 10.0
 @export var frost_fang_slow_factor: float = 0.5
 @export var frost_fang_slow_seconds: float = 3.0
+@export var frost_fang_stun_seconds: float = 2.0 ## stun length when an enemy dies
+@export var frost_fang_cooldown: float = 5.0 ## at most one howl per this many seconds
+var _frost_fang_last_msec: int = -100000
 ## Shove a blade hit gives with the Knuckle-Duster (base shove x 1.5) and the damage for hitting a wall.
 @export var knuckle_base_knockback: float = 5.0
 @export var knuckle_knockback_multiplier: float = 1.5
@@ -425,7 +431,7 @@ func cooldown_fraction(id: String) -> float:
 func _interval(id: String) -> float:
 	match id:
 		"warden_chains": return relic_timer_interval * warden_chains_interval_scale
-		"frost_fang": return frost_fang_interval
+		"frost_fang": return frost_fang_cooldown
 		"vine_whip": return vine_whip_interval
 	return super._interval(id)
 
@@ -1099,6 +1105,9 @@ func _on_enemy_killed(rec: Dictionary) -> void:
 		_wide_next = true
 		RelicFx.float_text(host, _chest() + Vector3(0.0, 1.3, 0.0), "+%d HP // NEXT SWING WIDENED" % int(abyssal_heal), RelicDefs.color_of("abyssal_greataxe"), 24)
 		relic_triggered.emit("abyssal_greataxe")
+	if has_relic("frost_fang") and now - _frost_fang_last_msec >= int(frost_fang_cooldown * 1000.0):
+		if _fire_frost_fang():
+			relic_triggered.emit("frost_fang")
 	if has_relic("spore_sac"):
 		var r := spore_cloud_radius * aoe_scale()
 		BossFx.poison_cloud(host, feet, r, spore_cloud_seconds, Elements.poison_element_color)
@@ -1239,7 +1248,8 @@ func _hit_sawtooth_gear(target: Node3D, _damage: float) -> bool:
 func _hit_permafrost_shard(target: Node3D, _damage: float) -> bool:
 	var col := RelicDefs.color_of("permafrost_shard")
 	var c := target.call("get_hit_center") as Vector3
-	if _hit_was_chilled:
+	if _hit_was_chilled and Time.get_ticks_msec() >= _permafrost_ready_msec:
+		_permafrost_ready_msec = Time.get_ticks_msec() + int(permafrost_cooldown * 1000.0)
 		var radius := permafrost_burst_radius * aoe_scale()
 		BossFx.spike_burst(host, Vector3(c.x, target.global_position.y, c.z), radius * 0.5, col, 8, 0.8, 0.25)
 		RelicFx.shock_ring(host, Vector3(c.x, target.global_position.y + 0.06, c.z), radius, col, 0.4, 30.0)
@@ -1526,8 +1536,10 @@ func _fire_scrap_fan() -> void:
 
 func _fire_frost_fang() -> bool:
 	var list := get_enemies()
-	if list.is_empty() or nearest_enemy(_chest(), relic_target_range * 1.5) == null:
-		return false # not in combat
+	if list.is_empty():
+		return false
+	_frost_fang_last_msec = Time.get_ticks_msec()
+	var stars = host.get_tree().root.find_child("WeaponSpecials", true, false)
 	var col := RelicDefs.color_of("frost_fang")
 	var feet := player.global_position
 	for i in 3:
@@ -1536,8 +1548,10 @@ func _fire_frost_fang() -> bool:
 	RelicFx.float_text(host, _chest() + Vector3(0.0, 1.4, 0.0), "HOWLING FROST", col, 28)
 	for e in list:
 		var en := e as Node3D
-		slow_enemy(en, frost_fang_slow_factor, frost_fang_slow_seconds)
-		_mark_chilled(en, frost_fang_slow_seconds)
+		stun_enemy(en, frost_fang_stun_seconds)
+		if stars != null and stars.has_method("show_stun_stars") and not control_immune(en):
+			stars.call("show_stun_stars", en, frost_fang_stun_seconds)
+		_mark_chilled(en, frost_fang_stun_seconds)
 		RelicFx.burst(host, _center(en), col, 14, 2.5, -2.0, 0.6, 0.08)
 	return true
 

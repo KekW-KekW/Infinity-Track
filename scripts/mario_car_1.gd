@@ -25,9 +25,11 @@ const PlantScript := preload("res://scripts/jungle_enemy.gd")
 @export var view_height_m: float = 11.25
 ## Height of the middle of the view above the ground.
 @export var camera_height: float = 4.125
-## How far ahead of Space Nomad (m, in the direction they face) the camera looks.
-@export var camera_lead: float = 2.5
-## How quickly the camera catches up (per second).
+## How far left of the middle of the screen Space Nomad is kept (m, down the line). The camera is locked onto them sideways at
+## all times (no lag, no look-ahead), so they always stay this far left of centre whichever way they face. Only the very ends of
+## the course stop the camera, so it never shows the empty space past the level.
+@export var camera_player_offset: float = 2.5
+## How quickly the camera catches up vertically (per second); the sideways follow is locked and instant.
 @export var camera_follow_speed: float = 5.0
 ## Player height above which the camera starts to rise with them.
 @export var camera_rise_start: float = 4.5
@@ -301,7 +303,7 @@ func _setup_camera() -> void:
 	_cam.far = 140.0
 	_cam.rotation.y = PI * 0.5 # looks along -x; screen right is world -z (down the line)
 	add_child(_cam)
-	_cam_u = _clamp_cam_u(Level.u_of(player.global_position.z) + camera_lead if player != null else 8.0)
+	_cam_u = _clamp_cam_u(Level.u_of(player.global_position.z) + camera_player_offset if player != null else 8.0)
 	_cam_u0 = _cam_u
 	_cam_y = camera_height
 	_cam.position = Vector3(40.0, _cam_y, Level.z_of(_cam_u))
@@ -429,7 +431,8 @@ func _spawn_plants() -> void:
 		var e := _spawn_enemy(PlantScript, {
 			"kind": 0, "snap_range": plant_snap_range, "attack_speed": plant_attack_speed, "model_scale": 1.0, "anim_speed": 1.0,
 		}, Level.pos(float(p["u"]), top), PI, "enemy_venus_flytrap", exit_unlock_rule == 1)
-		e.set("hp", plant_hp)
+		var rm := get_node_or_null("/root/RunManager") # hp is set after spawn here, so RunManager's spawn-time multiplier is re-applied
+		e.set("hp", plant_hp * (float(rm.get("enemy_hp_multiplier")) if rm != null and rm.get("enemy_hp_multiplier") != null else 1.0))
 		# Scale the whole enemy so it stands plant_height tall and can hide inside its pipe.
 		var h := 1.9
 		if bool(e.get("_use_model")):
@@ -764,10 +767,10 @@ func _update_camera(delta: float) -> void:
 	if _cam == null or player == null or not is_instance_valid(player):
 		return
 	var art_px := 1.0 / float(Art.PX)
-	var target_u := _clamp_cam_u(Level.u_of(player.global_position.z) + camera_lead * _facing)
+	var target_u := _clamp_cam_u(Level.u_of(player.global_position.z) + camera_player_offset)
 	var target_y := camera_height + maxf(player.global_position.y - camera_rise_start, 0.0) * 0.9
 	var k := 1.0 - exp(-camera_follow_speed * delta)
-	_cam_u = lerpf(_cam_u, target_u, k)
+	_cam_u = target_u # locked on the player sideways: no easing, so they never drift off their spot on screen
 	_cam_y = lerpf(_cam_y, target_y, k)
 	# whole art pixels only, so the tile art never shimmers as it scrolls
 	_cam.position = Vector3(40.0, snappedf(_cam_y, art_px), Level.z_of(snappedf(_cam_u, art_px)))

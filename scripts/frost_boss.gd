@@ -97,6 +97,75 @@ var frost_tracking_turn_rate: float = 420.0
 var track_lock_lead: float = 0.1
 var show_attack_destination_indicators: bool = false
 var auto_bind_best_available_animations: bool = true
+
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): frost mist, swirling ice crystals and freezing floor crust on cleaves, sweeps, shockwaves and ice moves.
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"CLEAVE": 1.0, "SWEEP": 1.0, "SLAM": 1.0, "SPIKES": 1.0, "PILLARS": 1.0, "NOVA": 1.0, "LUNGE": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"SLAM": 1.5, "NOVA": 1.7}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+const ATK_KEYS := ["CLEAVE", "SWEEP", "SLAM", "SPIKES", "PILLARS", "NOVA", "LUNGE"]
+
+## Called as a wind-up starts: cold air and ice tell what is coming; no floor outline.
+func _telegraph_attack(a: int) -> void:
+	if _fx == null:
+		return
+	var w := _windup + _glide
+	var f := _lock_dir
+	var blade: Node3D = _gather if _gather != null and is_instance_valid(_gather) else self
+	var gy := global_position.y
+	match a:
+		Atk.CLEAVE: # frost mist curls off the halberd head, cold air drops in front of him
+			_fx.edge_glint(blade, Vector3.ZERO, w, "frost", 1.4)
+			_fx.sweep_air(global_position, f, 1.0, melee_aoe_radius, cleave_half_angle_deg * 2.0, w, "frost", 1.6)
+		Atk.SWEEP: # ice crystals whirl round the side the halberd will sweep
+			_fx.edge_glint(blade, Vector3.ZERO, w, "frost", 1.4)
+			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, melee_aoe_radius * 1.05, sweep_half_angle_deg * 2.0, w, "frost", 1.0)
+		Atk.SLAM: # CHARGED: the halberd drinks in frost, the floor near Space Nomad crusts over and splits
+			_fx.charge(blade, Vector3.ZERO, w, "frost", 1.3)
+			_fx.ground_tremor(_leap_to, slam_aoe_radius * 0.5, w, "frost", gy)
+		Atk.SPIKES: # shards crystallise round the blade, a freezing draught pushes out ahead
+			_fx.charge(blade, Vector3.ZERO, w, "frost", 0.8)
+			_fx.lane_gust(global_position, f, 14.0, 3.0, w, "frost")
+		Atk.PILLARS: # frost creeps forward through the floor ahead of him
+			_fx.ground_tremor(global_position + f * pillar_spacing * pillar_count * 0.45, pillar_spacing * pillar_count * 0.5, w, "frost", gy)
+		Atk.NOVA: # CHARGED: cold gathers on his chest, the floor all round him rimes over
+			_fx.charge(self, Vector3(0.0, model_scale * 0.6, 0.0), w, "frost", 2.0)
+			_fx.ground_tremor(global_position, nova_radius, w, "frost", gy)
+		Atk.LUNGE: # ice skids out under his feet toward Space Nomad
+			_fx.lane_gust(global_position, f, 10.0, 1.4, w, "frost")
+
 ## Seconds of each wind-up at multiplier 1.
 var cleave_windup: float = 0.75
 var sweep_windup: float = 0.8
@@ -230,6 +299,7 @@ func _ready() -> void:
 	add_child(_impact)
 	_make_sounds()
 	_start_y = position.y
+	_make_fx("frost")
 	_enter_dormant()
 	hp_changed.emit(hp, max_hp)
 
@@ -538,7 +608,7 @@ func _face(dir: Vector3, delta: float, speed: float = 5.0) -> void:
 
 func _play(clip: StringName, speed: float = 1.0, blend: float = -1.0) -> void:
 	_cur_clip = clip
-	_anim.play(clip, blend)
+	_anim.play(clip, blend if blend < 0.0 else maxf(blend, animation_blend_min))
 	_anim.speed_scale = speed
 
 func _clip(clip: StringName) -> Animation:
@@ -821,7 +891,7 @@ func _begin_attack(a: int) -> void:
 	_volleys_left = 0
 	var to_p := _flat_to_player()
 	_lock_dir = to_p.normalized() if to_p.length_squared() > 0.01 else _facing()
-	var base: float = [cleave_windup, sweep_windup, slam_windup, spike_windup, pillar_windup, nova_windup, lunge_windup][a]
+	var base: float = [cleave_windup, sweep_windup, slam_windup, spike_windup, pillar_windup, nova_windup, lunge_windup][a] * _tele_k(ATK_KEYS[a])
 	_windup = maxf(base / _speed(), track_lock_lead + 0.12)
 	_glide = maxf(skate_time / _speed(), 0.15) if a == Atk.LUNGE else 0.0
 	var clip := _role_clip(a)
@@ -839,7 +909,8 @@ func _begin_attack(a: int) -> void:
 	_sfx("charge", -1.0, [1.0, 1.15, 0.8, 1.35, 0.9, 1.5, 1.25][a])
 	_gather.emitting = true
 	attack_started.emit(ATK_NAMES[a])
-	if show_attack_destination_indicators:
+	_telegraph_attack(a)
+	if show_attack_destination_indicators or show_exact_target_markers:
 		match a:
 			Atk.CLEAVE:
 				_show_mark(global_position, melee_aoe_radius, cleave_half_angle_deg)
@@ -856,7 +927,7 @@ func _start_clip(clip: StringName, reach: float, seconds: float) -> void:
 	var s := clampf(reach / maxf(seconds, 0.05), 0.55, 1.6)
 	var from := maxf(reach - s * seconds, 0.0)
 	_cur_clip = clip
-	_anim.play(clip, 0.12)
+	_anim.play(clip, maxf(0.12, animation_blend_min))
 	_anim.seek(from, true)
 	_anim.speed_scale = s
 
@@ -1341,6 +1412,8 @@ func _die() -> void:
 	remove_from_group("blade_target")
 	if _mark != null:
 		_mark.visible = false
+	if _fx != null:
+		_fx.stop_all()
 	_set_charge(0.0)
 	_gather.emitting = false
 	_clear_hazards()
@@ -1388,6 +1461,8 @@ func reset_to_idle() -> void:
 		_stop_left = 0.0
 		_anim.speed_scale = 1.0
 		_clear_hazards()
+		if _fx != null:
+			_fx.stop_all()
 		_enter_pace()
 
 # ---------------------------------------------------------------- sound

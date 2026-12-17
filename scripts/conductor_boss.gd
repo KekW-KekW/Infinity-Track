@@ -118,6 +118,70 @@ var sound_volume_db: float = 0.0
 
 ## Floor rings / cones / lanes showing where an attack lands. Off = read the engine's pose, glow and sound.
 var show_attack_destination_indicators: bool = false
+
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): boiler heat/smoke surges, rail sparks, claw/leg/joint tension (incl. the 3.0 s Leg Shot fall/stun/leg-return cycle).
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"CLAW": 1.0, "BREATH": 1.0, "STOMP": 1.0, "CHARGE": 1.0, "LEGSHOT": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"BREATH": 1.3, "CHARGE": 1.25}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+const ATK_KEYS := ["CLAW", "BREATH", "STOMP", "CHARGE", "LEGSHOT"]
+var _fx_return_cued: bool = false
+
+## Called as each wind-up starts. Effects live in the engine's own space (_body) or on the shed floor.
+func _telegraph_attack(atk: int) -> void:
+	if _fx == null:
+		return
+	var s := maxf(model_scale, 0.1)
+	var gy := global_position.y
+	match atk:
+		Atk.CLAW: # the boiler coughs, the shed floor under the claw shivers and sheds grit
+			_fx.charge(_body, MOUTH, _windup(), "steam", 0.6 / s)
+			_fx.ground_tremor(_target, claw_radius * 1.3, _windup(), "steam", gy)
+		Atk.STOMP: # the raised leg's pistons hiss; floor plates rattle round where it will come down
+			_fx.charge(_body, HIP[_leg] if _leg >= 0 and _leg < 6 else MOUTH, _windup(), "steam", 0.7 / s)
+			_fx.ground_tremor(_target, stomp_radius * 1.3, _windup(), "steam", gy)
+		Atk.BREATH: # CHARGED: the firebox roars, heat haze balloons at the jaw, hot air is drawn across the cone
+			_fx.charge(_body, MOUTH + Vector3(0.0, 0.0, 0.5), _windup(), "fire", 1.6 / s)
+			_fx.sweep_air(global_position, _forward(), 1.0, breath_range, breath_half_angle_deg * 2.0, _windup(), "fire", 1.2 * s)
+		Atk.CHARGE: # CHARGED: boiler pressure builds, rails spit sparks and steam rolls down the track
+			_fx.charge(_body, MOUTH, _windup(), "steam", 1.3 / s)
+			_fx.lane_gust(Vector3(_charge_lane, gy, global_position.z), Vector3(0.0, 0.0, _charge_dir), 20.0, charge_lane_half_width, _windup(), "steam")
+		Atk.LEGSHOT: # the hip piston strains and bleeds steam; air is shoved toward Space Nomad
+			_fx_return_cued = false
+			_fx.charge(_body, HIP[_shot_leg], _leg_launch_time(), "steam", 0.9 / s)
+			_fx.lane_gust(_body.to_global(HIP[_shot_leg]), _shot_aim, 14.0, 1.0, _leg_launch_time(), "steam")
 ## Anticipation, overshoot and settle on top of the keyed IK moves (off = plain straight poses).
 var auto_bind_best_available_animations: bool = true
 ## Degrees per second it turns (and the claw / foot follow) toward Space Nomad while lining up an attack.
@@ -281,6 +345,9 @@ func _ready() -> void:
 		_hand_goal.append(HAND_SLEEP[i])
 	_apply_awake()
 	_pose(0.0)
+	if show_exact_target_markers:
+		show_attack_destination_indicators = true
+	_make_fx("steam")
 	hp_changed.emit(hp, max_hp)
 
 # ---------------------------------------------------------------- materials
@@ -942,7 +1009,7 @@ func _clamp_pos() -> void:
 	position.z = clampf(position.z, bounds_z_min, bounds_z_max)
 
 func _windup() -> float:
-	return maxf(windup_time * _wind / _rage_speed(), 0.2)
+	return maxf(windup_time * _wind * _tele_k(ATK_KEYS[_atk]) / _rage_speed(), 0.2)
 
 func _set_glow(v: float) -> void:
 	for m in _glow_mats:
@@ -1287,6 +1354,7 @@ func _begin_attack(atk: int, chained: bool) -> void:
 			_show_lane()
 			_sfx("whistle")
 	_track_target(ppos, to_p)
+	_telegraph_attack(atk)
 
 ## Rail Charge: the track nearest Space Nomad, and (when `pick_dir`) which way down it they are.
 func _pick_lane(ppos: Vector3, pick_dir: bool) -> void:
@@ -1607,6 +1675,9 @@ func _launch_leg() -> void:
 	_proj_travel = 0.0
 	_proj_hit = false
 	# Recoil: the engine lurches, the socket spits sparks and steam, the whistle shrieks.
+	if _fx != null: # it is about to collapse: boiler smoke surges and the floor under it shakes loose grit
+		_fx.ground_tremor(global_position, 3.0 * model_scale, 0.35, "steam", global_position.y)
+		_fx.updraft(global_position, 2.2 * model_scale, maxf(_leg_stun_end() - _leg_launch_time(), 0.2), "steam")
 	_sfx("whistle")
 	_burst(hip, 60, 10.0)
 	_flash_light(hip, 5.0, 7.0)
@@ -1651,6 +1722,10 @@ func _update_leg_cycle(delta: float) -> void:
 		_hand_goal[a] = HAND_IDLE[a].lerp(Vector3(sa * 2.9, 0.55, 6.0), down)
 		_grip_goal[a] = lerpf(0.3, 0.0, down)
 	_update_leg_proj(delta, stun_end, arrive)
+	if not _fx_return_cued and _t >= stun_end and _fx != null:
+		# the leg is on its way home: the empty socket strains and glows, joint tension builds before it snaps on
+		_fx_return_cued = true
+		_fx.charge(_body, HIP[_shot_leg], maxf(arrive - stun_end, 0.1), "steam", 0.8 / maxf(model_scale, 0.1))
 	if _t >= cycle_end - delta * 0.5: # back on its feet and fighting by leg_shot_cycle_duration
 		_finish_leg_cycle()
 
@@ -1942,6 +2017,8 @@ func _die() -> void:
 	state = State.DEAD
 	remove_from_group("blade_target")
 	_tele.visible = false
+	if _fx != null:
+		_fx.stop_all()
 	_p_breath.emitting = false
 	for p in _p_wheel:
 		p.emitting = false

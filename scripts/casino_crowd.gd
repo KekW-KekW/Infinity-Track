@@ -39,6 +39,9 @@ var tables: Tables
 var parlor: Parlor
 var hall: Node3D
 var trigger_time := 120.0
+## Seconds in when every gambler stands, says the line and collapses (0 = off).
+var collapse_time := 60.0
+var collapse_started := false
 var npc_count := 8
 ## Returns true while the player has a table open (the despair scene waits for it, up to 20 s).
 var player_busy := Callable()
@@ -70,7 +73,8 @@ var _raise_from := 0.0
 var _gun_follow := false
 var _accessories: Array = [] # [node, npc, bone, world offset fn]
 
-func start(t: Tables, p: Parlor, hall_node: Node3D, count: int, trigger: float) -> void:
+func start(t: Tables, p: Parlor, hall_node: Node3D, count: int, trigger: float, collapse: float = 60.0) -> void:
+	collapse_time = collapse
 	tables = t
 	parlor = p
 	hall = hall_node
@@ -86,6 +90,8 @@ func start(t: Tables, p: Parlor, hall_node: Node3D, count: int, trigger: float) 
 
 func _process(delta: float) -> void:
 	elapsed += delta
+	if collapse_time > 0.0 and not collapse_started and not despair_started and elapsed >= collapse_time:
+		_collapse()
 	if _gun_follow and is_instance_valid(_gun) and joe != null:
 		_aim_gun()
 
@@ -466,6 +472,68 @@ func _ambient_loop() -> void:
 				n.react([&"laugh", &"clap", &"talk", &"laugh", &"cheer"][_rng.randi() % 5])
 		else:
 			n.react(&"idle" if subdued else (&"laugh_stand" if _rng.randf() < 0.6 else &"idle"), 5.0)
+
+# ================================================================ the collapse event
+
+## Every gambler (not the dealer or croupier) stands, says the line, then falls and fades out. Stylized: no weapon, no blood.
+func _collapse() -> void:
+	collapse_started = true
+	despair_started = true
+	rl_closed = true
+	_rl_busy = true
+	bj_pause_until = INF
+	if croupier != null:
+		croupier.locked = true
+		croupier.play(&"terrified", 0.3)
+	_dim_room(0.7, 3.0)
+	for n in everyone:
+		if is_instance_valid(n) and n != dealer and n != croupier:
+			_collapse_one(n, _rng.randf_range(0.0, 1.2))
+	await _wait(16.0)
+	if croupier != null:
+		croupier.locked = false
+		croupier.set_base(&"idle", 1.0)
+
+func _collapse_one(n: NPC, delay: float) -> void:
+	n.locked = true
+	await _wait(delay)
+	if not is_instance_valid(n):
+		return
+	if n.seated and n.has(&"stand_up"):
+		n.play(&"stand_up", 0.25)
+		await _wait(n.length(&"stand_up") - 0.04)
+		if not is_instance_valid(n):
+			return
+		var he := n.hip_end(&"stand_up")
+		var h0 := n.hip_start(&"defeated")
+		n.position += n.transform.basis * Vector3(he.x - h0.x, 0, he.z - h0.z)
+	n.play(&"defeated" if n.has(&"defeated") else &"idle", 0.2)
+	var lab := Label3D.new()
+	lab.text = "This can't be..."
+	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lab.font_size = 48
+	lab.pixel_size = 0.004
+	lab.outline_size = 14
+	lab.modulate = Color(1.0, 0.92, 0.85)
+	lab.position = Vector3(0, 1.45, 0)
+	n.add_child(lab)
+	await _wait(2.4)
+	if not is_instance_valid(n):
+		return
+	lab.queue_free()
+	if n.has(&"die"):
+		n.play(&"die", 0.2)
+		await _wait(n.length(&"die"))
+	else:
+		await _wait(1.0)
+	if not is_instance_valid(n):
+		return
+	for m in n.mats:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		create_tween().tween_property(m, "albedo_color:a", 0.0, 1.5)
+	await _wait(1.6)
+	if is_instance_valid(n):
+		n.visible = false
 
 # ================================================================ the despair scene
 

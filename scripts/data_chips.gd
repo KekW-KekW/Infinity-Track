@@ -117,6 +117,8 @@ static func roll_potion_for(enemy: Node3D) -> void:
 
 ## Rolls potion_drop_chance (20% by default), or potion_drop_chance_lucky (50% by default) while the LUCKY cheat (cheats.gd) is on.
 static func _maybe_drop_potion(parent: Node, origin: Vector3) -> void:
+	# Every kill path ends here, so the chainsaw fuel can roll (10%, only while a chainsaw is equipped) rides along.
+	load("res://scripts/chainsaw_fuel.gd").call("maybe_drop", parent, origin + Vector3(0.25, 0.0, -0.2))
 	var chance: float = potion_drop_chance_lucky if CheatState.cheat_lucky else potion_drop_chance
 	if randf() >= chance:
 		return

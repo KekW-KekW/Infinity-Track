@@ -26,6 +26,9 @@ static func build(id: String, c1: Color, c2: Color, energy: float, rarity: Dicti
 	match id:
 		"katana": _katana(r)
 		"greatsword": _greatsword(r)
+		"zweihander": _zweihander(r)
+		"fire_axe": _fire_axe(r)
+		"battleaxe": _battleaxe(r)
 		"rapier": _rapier(r)
 		"scimitar": _scimitar(r)
 		"cleaver": _cleaver(r)
@@ -748,6 +751,87 @@ static func _greatsword(r: Node3D) -> void:
 	rib(r, P([0.0, 0.3, 0.0, 1.2]), 0.012, 0.0072, neon(1)) # the glowing fuller
 	rib(r, P([-0.016, 0.3, -0.016, 1.12]), 0.008, 0.0074, dark())
 	rib(r, P([0.016, 0.3, 0.016, 1.12]), 0.008, 0.0074, dark())
+
+## Zweihander: very long two-hand grip with a pear pommel, wide cross guard with down-curled quillons and side rings,
+## a leather-wrapped ricasso with parrying hooks, then a long straight double-edged blade with a glowing fuller.
+static func _zweihander(r: Node3D) -> void:
+	grip(r, -0.3, 0.17, 0.02, leather())
+	tor(r, 0.022, 0.006, Vector3(0, -0.065, 0), brass()) # swell ring between the hands
+	lat(r, [0.0, -0.39, 0.022, -0.385, 0.036, -0.36, 0.034, -0.33, 0.022, -0.308, 0.016, -0.3], steel()) # pear pommel
+	sph(r, 0.012, Vector3(0, -0.392, 0), neon(1))
+	# Cross guard: straight bar, quillons curling down at the tips, a side ring each face.
+	tube(r, Vector3(-0.2, 0.185, 0), Vector3(0.2, 0.185, 0), 0.014, steel())
+	for sx in [-1.0, 1.0]:
+		var s: float = sx
+		swp(r, smooth(V([s * 0.2, 0.185, 0, s * 0.26, 0.175, 0, s * 0.285, 0.14, 0, s * 0.27, 0.11, 0])), 0.013, steel(), 0.008)
+		sph(r, 0.015, Vector3(s * 0.27, 0.108, 0), dark())
+		tor(r, 0.045, 0.006, Vector3(0, 0.15, s * 0.03), steel(), Vector3(0, 0, 1))
+	box(r, Vector3(0.07, 0.04, 0.034), Vector3(0, 0.185, 0), dark())
+	sph(r, 0.018, Vector3(0, 0.185, 0.018), neon(1), 0.6)
+	sph(r, 0.018, Vector3(0, 0.185, -0.018), neon(1), 0.6)
+	# Ricasso: blunt, leather-wrapped section for a third hand position, ended by the parrying hooks.
+	box(r, Vector3(0.05, 0.16, 0.012), Vector3(0, 0.285, 0), steel())
+	for i in 6:
+		tor(r, 0.028, 0.004, Vector3(0, 0.215 + float(i) * 0.024, 0), leather(), Vector3.UP)
+	for sx in [-1.0, 1.0]:
+		var s2: float = sx
+		swp(r, smooth(V([s2 * 0.024, 0.37, 0, s2 * 0.07, 0.385, 0, s2 * 0.095, 0.36, 0])), 0.009, steel(), 0.004)
+	# Blade: long, straight, double-edged, tapering to a reinforced point.
+	var pts := P([-0.03, 0.365, -0.046, 0.4, -0.044, 0.9, -0.038, 1.3, -0.022, 1.45, 0.0, 1.52, 0.022, 1.45, 0.038, 1.3, 0.044, 0.9, 0.046, 0.4, 0.03, 0.365])
+	B(r, pts, 0.011, steel(), 0.014, neon(1), 1, 9)
+	rib(r, P([0.0, 0.42, 0.0, 1.32]), 0.011, 0.0064, neon(1)) # glowing fuller
+	rib(r, P([-0.014, 0.42, -0.012, 1.26]), 0.006, 0.0066, dark())
+	rib(r, P([0.014, 0.42, 0.012, 1.26]), 0.006, 0.0066, dark())
+
+## Fire Axe (tech): composite haft with a ribbed two-hand grip and a neon strip, a breaching head with a wide bit, a pick
+## spike on the back, an armoured socket with a glowing power cell, and a capped pommel.
+static func _fire_axe(r: Node3D) -> void:
+	shaft(r, -0.36, 0.74, 0.016, poly())
+	grip(r, -0.34, -0.02, 0.019, poly(), dark())
+	grip(r, 0.2, 0.36, 0.018, leather())
+	box(r, Vector3(0.006, 0.62, 0.008), Vector3(0.0165, 0.13, 0), neon(1)) # LED strip down the haft
+	lat(r, [0.0, -0.4, 0.024, -0.395, 0.026, -0.37, 0.02, -0.35, 0.016, -0.345], steel())
+	sph(r, 0.01, Vector3(0, -0.402, 0), neon(2))
+	for y in [-0.01, 0.19, 0.37]:
+		lat(r, [0.016, y - 0.012, 0.021, y - 0.008, 0.021, y + 0.008, 0.016, y + 0.012], steel())
+	# Socket housing with the power cell.
+	box(r, Vector3(0.07, 0.2, 0.05), Vector3(0, 0.66, 0), dark())
+	box(r, Vector3(0.074, 0.03, 0.054), Vector3(0, 0.57, 0), steel())
+	box(r, Vector3(0.074, 0.03, 0.054), Vector3(0, 0.75, 0), steel())
+	tube(r, Vector3(0, 0.62, -0.03), Vector3(0, 0.62, 0.03), 0.017, glass())
+	tube(r, Vector3(0, 0.62, -0.032), Vector3(0, 0.62, 0.032), 0.009, neon(2))
+	# The bit (edge toward -X) and the pick spike (+X).
+	var bit := P([-0.03, 0.59, -0.1, 0.565, -0.175, 0.525, -0.205, 0.6, -0.212, 0.68, -0.2, 0.765, -0.17, 0.81, -0.1, 0.775, -0.03, 0.75])
+	B(r, bit, 0.016, red(), 0.012, neon(1), 2, 6) # fire-engine red head, neon-lit cutting edge
+	rib(r, P([-0.06, 0.6, -0.13, 0.58, -0.16, 0.66, -0.13, 0.75, -0.06, 0.73]), 0.007, 0.0095, neon(2))
+	B(r, P([0.03, 0.61, 0.03, 0.73, 0.1, 0.69, 0.2, 0.662, 0.1, 0.638]), 0.02, red(), 0.008, steel(), 2, 3)
+	for y in [0.6, 0.72]:
+		tube(r, Vector3(-0.05, y, -0.014), Vector3(-0.05, y, 0.014), 0.007, brass())
+	cone(r, Vector3(0, 0.76, 0), Vector3.UP, 0.06, 0.016, steel())
+
+## Battleaxe: long leather-wrapped haft with langets, two crescent bits (double-bit), a spear spike on top and a spiked
+## butt cap. Rivets, a glowing seam on each bit and a rarity-lit core between the heads.
+static func _battleaxe(r: Node3D) -> void:
+	shaft(r, -0.5, 0.95, 0.019, wood())
+	for i in 12:
+		tor(r, 0.021, 0.0055, Vector3(0, -0.42 + float(i) * 0.024, 0), leather())
+	for i in 4:
+		tor(r, 0.021, 0.0055, Vector3(0, 0.22 + float(i) * 0.024, 0), leather())
+	cone(r, Vector3(0, -0.5, 0), Vector3.DOWN, 0.07, 0.022, steel())
+	lat(r, [0.0, -0.48, 0.026, -0.475, 0.026, -0.45, 0.019, -0.44], steel())
+	for sx in [-1.0, 1.0]: # langets
+		box(r, Vector3(0.008, 0.2, 0.03), Vector3(float(sx) * 0.022, 0.62, 0), steel())
+	box(r, Vector3(0.08, 0.26, 0.06), Vector3(0, 0.8, 0), dark())
+	box(r, Vector3(0.084, 0.05, 0.064), Vector3(0, 0.8, 0), neon(2))
+	for sx in [-1.0, 1.0]:
+		var s: float = sx
+		var pts := P([s * 0.04, 0.7, s * 0.12, 0.64, s * 0.23, 0.56, s * 0.27, 0.68, s * 0.285, 0.8, s * 0.27, 0.92, s * 0.23, 1.04, s * 0.12, 0.96, s * 0.04, 0.9])
+		B(r, pts, 0.017, steel(), 0.014, neon(1), 2, 6)
+		rib(r, P([s * 0.08, 0.72, s * 0.19, 0.66, s * 0.235, 0.8, s * 0.19, 0.94, s * 0.08, 0.88]), 0.007, 0.0105, neon(1))
+		for y in [0.74, 0.86]:
+			tube(r, Vector3(s * 0.06, y, -0.016), Vector3(s * 0.06, y, 0.016), 0.008, brass())
+	cone(r, Vector3(0, 0.93, 0), Vector3.UP, 0.2, 0.024, steel())
+	sph(r, 0.012, Vector3(0, 1.13, 0), neon(2))
 
 static func _rapier(r: Node3D) -> void:
 	grip(r, -0.1, 0.085, 0.014, poly(), dark())

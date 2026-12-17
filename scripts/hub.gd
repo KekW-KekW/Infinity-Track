@@ -36,6 +36,9 @@ const SNOW_BASE_AMOUNT := 950
 
 const DOORWAY_LOCK_Y := 0.120
 const UPPER_HULL_STRETCH := 1.84
+# Vertical extent of train_car_closed.glb's hull in mesh space (vertical axis = -z), used to size the height stretch
+const CLOSED_CAR_BOTTOM_WY := -0.32056
+const CLOSED_CAR_TOP_WY := 0.31728
 
 # Seated position on the station bench directly underneath "CAR 999 - BOARDING" facing +Z (out onto platform)
 const BENCH_SEAT_POS := Vector3(2.86, 0.06, -1.24)
@@ -61,9 +64,23 @@ const PLAY_START_CAM_PITCH := -0.14
 ## On: the train runs on endlessly in both directions past the station (fully modelled cars near the platform,
 ## a lightweight far-train continuing to the horizon). Off: a finite train of station_train_car_count cars.
 @export var endless_train: bool = true
-## Endless train: fully modelled closed cars on each side of the boarding car before the far-train takes over.
+## Same switch as endless_train: on, identical closed cars run on endlessly both ways from the open boarding car.
+@export var infinite_car_span_both_ways: bool:
+	get:
+		return endless_train
+	set(value):
+		endless_train = value
+## Train car height vs. the earlier tall cars (1.0 = previous look, 2.0 = twice as high). The doorway, floor,
+## wheels and car-to-car joins stay where they are: only the hull above the doorway grows, so cars stay on the rails.
+@export_range(1.0, 3.0, 0.05) var hub_car_height_multiplier: float = 1.6
+## Moves the open boarding car (and its doorway glow, lights, boarding trigger and platform gap) along the track, in m.
+## The closed cars are laid out from it, so the doorway always stays in the middle of the train.
+@export_range(-6.0, 6.0, 0.05) var open_door_center_offset: float = 0.0
+## Distance (m) from one car's centre to the next along the track.
+@export_range(6.0, 12.0, 0.01) var hub_car_spacing: float = CAR_SPACING
+## Endless train: closed cars on each side that cast shadows; the cars past them skip shadows and fade into the haze.
 @export_range(2, 30) var endless_car_count_each_side: int = 8
-## Endless train: how far (m) the train and its tracks run in each direction before fading into the horizon haze.
+## Endless train: how far (m) the closed cars and tracks run in each direction before fading into the horizon haze.
 @export_range(100.0, 470.0, 5.0) var endless_train_view_distance: float = 460.0
 ## Finite train only (endless_train off): cars in the parked train, counting the open boarding car.
 @export_range(1, 15) var station_train_car_count: int = 5
@@ -211,6 +228,7 @@ func _ready() -> void:
 
 	_setup_audio_buses_and_music()
 	_tallify_car_instance(boarding_car, false)
+	_place_boarding_doorway()
 	_compute_station_extents()
 	_build_station_train()
 	_build_station_platform()
@@ -1248,8 +1266,16 @@ func _build_credits_overlay() -> void:
 	)
 	vbox.add_child(back_btn)
 
+func _hull_stretch() -> float:
+	# Upper-hull stretch that makes the whole car hub_car_height_multiplier times as tall as the previous tall car
+	# (doorway band below DOORWAY_LOCK_Y untouched, so the floor, wheels, doorway and boarding trigger keep their place).
+	var upper := CLOSED_CAR_TOP_WY - DOORWAY_LOCK_Y
+	var prev_h := (DOORWAY_LOCK_Y - CLOSED_CAR_BOTTOM_WY) + upper * UPPER_HULL_STRETCH
+	return UPPER_HULL_STRETCH + (maxf(hub_car_height_multiplier, 0.1) - 1.0) * prev_h / upper
+
 func _make_tall_mesh(src_mesh: Mesh) -> ArrayMesh:
-	var out := ArrayMesh.new()
+	var stretch := _hull_stretch()
+	var im := ImporterMesh.new()
 	for s in src_mesh.get_surface_count():
 		var arrays := src_mesh.surface_get_arrays(s)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -1258,13 +1284,14 @@ func _make_tall_mesh(src_mesh: Mesh) -> ArrayMesh:
 			var wy := -v.z
 			if wy > DOORWAY_LOCK_Y:
 				var excess := wy - DOORWAY_LOCK_Y
-				var new_wy := DOORWAY_LOCK_Y + excess * UPPER_HULL_STRETCH
+				var new_wy := DOORWAY_LOCK_Y + excess * stretch
 				v.z = -new_wy
 				verts[i] = v
 		arrays[Mesh.ARRAY_VERTEX] = verts
-		out.add_surface_from_arrays(src_mesh.surface_get_primitive_type(s), arrays)
-		out.surface_set_material(s, src_mesh.surface_get_material(s))
-	return out
+		im.add_surface(src_mesh.surface_get_primitive_type(s), arrays, [], {}, src_mesh.surface_get_material(s))
+	# Distance LODs so the endless line of cars stays cheap to draw far down the track
+	im.generate_lods(25.0, 60.0, [])
+	return im.get_mesh()
 
 func _tallify_car_instance(car_node: Node3D, use_cached_closed: bool) -> void:
 	for n in car_node.find_children("*", "MeshInstance3D", true, false):
@@ -1273,7 +1300,13 @@ func _tallify_car_instance(car_node: Node3D, use_cached_closed: bool) -> void:
 			continue
 		if use_cached_closed:
 			if _tall_closed_mesh == null:
-				_tall_closed_mesh = _make_tall_mesh(mi.mesh)
+				# Kept across hub reloads (returning from a run) so the stretch + LODs are only built once per height
+				var key := "hub_tall_closed_mesh_%d" % int(round(hub_car_height_multiplier * 1000.0))
+				if Engine.has_meta(key) and Engine.get_meta(key) is ArrayMesh:
+					_tall_closed_mesh = Engine.get_meta(key)
+				else:
+					_tall_closed_mesh = _make_tall_mesh(mi.mesh)
+					Engine.set_meta(key, _tall_closed_mesh)
 			mi.mesh = _tall_closed_mesh
 		else:
 			mi.mesh = _make_tall_mesh(mi.mesh)
@@ -1294,138 +1327,40 @@ func _compute_station_extents() -> void:
 		_cars_north = extra / 2
 		_cars_south = extra - _cars_north
 	# Platform is centred on the parked train, but always covers the shelter/bench/door core area.
-	var train_center := BOARDING_CAR_Z + float(_cars_south - _cars_north) * CAR_SPACING * 0.5
+	var train_center := BOARDING_CAR_Z + float(_cars_south - _cars_north) * hub_car_spacing * 0.5
 	var length := maxf(station_platform_length, PLATFORM_CORE_SOUTH_Z - PLATFORM_CORE_NORTH_Z)
 	platform_north_z = minf(train_center - length * 0.5, PLATFORM_CORE_NORTH_Z)
 	platform_south_z = maxf(platform_north_z + length, PLATFORM_CORE_SOUTH_Z)
 	platform_north_z = platform_south_z - length
 
+func _door_z() -> float:
+	return BOARDING_CAR_Z + open_door_center_offset
+
+func _place_boarding_doorway() -> void:
+	# The open boarding car and everything tied to its doorway move together with open_door_center_offset
+	var dz := open_door_center_offset
+	if is_zero_approx(dz):
+		return
+	for path in ["EndlessTrain/BoardingCar", "EndlessTrain/DoorwayPortalGlow", "EndlessTrain/DoorwayWarmBlast",
+			"EndlessTrain/DoorwayWarmSpill", "BoardingTrigger"]:
+		var n := get_node_or_null(path) as Node3D
+		if n != null:
+			n.position.z += dz
+
 func _build_station_train() -> void:
-	# Fully modelled closed cars either side of the open boarding car
-	for i in range(1, _cars_south + 1):
-		_spawn_closed_car(BOARDING_CAR_Z + float(i) * CAR_SPACING)
-	for i in range(1, _cars_north + 1):
-		_spawn_closed_car(BOARDING_CAR_Z - float(i) * CAR_SPACING)
+	# Every car either side of the open boarding car is the same tall closed car (train_car_closed.glb).
+	# Endless: they keep going both ways out to endless_train_view_distance, where they dissolve into the haze.
+	var spacing := maxf(hub_car_spacing, 1.0)
+	var south := _cars_south
+	var north := _cars_north
 	if endless_train:
-		# Past the modelled cars the train carries on as one light extruded body per direction, drawn with a
-		# shader that repeats the car panels/windows/gaps every CAR_SPACING and fades into the horizon haze.
-		var start_s := BOARDING_CAR_Z + (float(_cars_south) + 0.5) * CAR_SPACING
-		var start_n := BOARDING_CAR_Z - (float(_cars_north) + 0.5) * CAR_SPACING
-		_spawn_far_train(start_s, BOARDING_CAR_Z + endless_train_view_distance)
-		_spawn_far_train(BOARDING_CAR_Z - endless_train_view_distance, start_n)
-
-var _far_train_mat: ShaderMaterial = null
-
-func _spawn_far_train(z0: float, z1: float) -> void:
-	if _far_train_mat == null:
-		var sh := Shader.new()
-		sh.code = """shader_type spatial;
-uniform float car_len = 7.62;
-uniform float car_origin = 0.2;
-uniform float haze_start = 60.0;
-uniform float haze_end = 450.0;
-uniform vec3 haze_col = vec3(0.03, 0.048, 0.088);
-varying vec3 wp;
-varying vec3 wn;
-void vertex() {
-	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-}
-void fragment() {
-	// position inside the current car, 0..car_len, gap at the ends
-	float lz = mod(wp.z - car_origin + car_len * 0.5, car_len);
-	float edge = min(lz, car_len - lz);
-	vec3 body = vec3(0.30, 0.34, 0.40);
-	// vertical panel seams
-	float seam = 1.0 - smoothstep(0.0, 0.03, abs(fract(lz / 1.27) - 0.5) * 1.27 - 0.6);
-	body *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.025, abs(fract(lz / 1.27 + 0.5) - 0.5) * 1.27));
-	// side windows (two oval slots per car) with dim magenta glow, and one door outline
-	float y = wp.y;
-	vec2 w1 = vec2((lz - 2.0) / 0.75, (y - 2.75) / 0.17);
-	vec2 w2 = vec2((lz - 5.6) / 0.75, (y - 2.75) / 0.17);
-	float win = max(1.0 - smoothstep(0.85, 1.0, length(w1)), 1.0 - smoothstep(0.85, 1.0, length(w2)));
-	float door = (1.0 - smoothstep(0.0, 0.03, abs(abs(lz - 3.8) - 0.55))) * step(0.15, y) * step(y, 2.6);
-	float under = step(y, 0.25);
-	vec3 col = body;
-	col = mix(col, vec3(0.06, 0.06, 0.08), door * 0.6);
-	col = mix(col, vec3(0.05, 0.04, 0.07), win);
-	col = mix(col, vec3(0.05, 0.055, 0.06), under);
-	// dark bellows between cars
-	float gap = 1.0 - smoothstep(0.16, 0.24, edge);
-	col = mix(col, vec3(0.03, 0.03, 0.035), gap);
-	// snow on the roof
-	float snow = smoothstep(0.55, 0.85, wn.y) * (1.0 - gap);
-	col = mix(col, vec3(0.80, 0.85, 0.93), snow);
-	vec3 emi = vec3(0.9, 0.2, 0.8) * win * 0.35;
-	// cyan underglow dashes like the modelled cars
-	float dash = step(abs(y - 0.45), 0.03) * step(abs(mod(lz, 2.6) - 1.3), 0.45) * (1.0 - under) * step(0.05, abs(wn.x));
-	emi += vec3(0.15, 1.2, 1.4) * dash;
-	float d = length(wp - CAMERA_POSITION_WORLD);
-	float haze = smoothstep(haze_start, haze_end, d);
-	ALBEDO = mix(col, haze_col, haze);
-	EMISSION = emi * (1.0 - haze);
-	METALLIC = mix(0.45, 0.0, snow);
-	ROUGHNESS = mix(0.5, 0.9, snow);
-}
-"""
-		_far_train_mat = ShaderMaterial.new()
-		_far_train_mat.shader = sh
-		_far_train_mat.set_shader_parameter("car_len", CAR_SPACING)
-		_far_train_mat.set_shader_parameter("car_origin", BOARDING_CAR_Z)
-		_far_train_mat.set_shader_parameter("haze_end", endless_train_view_distance - 10.0)
-	# Rounded car cross-section (matches the tall closed cars), extruded along z
-	var profile := PackedVector2Array()
-	var half_w := 1.62
-	var floor_y := 0.05
-	var roof_y := 5.30
-	var r_top := 1.05
-	var r_bot := 0.30
-	# go around: bottom-right -> top-right arc -> top-left arc -> bottom-left (open bottom)
-	var cx := TRACK_X
-	profile.append(Vector2(cx + half_w - r_bot, floor_y))
-	for i in 5:
-		var a := -PI * 0.5 + PI * 0.5 * float(i) / 4.0
-		profile.append(Vector2(cx + half_w - r_bot + cos(a) * r_bot, floor_y + r_bot + sin(a) * r_bot))
-	for i in 9:
-		var a := PI * 0.5 * float(i) / 8.0
-		profile.append(Vector2(cx + half_w - r_top + cos(a) * r_top, roof_y - r_top + sin(a) * r_top))
-	for i in 9:
-		var a := PI * 0.5 + PI * 0.5 * float(i) / 8.0
-		profile.append(Vector2(cx - half_w + r_top + cos(a) * r_top, roof_y - r_top + sin(a) * r_top))
-	for i in 5:
-		var a := PI + PI * 0.5 * float(i) / 4.0
-		profile.append(Vector2(cx - half_w + r_bot + cos(a) * r_bot, floor_y + r_bot + sin(a) * r_bot))
-	profile.append(Vector2(cx - half_w + r_bot, floor_y))
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in profile.size() - 1:
-		var a2 := profile[i]
-		var b2 := profile[i + 1]
-		var e := (b2 - a2).normalized()
-		var n := Vector3(e.y, -e.x, 0.0)  # outward for this winding
-		var v00 := Vector3(a2.x, a2.y, z0)
-		var v10 := Vector3(b2.x, b2.y, z0)
-		var v01 := Vector3(a2.x, a2.y, z1)
-		var v11 := Vector3(b2.x, b2.y, z1)
-		for v in [v00, v11, v10, v00, v01, v11]:
-			st.set_normal(n)
-			st.add_vertex(v)
-	var mesh := st.commit()
-	mesh.surface_set_material(0, _far_train_mat)
-	var mi := MeshInstance3D.new()
-	mi.name = "FarTrain"
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	train_root.add_child(mi)
-	# undercarriage / bogies band
-	var ub := BoxMesh.new()
-	ub.size = Vector3(half_w * 1.5, 0.8, z1 - z0)
-	ub.material = _far_train_mat
-	var under := MeshInstance3D.new()
-	under.mesh = ub
-	under.position = Vector3(cx, -0.35, (z0 + z1) * 0.5)
-	under.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	train_root.add_child(under)
+		var span := maxi(int(ceil(endless_train_view_distance / spacing)), _cars_north)
+		south = span
+		north = span
+	for i in range(1, south + 1):
+		_spawn_closed_car(_door_z() + float(i) * spacing, i > _cars_south)
+	for i in range(1, north + 1):
+		_spawn_closed_car(_door_z() - float(i) * spacing, i > _cars_north)
 
 func _build_station_platform() -> void:
 	var n := platform_north_z
@@ -1451,10 +1386,12 @@ func _build_station_platform() -> void:
 	(plat.get_node("SouthEndGuardCol") as Node3D).position.z = s + 0.1
 	(plat.get_node("NorthEndGuardCol") as Node3D).position.z = n - 0.1
 	# Train-side guards run from each end of the platform up to the open doorway gap (z -0.75 .. 1.25)
-	var south_len := (s + 0.15) - 1.25
-	_set_box_col(plat.get_node("TrainWallSouthCol"), Vector3(0.4, 3.0, south_len), 1.25 + south_len * 0.5)
-	var north_len := -0.75 - (n - 0.15)
-	_set_box_col(plat.get_node("TrainWallNorthCol"), Vector3(0.4, 3.0, north_len), -0.75 - north_len * 0.5)
+	var gap_s := 1.25 + open_door_center_offset
+	var gap_n := -0.75 + open_door_center_offset
+	var south_len := (s + 0.15) - gap_s
+	_set_box_col(plat.get_node("TrainWallSouthCol"), Vector3(0.4, 3.0, south_len), gap_s + south_len * 0.5)
+	var north_len := gap_n - (n - 0.15)
+	_set_box_col(plat.get_node("TrainWallNorthCol"), Vector3(0.4, 3.0, north_len), gap_n - north_len * 0.5)
 
 	_build_platform_end_lamps()
 	_build_platform_end_railings()
@@ -1556,12 +1493,20 @@ func _build_platform_end_lamps() -> void:
 		light.position = Vector3(2.9, 3.2, end_z)
 		root.add_child(light)
 
-func _spawn_closed_car(z_pos: float) -> void:
+func _spawn_closed_car(z_pos: float, far: bool = false) -> void:
 	var car := CLOSED_CAR_SCENE.instantiate() as Node3D
 	_tallify_car_instance(car, true)
 	car.position = Vector3(TRACK_X, CAR_Y, z_pos)
 	car.rotation.y = PI * 0.5
 	car.scale = Vector3.ONE * CAR_SCALE
+	if far:
+		car.name = "FarClosedCar"
+		for n in car.find_children("*", "MeshInstance3D", true, false):
+			var mi := n as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = endless_train_view_distance
+			mi.visibility_range_end_margin = minf(120.0, endless_train_view_distance * 0.3)
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	train_root.add_child(car)
 
 func _build_coastal_tracks() -> void:

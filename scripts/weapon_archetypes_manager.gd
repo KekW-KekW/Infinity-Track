@@ -146,6 +146,23 @@ var _combo: Dictionary = {}  # weapon id -> int (swing counter)
 var _momentum: Dictionary = {} # weapon id -> {stacks, until}
 var _marker_frame: int = -1
 var guard_until_msec: int = 0
+## Optional handler for weapon specials (weapon_specials / weapon_archetype_combat): on_projectile_hit(id, target, thrower)
+## returning true means it handled the hit itself (the harpoon).
+var special_handler: Object
+## Curve side of the next boomerang thrown (-1 left, +1 right); weapon_archetype_combat sets it before fire().
+var next_curve_side: float = -1.0
+## One-shot projectile overrides (bow draw: range/speed/gravity/no_loft), used by the next fire() then cleared.
+var next_projectile_overrides: Dictionary = {}
+## One-shot shotgun controls for the next fire(): ring spread (centre pellet + the rest on a circle of this many degrees,
+## -1 = random spread) and a single slug instead of pellets (damage_scale x one pellet).
+var next_pellet_ring_deg: float = -1.0
+## Damage x for a headshot (only weapons with "headshots": true, i.e. the sniper rifle). Set from WeaponSpecials.
+var headshot_multiplier: float = 3.0
+## One-shot grenade launcher payload for the next fire(): the explosive item it is loaded with. The round flies like
+## a launcher shell but carries that grenade's effect, damage and radius.
+var next_launcher_payload: Dictionary = {}
+const PAYLOAD_KEYS := ["effect", "damage", "radius", "stun", "zone_time", "zone_tick", "zone_hold", "tier_scale", "snare", "snare_factor", "mini_radius", "count"]
+var next_slug_damage_scale: float = -1.0
 ## Enemy Weight Registry & Weight-Based Knockback (scripts/weight_knockback_system.gd): weights decide the shove when both
 ## the weapon and the enemy have one; otherwise the tier knockback above is used.
 var weight_system: Node
@@ -171,89 +188,110 @@ func _add(id: String, sheet: int, number: int, wname: String, wclass: String, ra
 	_defs[id] = d
 	_order.append(id)
 
+## Dec 16 attack speeds (base cooldown at Common; rarity_speed_scale still speeds higher rarities up):
+##   Tier 1 0.65 s (was 0.45): (Laser Light Blade = the dagger + its elemental blades, blade_attack_cooldown in the cars), cleaver, tonfa, nunchaku, claws.  Tier 2 0.8 s: katana, rapier,
+##   scimitar, machete, club.  Tier 3 1.15 s: scythe, trident, glaive, morning star, whip (quick lash).
+##   Every tier 3, 4 and 5 weapon is two-handed (user, Dec 16; tier 5 = the specials: chainsaw, whip, kusarigama, harpoon,
+##   boomerang, bow, pistol, machine gun, shotgun, grenade launcher, sniper rifle, each with its own speed).
+##   Tier 4 1.8 s: sledgehammer, lance, greatsword, battleaxe. Tier 3 also: zweihander, fire axe.  Wind-ups grow with the tier so slow weapons hit late and feel heavy.
+##   Greatsword 1.8 s (tier 4), Zweihander 1.15 s (tier 3; its own weapon since Dec 16). Chainsaw: 0.3 s damage ticks while held.
 func _build_table() -> void:
 	_defs.clear()
 	_order.clear()
 	# ---- Sheet 1: melee -------------------------------------------------------------------------------------------
 	_add("katana", 1, 1, "Katana", "Longsword", "Medium-short reach", TIER_MEDIUM,
 		"Precision duelling blade", "Fast, fluid iaido / combo slashes with crisp crits", [CYAN, ICE],
-		{"hitbox": "arc", "reach": 2.3, "half_angle": 60.0, "cooldown": 0.34, "windup": 0.10, "damage": 1.0, "stamina": 4.0,
+		{"hitbox": "arc", "reach": 2.3, "half_angle": 60.0, "cooldown": 0.8, "windup": 0.18, "damage": 1.0, "stamina": 4.0,
 		"tier_scale": 0.8, "crit_chance": 0.25, "crit_mult": 1.75})
-	_add("greatsword", 1, 2, "Greatsword / Zweihander", "Greatsword", "Long melee reach", TIER_BIG,
+	_add("greatsword", 1, 2, "Greatsword", "Greatsword", "Long melee reach", TIER_BIG,
 		"Crowd-launching two-hander", "Slow wind-up, wide sweeping cleaves, heavy stagger and launch", [MAGENTA, VIOLET],
-		{"hitbox": "arc", "reach": 3.4, "half_angle": 100.0, "cooldown": 1.05, "windup": 0.42, "damage": 2.6, "stamina": 12.0,
+		{"hitbox": "arc", "reach": 3.4, "half_angle": 100.0, "cooldown": 1.8, "windup": 0.6, "damage": 2.6, "stamina": 12.0,
 		"stagger": 0.5, "two_handed": true})
+	# Dec 16: split from the Greatsword (user's tier list: Zweihander tier 3, Greatsword tier 4). Longer, narrower, quicker.
+	_add("zweihander", 1, 21, "Zweihander", "Greatsword", "Extra-long melee reach", TIER_BIG,
+		"Long-reach two-hander", "Long straight two-handed thrusts that keep enemies at a blade's length", [CYAN, VIOLET],
+		{"hitbox": "thrust", "reach": 3.8, "width": 1.0, "cooldown": 1.15, "windup": 0.36, "damage": 2.0, "stamina": 9.0,
+		"tier_scale": 0.85, "stagger": 0.4, "two_handed": true})
+	# Dec 16 axes. Fire axe: tier 3 (1.15 s), any element. Battleaxe: tier 4 (1.8 s), Rare+, Bleed or Chill only (weapon_drops.gd).
+	_add("fire_axe", 1, 22, "Fire Axe", "Tech axe", "Medium reach", TIER_MEDIUM,
+		"Breach and chop", "Powered breaching-axe chops with a pick spike on the back", [ORANGE, CYAN],
+		{"hitbox": "arc", "reach": 2.4, "half_angle": 70.0, "cooldown": 1.15, "windup": 0.32, "damage": 1.75, "stamina": 7.0,
+		"tier_scale": 1.1, "stagger": 0.4, "two_handed": true})
+	_add("battleaxe", 1, 23, "Battleaxe", "Great axe", "Long melee reach", TIER_BIG,
+		"Cleaving executioner", "Huge double-bit cleaves that split crowds and leave wounds", [MAGENTA, ICE],
+		{"hitbox": "arc", "reach": 3.2, "half_angle": 95.0, "cooldown": 1.8, "windup": 0.6, "damage": 2.9, "stamina": 13.0,
+		"stagger": 0.55, "two_handed": true})
 	_add("rapier", 1, 3, "Rapier", "Light blade", "Medium-long reach", TIER_LOW,
 		"Single-target duelling", "Rapid piercing thrust lunges, pinpoint strikes", [CYAN, ICE],
-		{"hitbox": "thrust", "reach": 3.1, "width": 0.7, "cooldown": 0.30, "windup": 0.08, "damage": 0.9, "stamina": 3.5,
+		{"hitbox": "thrust", "reach": 3.1, "width": 0.7, "cooldown": 0.8, "windup": 0.16, "damage": 0.9, "stamina": 3.5,
 		"max_targets": 1, "lunge": 2.6})
 	_add("scimitar", 1, 4, "Scimitar", "Curved sword", "Medium reach", TIER_MEDIUM,
 		"Flanking / moving strikes", "Aggressive curved slicing slashes, stronger on the move", [MAGENTA, CYAN],
-		{"hitbox": "arc", "reach": 2.5, "half_angle": 80.0, "cooldown": 0.42, "windup": 0.12, "damage": 1.1, "stamina": 4.5,
+		{"hitbox": "arc", "reach": 2.5, "half_angle": 80.0, "cooldown": 0.8, "windup": 0.18, "damage": 1.1, "stamina": 4.5,
 		"moving_bonus": 1.25})
 	_add("cleaver", 1, 5, "Cleaver", "Heavy chopper", "Short reach", TIER_MEDIUM,
 		"Armor / stagger pressure", "Heavy close-range chopping blows", [CYAN, ORANGE],
-		{"hitbox": "arc", "reach": 1.6, "half_angle": 50.0, "cooldown": 0.62, "windup": 0.22, "damage": 1.9, "stamina": 6.0,
+		{"hitbox": "arc", "reach": 1.6, "half_angle": 50.0, "cooldown": 0.65, "windup": 0.14, "damage": 1.9, "stamina": 6.0,
 		"tier_scale": 1.1, "stagger": 0.35})
 	_add("machete", 1, 6, "Machete", "Utility blade", "Short-medium reach", TIER_MEDIUM,
 		"Steady crowd / brush clearing", "Balanced, durable hacking swings", [ORANGE, Color(1.0, 0.75, 0.3)],
-		{"hitbox": "arc", "reach": 2.0, "half_angle": 75.0, "cooldown": 0.46, "windup": 0.14, "damage": 1.15, "stamina": 4.0,
+		{"hitbox": "arc", "reach": 2.0, "half_angle": 75.0, "cooldown": 0.8, "windup": 0.18, "damage": 1.15, "stamina": 4.0,
 		"tier_scale": 0.9})
 	_add("scythe", 1, 7, "Scythe", "Polearm / reaper", "Long sweeping arc", TIER_MEDIUM,
 		"Multi-target lane control", "Wide hooking, reaping sweeps across a broad lane", [MAGENTA, VIOLET],
-		{"hitbox": "arc", "reach": 3.3, "half_angle": 110.0, "cooldown": 0.85, "windup": 0.30, "damage": 1.5, "stamina": 8.0,
+		{"hitbox": "arc", "reach": 3.3, "half_angle": 110.0, "cooldown": 1.15, "windup": 0.34, "damage": 1.5, "stamina": 8.0,
 		"two_handed": true})
 	_add("trident", 1, 8, "Trident", "Polearm", "Long thrust reach", TIER_MEDIUM,
 		"Pinning / disrupting", "Mid-range piercing stabs that pin the target", [CYAN, ORANGE],
-		{"hitbox": "thrust", "reach": 3.5, "width": 1.0, "cooldown": 0.55, "windup": 0.18, "damage": 1.4, "stamina": 6.0,
+		{"hitbox": "thrust", "reach": 3.5, "width": 1.0, "cooldown": 1.15, "windup": 0.30, "damage": 1.4, "stamina": 6.0,
 		"max_targets": 2, "pin": 0.6, "two_handed": true})
 	_add("glaive", 1, 9, "Glaive", "Polearm", "Long polearm reach", TIER_MEDIUM,
 		"Thrust-and-slash hybrid", "Alternates extended spear thrusts with wide halberd arcs", [CYAN, MAGENTA],
-		{"hitbox": "glaive", "reach": 3.6, "width": 0.8, "arc_reach": 3.2, "half_angle": 85.0, "cooldown": 0.62, "windup": 0.20,
+		{"hitbox": "glaive", "reach": 3.6, "width": 0.8, "arc_reach": 3.2, "half_angle": 85.0, "cooldown": 1.15, "windup": 0.30,
 		"damage": 1.45, "stamina": 6.5, "two_handed": true})
 	_add("lance", 1, 10, "Lance", "Polearm", "Extra-long thrust reach", TIER_MEDIUM,
 		"Punishes linear lanes", "High-momentum charging forward-lunge strikes", [CYAN, ICE],
-		{"hitbox": "thrust", "reach": 4.4, "width": 0.9, "cooldown": 0.95, "windup": 0.30, "damage": 1.9, "stamina": 9.0,
+		{"hitbox": "thrust", "reach": 4.4, "width": 0.9, "cooldown": 1.8, "windup": 0.55, "damage": 1.9, "stamina": 9.0,
 		"tier_scale": 1.25, "lunge": 6.5, "two_handed": true})
 	_add("morning_star", 1, 11, "Morning Star", "Spiked mace", "Short-medium reach", TIER_MEDIUM,
 		"Stagger / armor disruption", "Heavy spiked blunt strikes", [CYAN, ICE],
-		{"hitbox": "arc", "reach": 2.1, "half_angle": 65.0, "cooldown": 0.70, "windup": 0.26, "damage": 1.8, "stamina": 7.0,
-		"tier_scale": 1.15, "stagger": 0.45})
+		{"hitbox": "arc", "reach": 2.1, "half_angle": 65.0, "cooldown": 1.15, "windup": 0.36, "damage": 1.8, "stamina": 7.0,
+		"tier_scale": 1.15, "stagger": 0.45, "two_handed": true})
 	_add("club", 1, 12, "Club / Bat", "Blunt", "Short reach", TIER_MEDIUM,
 		"Raw kinetic knock-back", "Bludgeoning swings that knock back and stagger", [CYAN, ORANGE],
-		{"hitbox": "arc", "reach": 1.8, "half_angle": 70.0, "cooldown": 0.52, "windup": 0.18, "damage": 1.3, "stamina": 5.0,
+		{"hitbox": "arc", "reach": 1.8, "half_angle": 70.0, "cooldown": 0.8, "windup": 0.22, "damage": 1.3, "stamina": 5.0,
 		"tier_scale": 1.2, "stagger": 0.3})
 	_add("sledgehammer", 1, 13, "Sledgehammer", "Heavy crusher", "Medium-short reach", TIER_BIG,
 		"Area shock and launch", "Two-handed overhead crushes with an AoE shockwave", [MAGENTA, CYAN],
-		{"hitbox": "overhead", "reach": 1.9, "core_radius": 1.1, "shock_radius": 2.6, "shock_damage": 1.2, "cooldown": 1.2,
-		"windup": 0.50, "damage": 2.8, "stamina": 13.0, "stagger": 0.6, "two_handed": true})
+		{"hitbox": "overhead", "reach": 1.9, "core_radius": 1.1, "shock_radius": 2.6, "shock_damage": 1.2, "cooldown": 1.8,
+		"windup": 0.62, "damage": 2.8, "stamina": 13.0, "stagger": 0.6, "two_handed": true})
 	_add("tonfa", 1, 14, "Tonfa", "Light baton", "Very short reach", TIER_LOW,
 		"Close guard and counter", "Rapid baton flurries with a guard / parry window", [MAGENTA, CYAN],
-		{"hitbox": "arc", "reach": 1.4, "half_angle": 80.0, "cooldown": 0.20, "windup": 0.05, "damage": 0.5, "stamina": 2.2,
+		{"hitbox": "arc", "reach": 1.4, "half_angle": 80.0, "cooldown": 0.65, "windup": 0.1, "damage": 0.5, "stamina": 2.2,
 		"hits_per_swing": 2, "guard_window": 0.3})
 	_add("nunchaku", 1, 15, "Nunchaku", "Light flail", "Short reach", TIER_LOW,
 		"Combo cadence / momentum", "Fast multi-hit flurries that build momentum", [CYAN, MAGENTA],
-		{"hitbox": "arc", "reach": 1.7, "half_angle": 90.0, "cooldown": 0.16, "windup": 0.04, "damage": 0.4, "stamina": 1.8,
+		{"hitbox": "arc", "reach": 1.7, "half_angle": 90.0, "cooldown": 0.65, "windup": 0.1, "damage": 0.4, "stamina": 1.8,
 		"tier_scale": 0.7, "momentum_step": 0.08, "momentum_max": 5})
 	_add("kusarigama", 1, 16, "Kusarigama", "Chain-sickle", "Short-to-long hybrid reach", TIER_MEDIUM,
 		"Pull in, then slice", "Chain weight entangles and pulls at range, sickle slices up close", [MAGENTA, CYAN],
 		{"hitbox": "hybrid", "reach": 1.9, "half_angle": 70.0, "chain_reach": 5.5, "width": 0.8, "cooldown": 0.60, "windup": 0.16,
-		"damage": 1.2, "chain_damage": 0.9, "stamina": 6.0, "entangle": 0.8})
+		"damage": 1.2, "chain_damage": 0.9, "stamina": 6.0, "entangle": 0.8, "two_handed": true})
 	_add("whip", 1, 17, "Whip", "Flexible lash", "Long snapping reach", TIER_MEDIUM,
 		"Ranged lash / disarm", "Fast lash along a narrow arc, cracking hardest at the tip", [VIOLET, CYAN],
-		{"hitbox": "thrust", "reach": 5.0, "width": 0.6, "cooldown": 0.50, "windup": 0.20, "damage": 1.0, "stamina": 4.5,
-		"tier_scale": 0.8, "tip_bonus": 1.5, "lash": true})
+		{"hitbox": "thrust", "reach": 15.0, "width": 0.6, "cooldown": 1.15, "windup": 0.24, "damage": 1.0, "stamina": 4.5,
+		"tier_scale": 0.8, "tip_bonus": 1.5, "lash": true, "two_handed": true})
 	_add("katar", 1, 18, "Katar (Punch Dagger)", "Knife / fist blade", "Very short reach", TIER_LOW,
 		"Close-combat burst", "Rapid knuckle-thrust bursts, every third thrust hits harder", [MAGENTA, CYAN],
 		{"hitbox": "thrust", "reach": 1.35, "width": 0.7, "cooldown": 0.17, "windup": 0.04, "damage": 0.55, "stamina": 2.0,
 		"burst_every": 3, "burst_mult": 1.6})
 	_add("claws", 1, 19, "Claws / Gauntlet Blades", "Light blades", "Very short reach", TIER_LOW,
 		"Shredding up close", "Fast, feral multi-slash combos", [CYAN, MAGENTA],
-		{"hitbox": "arc", "reach": 1.4, "half_angle": 85.0, "cooldown": 0.18, "windup": 0.04, "damage": 0.45, "stamina": 2.2,
+		{"hitbox": "arc", "reach": 1.4, "half_angle": 85.0, "cooldown": 0.65, "windup": 0.1, "damage": 0.45, "stamina": 2.2,
 		"tier_scale": 0.6, "hits_per_swing": 2})
 	_add("chainsaw", 1, 20, "Chainsaw", "Motorized shredder", "Short continuous reach", TIER_LOW,
 		"Sustained shredding", "Revving teeth deal rapid multi-tick damage while held", [MAGENTA, CYAN],
-		{"hitbox": "arc", "reach": 1.9, "half_angle": 35.0, "cooldown": 0.11, "windup": 0.0, "damage": 0.28, "stamina": 1.5,
+		{"hitbox": "thrust", "reach": 2.6, "width": 1.0, "cooldown": 0.3, "windup": 0.0, "damage": 0.28, "stamina": 1.5,
 		"tier_scale": 0.25, "auto": true, "tick": true, "grind": 0.5, "two_handed": true})
 	# ---- Sheet 2: thrown / ranged / ordnance ------------------------------------------------------------------------
 	_add("throwing_knife", 2, 1, "Throwing Knife", "Knife", "Mid-long range", TIER_LOW,
@@ -283,7 +321,7 @@ func _build_table() -> void:
 	_add("boomerang", 2, 7, "Boomerang", "Light curved thrown", "Mid-long curved range", TIER_LOW,
 		"Out-and-back double hit", "Horizontally spinning blade that arcs out and returns", [CYAN, ICE],
 		{"kind": "boomerang", "speed": 17.0, "range": 15.0, "curve": 4.0, "damage": 0.7, "cooldown": 1.1, "stamina": 4.0,
-		"spin": "disc", "spin_speed": 24.0, "pierce": 99})
+		"spin": "disc", "spin_speed": 24.0, "pierce": 99, "two_handed": true})
 	_add("chakram", 2, 8, "Chakram", "Light ring thrown", "Mid-long range", TIER_LOW,
 		"Line-slicing through groups", "Spinning razor ring that slices through enemies on its path", [MAGENTA, VIOLET],
 		{"kind": "bolt", "speed": 21.0, "range": 18.0, "gravity": 0.0, "damage": 0.75, "cooldown": 0.6, "stamina": 4.0,
@@ -299,38 +337,38 @@ func _build_table() -> void:
 	_add("harpoon", 2, 11, "Harpoon", "Polearm / tether thrown", "Mid-long range", TIER_MEDIUM,
 		"Pierce and reel in", "Barbed spear on a retrieval line that pulls its target", [CYAN, ICE],
 		{"kind": "bolt", "speed": 28.0, "range": 19.0, "gravity": 2.5, "damage": 1.5, "cooldown": 1.2, "stamina": 7.0,
-		"spin": "point", "pull": true, "tether": true})
+		"spin": "point", "pull": true, "tether": true, "two_handed": true})
 	_add("frag_grenade", 2, 12, "Frag Grenade", "Heavy explosive", "Mid lobbed range", TIER_BIG,
 		"Shrapnel area burst", "Timed canister bursting into a shrapnel AoE", [ORANGE, MAGENTA],
-		{"kind": "lob", "range": 12.0, "damage": 3.0, "radius": 4.5, "cooldown": 1.4, "stamina": 8.0, "fuse_scale": 1.0,
+		{"kind": "lob", "range": 12.0, "damage": 3.0, "radius": 4.5, "cooldown": 0.9, "stamina": 8.0, "fuse_scale": 1.0,
 		"effect": "explode"})
 	_add("flashbang", 2, 13, "Flashbang", "Tactical grenade", "Short-mid lobbed range", TIER_LOW,
 		"Stun without scattering", "Blast that briefly stuns and disorients nearby enemies", [ICE, CYAN],
-		{"kind": "lob", "range": 9.0, "damage": 0.0, "radius": 5.0, "cooldown": 1.6, "stamina": 6.0, "fuse_scale": 0.75,
+		{"kind": "lob", "range": 9.0, "damage": 0.0, "radius": 5.0, "cooldown": 0.9, "stamina": 6.0, "fuse_scale": 0.75,
 		"tier_scale": 0.5, "effect": "flash", "stun": 2.2})
 	_add("smoke_grenade", 2, 14, "Smoke Grenade", "Tactical grenade", "Short-mid lobbed range", TIER_LOW,
 		"Breaks line of sight / aggro", "Deploys an obscuring smoke cloud", [GREEN, Color(0.6, 1.0, 0.5)],
-		{"kind": "lob", "range": 9.0, "damage": 0.0, "radius": 4.5, "cooldown": 2.0, "stamina": 6.0, "fuse_scale": 0.6,
+		{"kind": "lob", "range": 9.0, "damage": 0.0, "radius": 4.5, "cooldown": 0.9, "stamina": 6.0, "fuse_scale": 0.6,
 		"tier_scale": 0.0, "effect": "smoke", "zone_time": 6.0, "zone_hold": 0.35})
 	_add("incendiary_grenade", 2, 15, "Incendiary Grenade", "Area denial", "Mid lobbed range", TIER_LOW,
 		"Burning zone hazard", "High-heat burning zone over the target spot", [ORANGE, MAGENTA],
-		{"kind": "lob", "range": 12.0, "damage": 0.5, "radius": 3.2, "cooldown": 1.8, "stamina": 7.0, "fuse_scale": 0.4,
+		{"kind": "lob", "range": 12.0, "damage": 0.5, "radius": 3.2, "cooldown": 0.9, "stamina": 7.0, "fuse_scale": 0.4,
 		"tier_scale": 0.2, "effect": "fire", "zone_time": 5.0, "zone_tick": 0.5})
 	_add("molotov", 2, 16, "Molotov Cocktail", "Area denial", "Short-mid lobbed range", TIER_LOW,
 		"Instant fire patch", "Shatters on impact into a burning patch", [ORANGE, Color(1.0, 0.8, 0.3)],
-		{"kind": "lob", "range": 9.0, "damage": 0.4, "radius": 2.6, "cooldown": 1.5, "stamina": 6.0, "impact": true,
+		{"kind": "lob", "range": 9.0, "damage": 0.4, "radius": 2.6, "cooldown": 0.9, "stamina": 6.0, "impact": true,
 		"tier_scale": 0.2, "effect": "fire", "zone_time": 4.0, "zone_tick": 0.5})
 	_add("pipe_bomb", 2, 17, "Pipe Bomb", "Heavy explosive", "Short-mid lobbed range", TIER_BIG,
 		"Close heavy detonation", "Improvised shrapnel blast after a short fuse", [MAGENTA, CYAN],
-		{"kind": "lob", "range": 9.0, "damage": 3.4, "radius": 3.6, "cooldown": 1.5, "stamina": 8.0, "fuse_scale": 0.8,
+		{"kind": "lob", "range": 9.0, "damage": 3.4, "radius": 3.6, "cooldown": 0.9, "stamina": 8.0, "fuse_scale": 0.8,
 		"effect": "explode"})
 	_add("dynamite", 2, 18, "Dynamite Bundle", "Heavy explosive", "Short-mid range", TIER_BIG,
 		"Demolition blast", "High-damage fuse blast that sends enemies flying", [ORANGE, Color(1.0, 0.25, 0.1)],
-		{"kind": "lob", "range": 8.0, "damage": 4.5, "radius": 5.5, "cooldown": 2.0, "stamina": 10.0, "fuse_scale": 1.4,
+		{"kind": "lob", "range": 8.0, "damage": 4.5, "radius": 5.5, "cooldown": 0.9, "stamina": 10.0, "fuse_scale": 1.4,
 		"tier_scale": 1.25, "effect": "explode"})
 	_add("caltrops", 2, 19, "Caltrops", "Area trap", "Close scatter range", TIER_LOW,
 		"Slows pursuers", "Four-spiked ground traps that slow and damage on contact", [CYAN, ICE],
-		{"kind": "scatter", "range": 3.2, "count": 5, "damage": 0.4, "radius": 0.7, "cooldown": 1.6, "stamina": 5.0,
+		{"kind": "scatter", "range": 3.2, "count": 5, "damage": 0.4, "radius": 0.7, "cooldown": 0.9, "stamina": 5.0,
 		"tier_scale": 0.2, "zone_time": 10.0, "snare": 1.5, "snare_factor": 0.45})
 	_add("throwing_club", 2, 20, "Throwing Club", "Blunt thrown", "Mid lobbed range", TIER_MEDIUM,
 		"Concussive stagger", "Weighted blunt throw with heavy impact", [MAGENTA, CYAN],
@@ -339,11 +377,11 @@ func _build_table() -> void:
 	_add("pistol", 2, 21, "Pistol", "Gun", "Medium range", TIER_LOW,
 		"Accurate sidearm", "Snappy, accurate shots with crisp handling", [CYAN, ICE],
 		{"kind": "bolt", "speed": 90.0, "range": 20.0, "gravity": 0.0, "damage": 0.8, "cooldown": 0.28, "stamina": 1.5,
-		"projectile_model": "tracer", "gun": true})
+		"projectile_model": "tracer", "gun": true, "two_handed": true})
 	_add("bow", 2, 22, "Bow", "Bow", "Long range", TIER_LOW,
 		"Precise long shots", "Drawn, arching shots with strong precision and reach", [CYAN, MAGENTA],
 		{"kind": "bolt", "speed": 40.0, "range": 32.0, "gravity": 3.0, "damage": 1.6, "cooldown": 0.7, "windup": 0.28,
-		"stamina": 4.0, "projectile_model": "arrow", "spin": "point", "two_handed": true})
+		"stamina": 4.0, "projectile_model": "arrow", "spin": "point", "two_handed": true, "aimed": true})
 	_add("machine_gun", 2, 23, "Machine Gun", "Gun", "Medium-long range", TIER_LOW,
 		"Sustained suppression", "Automatic fire with controllable spread", [MAGENTA, VIOLET],
 		{"kind": "bolt", "speed": 85.0, "range": 26.0, "gravity": 0.0, "damage": 0.3, "cooldown": 0.075, "windup": 0.0,
@@ -364,6 +402,11 @@ func _build_table() -> void:
 		"stamina": 8.0, "pierce": 1, "projectile_model": "tracer", "gun": true, "two_handed": true, "variant": true})
 
 # ---------------------------------------------------------------- lookups
+
+## Changes one value of a weapon's table entry at runtime (exports elsewhere use it, e.g. the chainsaw's cutting line).
+func set_archetype_value(id: String, key: String, value: Variant) -> void:
+	if _defs.has(id):
+		(_defs[id] as Dictionary)[key] = value
 
 func has_weapon(id: String) -> bool:
 	return _defs.has(id)
@@ -721,16 +764,25 @@ func fire(id: String, car: Node3D, player: Node3D, origin: Vector3, dir: Vector3
 	var out: Array = []
 	if d.is_empty() or is_melee(id) or car == null or not car.is_inside_tree():
 		return out
-	dir.y = 0.0
+	if not bool(d.get("aim_3d", false)): # guns fire where the crosshair points (pitch kept); everything else flies level
+		dir.y = 0.0
 	dir = dir.normalized() if dir.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
-	var aim := _assist_aim(origin, dir, float(d.get("range", 15.0)))
+	var aim := {"dir": dir} if bool(d.get("aimed", false)) or bool(d.get("no_assist", false)) else _assist_aim(origin, dir, float(d.get("range", 15.0)))
 	var kind := str(d["kind"])
 	match kind:
 		"pellets":
 			var blast := {"hit": {}}
 			var n := int(d.get("pellets", 8))
-			for i in n:
-				out.append(_spawn(id, car, player, origin, _spread(aim["dir"], float(d.get("spread", 8.0))), "bolt", blast, aim))
+			if next_slug_damage_scale > 0.0:
+				blast["damage_scale"] = next_slug_damage_scale
+				out.append(_spawn(id, car, player, origin, aim["dir"], "bolt", blast, aim))
+			elif next_pellet_ring_deg >= 0.0:
+				out.append(_spawn(id, car, player, origin, aim["dir"], "bolt", blast, aim))
+				for i in n - 1:
+					out.append(_spawn(id, car, player, origin, _ring(aim["dir"], next_pellet_ring_deg, TAU * float(i) / float(maxi(n - 1, 1))), "bolt", blast, aim))
+			else:
+				for i in n:
+					out.append(_spawn(id, car, player, origin, _spread(aim["dir"], float(d.get("spread", 8.0))), "bolt", blast, aim))
 		"scatter":
 			var n2 := int(d.get("count", 5))
 			for i in n2:
@@ -744,7 +796,19 @@ func fire(id: String, car: Node3D, player: Node3D, origin: Vector3, dir: Vector3
 			if d.has("spread") and kind == "bolt":
 				fdir = _spread(fdir, float(d["spread"]))
 			out.append(_spawn(id, car, player, origin, fdir, kind, {}, aim))
+	next_projectile_overrides = {}
+	next_pellet_ring_deg = -1.0
+	next_slug_damage_scale = -1.0
+	next_launcher_payload = {}
 	return out
+
+## `dir` tilted `degrees` off its axis, at angle `around` (radians) on the circle: the shotgun's ring of pellets.
+func _ring(dir: Vector3, degrees: float, around: float) -> Vector3:
+	var side := dir.cross(Vector3.UP)
+	side = side.normalized() if side.length_squared() > 0.0001 else Vector3.RIGHT
+	var up := side.cross(dir).normalized()
+	var axis := (side * cos(around) + up * sin(around)).normalized()
+	return dir.rotated(axis, deg_to_rad(degrees)).normalized()
 
 func _spawn(id: String, car: Node3D, player: Node3D, origin: Vector3, dir: Vector3, kind: String, blast: Dictionary, aim: Dictionary) -> Node3D:
 	var p: Node3D = Projectile.new()
@@ -755,6 +819,22 @@ func _spawn(id: String, car: Node3D, player: Node3D, origin: Vector3, dir: Vecto
 	p.set("thrower", player)
 	p.set("direction", dir)
 	p.set("blast", blast)
+	p.set("curve_side", next_curve_side)
+	if not next_projectile_overrides.is_empty():
+		p.set("overrides", next_projectile_overrides.duplicate())
+	var payload := str(next_launcher_payload.get("archetype", ""))
+	if id == "grenade_launcher" and payload != "" and has_weapon(payload):
+		var merged := _def(id).duplicate(true)
+		var g := _def(payload)
+		for k in PAYLOAD_KEYS:
+			if g.has(k):
+				merged[k] = g[k]
+			else:
+				merged.erase(k)
+		merged["impact"] = true # launcher rounds go off on contact
+		p.set("weapon_id", payload) # explode / zone damage + radius come from the grenade
+		p.set("def", merged)
+		p.set("launched", true)
 	if aim.has("distance"):
 		p.set("lob_distance", minf(float(aim["distance"]), float(_def(id).get("range", 10.0))))
 	car.add_child(p)
@@ -887,8 +967,16 @@ func projectile_hit(id: String, target: Node3D, dir: Vector3, travelled: float, 
 	var d := _def(id)
 	if d.is_empty() or not is_instance_valid(target):
 		return
-	var dmg := damage_of(id)
+	if special_handler != null and is_instance_valid(special_handler) and bool(special_handler.call("on_projectile_hit", id, target, thrower)):
+		return
+	var dmg := damage_of(id) * float(blast.get("damage_scale", 1.0))
 	var info := {"tier": str(d["tier"]), "ranged": true}
+	if bool(blast.get("headshot", false)):
+		dmg *= headshot_multiplier
+		info["headshot"] = true
+		var el := get_node_or_null("/root/Elements")
+		if el != null and el.has_method("_float_text"):
+			el.call("_float_text", target.global_position + Vector3(0.0, 2.4, 0.0), "HEADSHOT", Color(1.0, 0.25, 0.2))
 	if d.has("armor_pierce") and (target.get("armored") == true or target.get("guarding") == true):
 		dmg *= float(d["armor_pierce"])
 		info["armor_pierce"] = true
@@ -927,6 +1015,10 @@ func explode(id: String, car: Node3D, centre: Vector3, thrower: Node3D = null) -
 		if effect == "flash":
 			_deal(id, t, 0.0, {"tier": str(d["tier"]), "stun": true})
 			apply_hold(t, 0.0, float(d.get("stun", 2.0)))
+			if special_handler != null and is_instance_valid(special_handler) and special_handler.has_method("flash_stun"):
+				special_handler.call("flash_stun", t, float(d.get("stun", 2.0))) # full stun, bosses too, with the yellow stars
+			elif special_handler != null and is_instance_valid(special_handler) and special_handler.has_method("show_stun_stars"):
+				special_handler.call("show_stun_stars", t, float(d.get("stun", 2.0))) # stunned enemies get the yellow stars
 			apply_knockback(t, p["dir"], str(d["tier"]), float(d.get("tier_scale", 1.0)) * (1.0 - 0.5 * f), thrower, id)
 		else:
 			_deal(id, t, damage_of(id) * lerpf(1.0, 0.4, f), {"tier": str(d["tier"]), "explosion": true})

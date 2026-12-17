@@ -42,6 +42,14 @@ const RelicFx := preload("res://scripts/relics_poc/relic_fx.gd")
 ## picked up, before it goes back into the inventory (0 = never shown on the HUD).
 @export var boss_rack_flash_seconds: float = 1.0
 @export var boss_rack_flash_fade_seconds: float = 0.25
+@export_group("Totem Cooldown HUD")
+## Totems blocked by a timer show top right, blacked out, with the seconds left (3s, 2s, 1s).
+@export var cooldown_hud_enabled: bool = true
+## x = margin from the right screen edge, y = distance from the top.
+@export var cooldown_hud_offset: Vector2 = Vector2(28.0, 72.0)
+@export var cooldown_hud_slot_size: float = 44.0
+@export var cooldown_hud_gap: float = 6.0
+@export var cooldown_hud_font_size: int = 18
 @export_group("Boss Totem Rack")
 ## The rack hangs from the top-right corner, under the DATA CHIPS counter (the left side belongs to the item pop-ups):
 ## x = margin from the right screen edge, y = distance from the top.
@@ -112,6 +120,8 @@ var _page: int = 0
 var _page_label: Label
 var _page_keys_down: bool = false
 var _steel: Shader
+var _cd_hud: Control
+var _cd_slots: Array = []
 
 ## Slot plate: chamfered brushed-steel frame, sheet number, icon, cooldown sweep, trigger flash.
 class RelicSlot extends Control:
@@ -124,6 +134,10 @@ class RelicSlot extends Control:
 	## Boss rack places: no slot number, and an empty place is outlined in its boss's colour.
 	var show_number: bool = true
 	var empty_accent: Color = Color(0.3, 0.5, 0.62)
+	## Timer HUD: icon blacked out with the seconds left drawn over it.
+	var blackout: bool = false
+	var count_text: String = ""
+	var count_size: int = 18
 
 	func _plate(inset: float) -> PackedVector2Array:
 		var s := size
@@ -156,6 +170,13 @@ class RelicSlot extends Control:
 			if cooldown > 0.001: # sweep drains from the top as the totem recharges
 				draw_rect(Rect2(1.0, 1.0, size.x - 2.0, (size.y - 2.0) * clampf(cooldown, 0.0, 1.0)), Color(0.0, 0.02, 0.05, 0.58))
 				draw_line(Vector2(3.0, size.y - 2.5), Vector2(3.0 + (size.x - 6.0) * (1.0 - cooldown), size.y - 2.5), Color(accent.r, accent.g, accent.b, 0.95), 2.0)
+		if blackout:
+			draw_polygon(pts, PackedColorArray([Color(0.0, 0.0, 0.0, 0.88)]))
+			if font != null and count_text != "":
+				var tw := font.get_string_size(count_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, count_size).x
+				var tp := Vector2((size.x - tw) * 0.5, size.y * 0.5 + count_size * 0.35)
+				draw_string_outline(font, tp, count_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, count_size, 4, Color(0.0, 0.0, 0.0, 1.0))
+				draw_string(font, tp, count_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, count_size, Color(1.0, 1.0, 1.0, 1.0))
 		var closed := pts.duplicate()
 		closed.append(pts[0])
 		draw_polyline(closed, Color(accent.r, accent.g, accent.b, 0.95 if owned else 0.4), 2.2 if hovered else 1.4, true)
@@ -607,7 +628,54 @@ func _pulse(slot: int, amount: float, boss: bool = false) -> void:
 	tw.tween_property(s, "flash", 0.0, 0.4)
 	tw.chain().tween_callback(func() -> void: s.z_index = 0)
 
+## Seconds left on a timer-blocked totem (0 = ready / not a timer totem).
+func _cooldown_seconds(id: String) -> float:
+	var total := 0.0
+	if id == "pocket_buckshot":
+		total = float(manager.get("pocket_buckshot_cooldown"))
+	else:
+		total = float(manager.call("_interval", id))
+	if total <= 0.0:
+		return 0.0
+	return float(manager.call("cooldown_fraction", id)) * total
+
+func _update_cooldown_hud() -> void:
+	if _cd_hud == null:
+		_cd_hud = Control.new()
+		_cd_hud.name = "TotemCooldownHud"
+		_cd_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_root.add_child(_cd_hud)
+	var waiting: Array = []
+	if cooldown_hud_enabled and manager != null and is_instance_valid(manager) and bool(manager.get("relics_poc_enabled")):
+		for id in _owned():
+			var left := _cooldown_seconds(str(id))
+			if left > 0.001:
+				waiting.append([str(id), left])
+	while _cd_slots.size() < waiting.size():
+		var s := RelicSlot.new()
+		s.font = _font
+		s.show_number = false
+		s.blackout = true
+		s.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_cd_hud.add_child(s)
+		_cd_slots.append(s)
+	var view := _root.size
+	for i in _cd_slots.size():
+		var s: RelicSlot = _cd_slots[i]
+		s.visible = i < waiting.size()
+		if not s.visible:
+			continue
+		var txt := "%ds" % int(ceil(float(waiting[i][1])))
+		if s.relic_id != waiting[i][0] or s.count_text != txt or s.count_size != cooldown_hud_font_size:
+			s.relic_id = waiting[i][0]
+			s.count_text = txt
+			s.count_size = cooldown_hud_font_size
+			s.queue_redraw()
+		s.size = Vector2(cooldown_hud_slot_size, cooldown_hud_slot_size)
+		s.position = Vector2(view.x - cooldown_hud_offset.x - (i + 1) * cooldown_hud_slot_size - i * cooldown_hud_gap, cooldown_hud_offset.y)
+
 func _process(_delta: float) -> void:
+	_update_cooldown_hud()
 	if totem_bar_in_inventory and _dock == null and manager != null and is_instance_valid(manager):
 		_try_dock()
 	if manager == null or not is_instance_valid(manager) or not _bar.visible:

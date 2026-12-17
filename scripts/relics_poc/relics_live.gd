@@ -18,6 +18,7 @@ const ManagerScript := preload("res://scripts/relics_poc/relics_poc_boss.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
 const BladeWall := preload("res://scripts/blade_wall.gd")
 const BladeSfx := preload("res://scripts/blade_sfx.gd")
+const VisualAttachments := preload("res://scripts/relics_poc/relic_visual_attachments.gd")
 
 @export_group("Totems Live")
 ## Master switch for totems in the real game.
@@ -75,6 +76,11 @@ func _ready() -> void:
 	if el != null and el.has_signal("blade_hit_landed"):
 		el.connect("blade_hit_landed", _on_blade_hit)
 	PlayerHealth.damage_filter = _filter_damage
+	# the totems Space Nomad owns, shown on the character (worn on body sockets or floating around it)
+	var visuals := Node.new()
+	visuals.name = "RelicVisualAttachments"
+	visuals.set_script(VisualAttachments)
+	add_child(visuals)
 
 func _exit_tree() -> void:
 	PlayerHealth.damage_filter = Callable()

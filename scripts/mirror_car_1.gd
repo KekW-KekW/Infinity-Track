@@ -203,11 +203,22 @@ func _refresh_reflection(delta: float) -> void:
 
 # ---------------------------------------------------------------- striking the illusion
 
+## Minimum seconds between two archetype-weapon attacks that each count as a glass strike.
+@export_range(0.05, 2.0, 0.01) var archetype_glass_hit_gap: float = 0.3
+var _next_archetype_glass_msec: int = 0
+const WeaponArchetypeCombat := preload("res://scripts/weapon_archetype_combat.gd")
+
 func _try_slash() -> void:
 	var before := next_slash_time_msec
 	super._try_slash()
 	if next_slash_time_msec != before and _phase == Phase.VOID:
 		_pending_glass_hits += 1
+	elif _phase == Phase.VOID and not WeaponArchetypeCombat.equipped_archetype().is_empty():
+		# Any archetype weapon (melee, thrown, ranged) cracks the glass too; it handled its own attack above.
+		var now := Time.get_ticks_msec()
+		if now >= _next_archetype_glass_msec and bool(player.get("controls_enabled")) and not bool(player.get("inventory_open")):
+			_next_archetype_glass_msec = now + int(archetype_glass_hit_gap * 1000.0)
+			_strike_glass()
 
 func _resolve_slash_hits() -> void:
 	if _pending_glass_hits > 0 and is_inside_tree():

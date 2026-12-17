@@ -62,6 +62,9 @@ static var scrap_yield_uncommon: int = 1
 static var scrap_yield_rare: int = 5
 static var scrap_yield_epic: int = 15
 static var scrap_yield_legend: int = 20
+## Dec 16: the unrated starting dagger (Laser Light Blade) and the "Find Me" note scrap for this many chips (-1 = can't).
+static var scrap_yield_starter_blade: int = 1
+static var scrap_yield_find_me_note: int = 1
 ## Max OVER CHARGE added per armor piece by rarity (pushed in from the HealthHUD exports).
 static var oc_max_common: float = 5.0
 static var oc_max_uncommon: float = 10.0
@@ -121,7 +124,7 @@ static func outline_color(tier: int) -> Color:
 		3: return outline_color_epic
 	return outline_color_legend
 
-## Chips an inventory item scraps for, or -1 if it cannot be scrapped (notes, the unrated starting weapon).
+## Chips an inventory item scraps for, or -1 if it cannot be scrapped (other notes and unrated items).
 ## Armor without a rarity (older saves) counts as Common.
 static func scrap_value(item: Dictionary) -> int:
 	match str(item.get("type", "")):
@@ -130,6 +133,11 @@ static func scrap_value(item: Dictionary) -> int:
 		"weapon":
 			if item.has("rarity"):
 				return scrap_yield(int(item["rarity"]))
+			if str(item.get("id", "")).begins_with("laser_light_blade"):
+				return scrap_yield_starter_blade
+		"note":
+			if str(item.get("id", "")) == "find_me_note":
+				return scrap_yield_find_me_note
 	return -1
 
 ## Rolls a number 1..(sum of the weights) and maps it to a rarity: Common 75, Uncommon 18, Rare 13, Epic 9, Legend 5

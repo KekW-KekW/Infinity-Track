@@ -22,7 +22,7 @@ const EXIT_SUB_TEXT_DEFAULT := "NEXT CAR // JUNGLE CAR"
 
 @export_group("Laser Light Blade")
 ## Minimum seconds between slashes.
-@export var blade_attack_cooldown: float = 0.45
+@export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 ## Damage per slash hit (power locks have 2 HP, drones 3 HP).
 @export var blade_damage: float = 1.0
 ## How far in front of the player (metres) a slash can connect.

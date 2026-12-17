@@ -107,6 +107,9 @@ const FONT_PATH := "res://fonts/frosty_ui.tres"
 @export var scrap_yield_rare: int = 5
 @export var scrap_yield_epic: int = 15
 @export var scrap_yield_legend: int = 20
+## Chips for scrapping the starting dagger (Laser Light Blade) and the "Find Me" note (-1 = can't be scrapped).
+@export var scrap_yield_starter_blade: int = 1
+@export var scrap_yield_find_me_note: int = 1
 @export_group("World Pickup Outlines")
 ## Outline thickness around dropped item pickups (pixels at 256px icon size).
 @export var pickup_outline_width: float = 6.0
@@ -202,6 +205,8 @@ func _ready() -> void:
 	ItemRarity.scrap_yield_rare = scrap_yield_rare
 	ItemRarity.scrap_yield_epic = scrap_yield_epic
 	ItemRarity.scrap_yield_legend = scrap_yield_legend
+	ItemRarity.scrap_yield_starter_blade = scrap_yield_starter_blade
+	ItemRarity.scrap_yield_find_me_note = scrap_yield_find_me_note
 	ItemRarity.pickup_outline_width = pickup_outline_width
 	ItemRarity.outline_color_common = outline_color_common
 	ItemRarity.outline_color_uncommon = outline_color_uncommon
@@ -418,6 +423,11 @@ void fragment() {
 	stim_hud.plate_offset = stim_hud_offset
 	stim_hud.setup(_player, _font, _bar_fill, _bar_w)
 	add_child(stim_hud)
+	# Held-weapon box beside the HP / OVER CHARGE bars (weapon_hud.gd; chainsaw fuel bar, harpoon throws).
+	var weapon_hud: Control = load("res://scripts/weapon_hud.gd").new()
+	weapon_hud.name = "WeaponHud"
+	weapon_hud.call("setup", _font)
+	add_child(weapon_hud)
 
 	# Death screen.
 	_death_dim = ColorRect.new()

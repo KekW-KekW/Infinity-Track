@@ -126,6 +126,99 @@ var show_attack_indicators: bool = false
 ## Seconds before an attack starts when he stops turning to follow Space Nomad (0 = tracks right up to it).
 var track_lock_lead: float = 0.1
 
+
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): thruster heat/sparks, scorched air shimmer, molten ember build-up, weapon/torso charge glow.
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"RUSH": 1.0, "SLAM": 1.0, "RAGE_SLAMS": 1.0, "LASER_QUICK": 1.0, "LASER_HEAVY": 1.0, "METEOR": 1.0, "SAW": 1.0, "SLAG": 1.0, "VACUUM": 1.0, "CROSSBEAM": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"SLAM": 1.5, "LASER_HEAVY": 1.0}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Most a cross-fade is stretched for a clip played faster than normal (1 = never stretched).
+@export var fast_clip_blend_stretch_max: float = 2.5
+## Holds his body on his own spot during clips that carry root motion (the sword swings), see _lock_root_drift.
+@export var lock_clip_root_drift: bool = true
+## How far (x his hip height) a clip's hips may sit or travel off-centre before they are pinned.
+@export var clip_root_drift_tolerance: float = 0.6
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+
+func _chest_local() -> Vector3:
+	return Vector3(0.0, 0.62 * model_scale, 0.2 * model_scale)
+
+## Called when a move's wind-up starts: scorched air, gathering embers, charge glow. Never a floor line or landing disc.
+func _telegraph_move(m: String) -> void:
+	if _fx == null:
+		return
+	var f := _forward()
+	var to_p := _flat_to_player()
+	var p_at := player.global_position if _player_ok() else global_position + f * 6.0
+	match m:
+		"RUSH": # thrusters spit sparks, heat haze is shoved down the lane he will run
+			var w := _wind(charge_time)
+			_fx.charge(self, Vector3(0.0, 0.45 * model_scale, -0.25 * model_scale), w, "fire", 0.7)
+			_fx.lane_gust(global_position, f, clampf(to_p.length() + bull_rush_overshoot, 6.0, 30.0), 1.6, w, "fire")
+		"SLAM": # CHARGED: cleaver arm raised, molten embers pour into the blade, the floor ahead scorches and cracks
+			var w2 := _wind(charge_time)
+			_fx.charge(self, Vector3(-0.35 * model_scale, 0.95 * model_scale, 0.1 * model_scale), w2, "fire", 1.1)
+			_fx.ground_tremor(global_position + f * 1.5, slam_impact_radius * 1.3, w2 + 0.18, "fire", 0.0)
+		"RAGE_SLAMS": # crouch: heat bleeds off him, the floor near Space Nomad starts to smoulder
+			_fx.updraft(global_position, 1.2, _wind(0.35), "fire")
+			_fx.ground_tremor(p_at, slam_impact_radius * 1.4, _wind(0.35) + leap_air_time, "fire", 0.0)
+		"LASER_QUICK": # a snap glow in the chest
+			_fx.charge(self, _chest_local(), quick_laser_charge_time * _tele_k(m), "fire", 0.5)
+		"LASER_HEAVY": # CHARGED: long overcharge, chest core swallows embers, air shimmers and is drawn down-range
+			var c := heavy_laser_charge_time * _tele_k(m)
+			_fx.charge(self, _chest_local(), c, "fire", 1.4)
+			_fx.lane_gust(global_position + Vector3(0.0, 0.5, 0.0), f, 20.0, 1.8, c, "fire")
+		"METEOR": # thrusters roar downward; later the floor near Space Nomad smoulders before he comes down
+			var w3 := _wind(0.6)
+			_fx.updraft(global_position, 1.5, w3 + 0.35, "fire")
+			_fx.ground_tremor(p_at, slam_impact_radius * 1.6, w3 + 0.35 + meteor_air_time, "fire", 0.0)
+		"SAW": # the saw edge spins up in a ring of sparks
+			_fx.edge_glint(self, Vector3(0.35 * model_scale, 0.62 * model_scale, 0.0), _wind(0.7), "fire", 0.8)
+		"SLAG": # slag sloshes in his chest; scorched air wobbles round him
+			_fx.charge(self, _chest_local(), _wind(0.6), "fire", 0.9)
+		"FEINT": # vents blast steam
+			_fx.updraft(global_position, 1.0, 0.25, "steam")
+		"VACUUM": # vents open: hot air is dragged in from all round
+			var w4 := _wind(0.5) + vacuum_time
+			_fx.charge(self, Vector3(0.0, 0.5 * model_scale, 0.0), w4, "fire", 2.2)
+			_fx.ground_tremor(global_position, vacuum_heat_radius, w4, "fire", 0.0)
+		"CROSSBEAM": # core over-brightens, the air on both flanks starts to stream inward
+			var w5 := _wind(0.8)
+			_fx.charge(self, _chest_local(), w5, "fire", 1.2)
+			_fx.sweep_air(global_position, f, 1.0, 9.0, crossbeam_start_angle * 2.0, w5, "fire", 1.2)
+			_fx.sweep_air(global_position, f, -1.0, 9.0, crossbeam_start_angle * 2.0, w5, "fire", 1.2)
+
 ## Read by the car when hit_player fires (2.0 for the overcharged beam, less for burning floor ticks).
 var hit_damage_multiplier: float = 1.0
 
@@ -239,6 +332,9 @@ func _ready() -> void:
 	_audio.max_distance = 60.0
 	add_child(_audio)
 	_play("idle")
+	if show_exact_target_markers:
+		show_attack_indicators = true
+	_make_fx("fire")
 	hp_changed.emit(hp, max_hp)
 
 ## Binds Surge's clips to roles: exact names first, then the first clip whose name contains the wanted word.
@@ -270,6 +366,49 @@ func _bind_clips() -> void:
 	for role in ["idle", "walk", "jog", "sprint", "aim", "jump_air"]:
 		if _clips.has(role):
 			_anim.get_animation(_clips[role]).loop_mode = Animation.LOOP_LINEAR
+	if lock_clip_root_drift:
+		_lock_root_drift()
+
+## Some of Surge's clips (the sword swings) carry root motion: the hips sit, or walk, metres away from where the boss
+## really stands. That threw his body off its spot for the length of the swing and, with the lean, through the floor,
+## then snapped it back. This pins the hips' sideways / forward travel to the idle stance; the up-and-down part of
+## every clip is kept. A clip that only starts off-centre keeps its own sway; one that walks away is held on the spot.
+func _lock_root_drift() -> void:
+	var skel := _model.find_child("Skeleton3D", true, false) as Skeleton3D
+	if skel == null or _anim == null:
+		return
+	var seen := {}
+	for role: String in _clips:
+		var clip: StringName = _clips[role]
+		if seen.has(clip):
+			continue
+		seen[clip] = true
+		var a := _anim.get_animation(clip)
+		for t in a.get_track_count():
+			if a.track_get_type(t) != Animation.TYPE_POSITION_3D or a.track_get_key_count(t) == 0:
+				continue
+			var bone := skel.find_bone(str(a.track_get_path(t)).get_slice(":", 1))
+			if bone < 0 or skel.get_bone_parent(bone) >= 0:
+				continue # only the root bone carries the body
+			var rest := skel.get_bone_rest(bone).origin
+			var tol := maxf(absf(rest.y), 0.05) * clip_root_drift_tolerance
+			var first: Vector3 = a.track_get_key_value(t, 0)
+			var off := Vector2(first.x - rest.x, first.z - rest.z)
+			var travel := 0.0
+			for k in a.track_get_key_count(t):
+				var v: Vector3 = a.track_get_key_value(t, k)
+				travel = maxf(travel, Vector2(v.x - first.x, v.z - first.z).length())
+			if off.length() <= tol and travel <= tol:
+				continue
+			for k in a.track_get_key_count(t):
+				var v: Vector3 = a.track_get_key_value(t, k)
+				if travel > tol:
+					v.x = rest.x
+					v.z = rest.z
+				else:
+					v.x -= off.x
+					v.z -= off.y
+				a.track_set_key_value(t, k, v)
 
 func _prep(node: Node, tint: bool) -> void:
 	if node is MeshInstance3D:
@@ -467,8 +606,10 @@ func _play(role: String, speed: float = 1.0, restart: bool = false) -> void:
 		return
 	var clip: StringName = _clips[role]
 	if restart or _anim.current_animation != clip:
-		_anim.play(clip, 0.15, speed)
-		if restart:
+		var same := _anim.current_animation == clip
+		# a cross-fade runs on the clip's clock: stretch it for a sped-up clip so it still lasts animation_blend_min on screen
+		_anim.play(clip, maxf(0.15, animation_blend_min) * clampf(speed, 1.0, fast_clip_blend_stretch_max), speed)
+		if restart and same: # a new clip already starts at 0 and cross-fades in; only a repeat of the same clip is rewound
 			_anim.seek(0.0, true)
 	_anim.speed_scale = 1.0
 
@@ -539,7 +680,7 @@ func _hurt(mult: float) -> void:
 	hit_player.emit(self)
 
 func _wind(base: float) -> float:
-	return base * (rage_windup_multiplier if _raged else 1.0)
+	return base * (rage_windup_multiplier if _raged else 1.0) * _tele_k(_move)
 
 func _make_tone(f0: float, f1: float, dur: float, noise: float) -> AudioStreamWAV:
 	var rate := 22050
@@ -718,6 +859,8 @@ func _pick_move(dist: float) -> String:
 
 func _start_move(m: String) -> void:
 	_clear_tele()
+	if _fx != null:
+		_fx.stop_all() # a feint can cut a wind-up short: drop its half-built cues
 	state = State.MOVE
 	_move = m
 	_last_move = m
@@ -737,6 +880,7 @@ func _start_move(m: String) -> void:
 		"CROSSBEAM":
 			var tp := _flat_to_player()
 			_cross_center = tp.normalized() if tp.length_squared() > 0.001 else _forward()
+	_telegraph_move(m)
 
 func _next_phase() -> void:
 	_phase += 1
@@ -917,13 +1061,14 @@ func _move_rage_slams(delta: float) -> void:
 				if _chain_left > 0:
 					_phase = 0
 					_t = 0.0
+					_telegraph_move("RAGE_SLAMS")
 				else:
 					_enter_recover()
 
 # ---------------------------------------------------------------- MEGA-LASER (snap-track / overcharged)
 
 func _move_laser(delta: float, heavy: bool) -> void:
-	var charge := heavy_laser_charge_time if heavy else quick_laser_charge_time
+	var charge := (heavy_laser_charge_time if heavy else quick_laser_charge_time) * _tele_k(_move)
 	match _phase:
 		0:
 			_play("aim")
@@ -1478,6 +1623,8 @@ func _die() -> void:
 	state = State.DEAD
 	remove_from_group("blade_target")
 	_clear_tele()
+	if _fx != null:
+		_fx.stop_all()
 	_aura.emitting = false
 	position.y = 0.0
 	_play("death", 1.0, true)

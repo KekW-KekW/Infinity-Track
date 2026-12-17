@@ -93,6 +93,73 @@ var hazard_tick: float = 0.6
 var hazard_fraction: float = 0.25
 var relic_drop_count: int = 1 ## read by relics_live.gd when he dies
 
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): sea spray, cutlass air-glints, cannon smoke/spark build-up, deck-spray + hook motion.
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"FLURRY": 1.0, "BROADSIDE": 1.0, "HARPOON": 1.0, "SLAM": 1.0, "CANISTER": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"BROADSIDE": 1.6, "SLAM": 1.45}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Most a cross-fade is stretched for a clip played faster than normal (1 = never stretched).
+@export var fast_clip_blend_stretch_max: float = 2.5
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+
+const ATK_KEYS := ["FLURRY", "BROADSIDE", "HARPOON", "SLAM", "CANISTER"]
+
+## Called once when a wind-up starts: what is coming and roughly where, told by the deck and the air.
+func _telegraph_attack() -> void:
+	if _fx == null:
+		return
+	var tt := _tele_time()
+	var hand := Vector3(-0.55, 1.5, 0.5) * (model_scale / 2.2)
+	var f := _lock_dir
+	match _atk:
+		Atk.FLURRY: # cutlass edge gathers a whistling air current, wind streaks curl across the front
+			_fx.edge_glint(self, hand + Vector3(0.0, 0.3, 0.3), tt, "sea", 1.2)
+			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, pirate_flurry_reach * 1.2, 120.0, tt, "sea", 1.3)
+		Atk.BROADSIDE: # CHARGED: cannon arm smokes and spits sparks, salt air is shoved down-range
+			var at: Node3D = _muzzle if _muzzle != null and is_instance_valid(_muzzle) else self
+			_fx.charge(at, Vector3.ZERO if at == _muzzle else hand, tt, "steam", 0.8)
+			_fx.lane_gust(global_position + Vector3(0.0, 0.2, 0.0), f, 18.0, 2.5, tt, "sea")
+		Atk.HARPOON: # hook arm cocks back: a glint on the barb and a tight gust down the lane
+			_fx.edge_glint(self, hand, tt, "sea", 0.8)
+			_fx.lane_gust(global_position + Vector3(0.0, 0.3, 0.0), f, harpoon_range * 0.8, 1.0, tt, "sea")
+		Atk.SLAM: # CHARGED: he crouches on the peg-leg, deck spray is sucked up round him, the planks shudder near Space Nomad
+			_fx.updraft(global_position, 1.6, tt, "sea")
+			_fx.charge(self, Vector3(0.0, 0.5, 0.0), tt, "sea", 1.1)
+			_fx.ground_tremor(_lock_target, slam_impact_radius, tt + slam_leap_air_time, "sea", global_position.y)
+		Atk.CANISTER: # the canister's fuse fizzes in his hand
+			_fx.charge(self, Vector3(0.55, 1.6, 0.3) * (model_scale / 2.2), tt, "steam", 0.45)
+
 var state: int = State.INTRO
 var _t: float = 0.0
 var _time: float = 0.0
@@ -155,6 +222,7 @@ func _ready() -> void:
 	_tele_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_tele_mat.albedo_color = Color(WARN.r, WARN.g, WARN.b, 0.35)
 	_tele_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_make_fx("sea")
 	hp_changed.emit(hp, max_hp)
 
 func _m(col: Color, rough: float = 0.6, metal: float = 0.1, emis: Color = Color(0, 0, 0), energy: float = 0.0) -> StandardMaterial3D:
@@ -337,8 +405,10 @@ func _play(clip: StringName, speed: float = 1.0, restart: bool = false) -> void:
 	if _anim == null:
 		return
 	if _clip != clip or restart:
-		_anim.play(clip)
-		if restart:
+		var same := _clip == clip
+		# a cross-fade runs on the clip's clock: stretch it for a sped-up clip so it still lasts on screen
+		_anim.play(clip, animation_blend_min * clampf(speed, 1.0, fast_clip_blend_stretch_max))
+		if restart and same: # a new clip already starts at 0 and cross-fades in; only a repeat of the same clip is rewound
 			_anim.seek(0.0)
 		_clip = clip
 	_anim.speed_scale = speed
@@ -615,6 +685,9 @@ func get_hit_center() -> Vector3:
 	return global_position + Vector3(0.0, 1.6, 0.0)
 
 func _tele_time() -> float:
+	return _tele_time_base() * _tele_k(ATK_KEYS[_atk])
+
+func _tele_time_base() -> float:
 	match _atk:
 		Atk.BROADSIDE:
 			return charge_time * 1.2
@@ -755,6 +828,7 @@ func _update_pace(delta: float) -> void:
 		_lock_target = _ppos()
 		_lock_target.y = global_position.y
 		_make_tele()
+		_telegraph_attack()
 		attack_started.emit(_attack_name())
 
 func _update_telegraph(delta: float) -> void:
@@ -1228,7 +1302,7 @@ func _clear_tele() -> void:
 
 func _make_tele() -> void:
 	_clear_tele()
-	if not show_attack_destination_indicators:
+	if not show_attack_destination_indicators and not show_exact_target_markers:
 		return
 	var scene_root := get_parent()
 	match _atk:
@@ -1460,6 +1534,8 @@ func _die() -> void:
 	state = State.DEAD
 	remove_from_group("blade_target")
 	_clear_tele()
+	if _fx != null:
+		_fx.stop_all()
 	_clear_hazards()
 	for b in _balls:
 		if is_instance_valid(b["node"]):

@@ -129,6 +129,74 @@ var auto_bind_best_available_animations: bool = true
 var half_hp_threshold: float = 0.5
 ## Speed of everything (walk, turn, wind-ups, blows, cooldowns) once enraged.
 var low_hp_speed_multiplier: float = 1.35
+
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): rubble/dust kick-up, limb/claw wind-up tension, heavy impact tremors (punches, swipes, combos, Skyfall, stomp, grab-slam).
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"jab": 1.0, "heavy": 1.0, "swipe": 1.0, "smash": 1.0, "skyfall": 1.0, "skyfall_on": 1.0, "stomp": 1.0, "GRAB": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"heavy": 1.6, "stomp": 1.4}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+
+func _gy(at: Vector3) -> float:
+	return nav.ground(at) if nav != null else global_position.y
+
+## Called as each swing winds up: dust, grit and limb tension. dur = seconds until the blow lands.
+func _telegraph_swing(key: String, dur: float) -> void:
+	if _fx == null:
+		return
+	var k := _k()
+	var f := _forward()
+	var reach := float(_swing.reach) * k
+	var arm := Vector3(-0.25 * k, 0.95 * k, 0.15 * k)
+	match key:
+		"jab": # a quick tense of the fist
+			_fx.charge(self, arm, dur, "earth", 0.35 * k)
+		"heavy": # CHARGED: he draws the arm right back, muscles knot, grit is pulled off the road toward the fist
+			_fx.charge(self, arm + Vector3(0.0, 0.0, -0.35 * k), dur, "earth", 0.6 * k)
+			_fx.lane_gust(global_position, f, reach * 3.0, 0.6 * k, dur, "earth")
+		"swipe": # claws drawn back: dust swirls round the side they'll rake
+			_fx.sweep_air(global_position, f, 1.0, reach, float(_swing.half) * 2.0, dur, "earth", 0.8 * k)
+		"smash": # both fists up: the road in front cracks and spits stone grit
+			_fx.charge(self, Vector3(0.0, 1.15 * k, 0.1 * k), dur, "earth", 0.55 * k)
+			var at := global_position + f * reach * 0.7
+			_fx.ground_tremor(at, reach * 0.9, dur, "earth", _gy(at))
+		"skyfall", "skyfall_on": # crouch: rubble kicks up round his feet, the road near Space Nomad starts to judder
+			_fx.updraft(global_position, 0.6 * k, minf(dur, 0.8), "earth")
+			_fx.ground_tremor(_aim, reach * 1.6, dur, "earth", _gy(_aim))
+		"stomp": # CHARGED: knee high, the road all round him trembles and sheds dust
+			_fx.charge(self, Vector3(0.15 * k, 0.45 * k, 0.1 * k), dur, "earth", 0.6 * k)
+			_fx.ground_tremor(global_position, minf(stomp_shockwave_radius * 0.55, 6.5), dur, "earth", _gy(global_position))
 ## Metres the stomp's shockwave ring runs out to.
 var stomp_shockwave_radius: float = 11.5
 ## Metres per second he lunges forward while the grab closes.
@@ -216,6 +284,9 @@ func _ready() -> void:
 	add_child(_audio)
 	_play("breathe", 1.0, 0.0)
 	_set_power(0.35, true)
+	if show_exact_target_markers:
+		show_attack_destination_indicators = true
+	_make_fx("earth")
 	hp_changed.emit(hp, max_hp)
 
 func _build_model() -> void:
@@ -310,7 +381,7 @@ func _face(dir: Vector3, delta: float, degrees_per_s: float) -> void:
 
 func _play(clip: String, speed: float = 1.0, blend: float = 0.2) -> void:
 	_anim.speed_scale = 1.0
-	_anim.play(StringName(clip), blend, speed)
+	_anim.play(StringName(clip), maxf(blend, animation_blend_min), speed)
 	_anim.seek(0.0, false)
 
 func _keep(clip: String, speed: float) -> void:
@@ -552,6 +623,8 @@ func _next_swing() -> void:
 	_mark.scale = Vector3(show_r, 1.0, show_r)
 	_mark.visible = show_attack_destination_indicators
 	_place_mark()
+	var st := float(_swing.get("start", 0.0))
+	_telegraph_swing(_swing_key, _time_to_hit(st, st, float(_swing.fast), float(_swing.hit), float(_swing.wind) * _tele_k(_swing_key), _rate()))
 	_sfx("growl")
 
 func _place_mark() -> void:
@@ -567,7 +640,7 @@ func _update_attack(delta: float) -> void:
 	var start := float(_swing.get("start", 0.0))
 	var fast := float(_swing.fast)
 	var hit := float(_swing.hit)
-	var wind := float(_swing.wind)
+	var wind := float(_swing.wind) * _tele_k(_swing_key)
 	_anim.speed_scale = ((fast - start) / wind * rate) if t < fast else rate
 	if not _hit_done:
 		var left := _time_to_hit(t, start, fast, hit, wind, rate)
@@ -714,6 +787,10 @@ func _start_grab() -> void:
 	_mark.visible = show_attack_destination_indicators
 	_swing = {"mark": "wedge"}
 	_place_mark()
+	if _fx != null: # both arms spread wide: knotted limbs, dust dragged toward him
+		var gw := _time_to_hit(float(_grab.from), float(_grab.from), float(_grab.wide), float(_grab.hit), GRAB_WIND * _tele_k("GRAB"), _rate())
+		_fx.charge(self, Vector3(0.0, 1.0 * _k(), 0.2 * _k()), gw, "earth", 0.8 * _k())
+		_fx.sweep_air(global_position, _forward(), 1.0, grab_range, GRAB_HALF * 2.0, gw, "earth", 0.9 * _k())
 	_sfx("roar")
 	attack_started.emit(attack_name)
 
@@ -725,9 +802,10 @@ func _update_grab(delta: float) -> void:
 	var from := float(_grab.from)
 	var wide := float(_grab.wide)
 	var hit := float(_grab.hit)
-	_anim.speed_scale = ((wide - from) / GRAB_WIND * rate) if t < wide else rate
+	var gwind := GRAB_WIND * _tele_k("GRAB")
+	_anim.speed_scale = ((wide - from) / gwind * rate) if t < wide else rate
 	if not _hit_done:
-		var left := _time_to_hit(t, from, wide, hit, GRAB_WIND, rate)
+		var left := _time_to_hit(t, from, wide, hit, gwind, rate)
 		_mark_mat.set_shader_parameter("fill", clampf(_t / (_t + left), 0.0, 1.0))
 		if left > track_lock_lead:
 			_face(_flat_to_player(), delta, tracking_turn_rate * rate)
@@ -1218,6 +1296,8 @@ func _die() -> void:
 	_let_go()
 	_rig.position.y = 0.0
 	_mark.visible = false
+	if _fx != null:
+		_fx.stop_all()
 	for w in _waves:
 		(w.node as Node).queue_free()
 	_waves.clear()

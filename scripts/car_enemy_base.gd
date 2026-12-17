@@ -23,6 +23,11 @@ const EnemyBody := preload("res://scripts/enemy_body.gd")
 var body_radius: float = -1.0
 var body_height: float = -1.0
 
+## Getting hit makes this enemy hunt the player down: `aggroed` turns true and stays true. Subclasses that chase by range
+## should treat `aggroed` as "always in range" (zone_enemy_base.gd does).
+@export var aggro_on_hit: bool = true
+var aggroed: bool = false
+
 var hp: float = 3.0
 var alive: bool = true
 var player: Node3D = null
@@ -209,6 +214,8 @@ func take_hit(damage: float) -> void:
 	if not alive or not _can_be_hit():
 		return
 	DataChips.note_hit(self)
+	if aggro_on_hit:
+		aggroed = true
 	hp -= damage
 	_flash()
 	_spark_burst(false)

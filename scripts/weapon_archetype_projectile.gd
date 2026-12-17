@@ -2,7 +2,7 @@ extends Node3D
 ## Flight, deployment and effects for the thrown / ranged / ordnance archetypes of weapon_archetypes_manager.gd.
 ## One script covers every behaviour, chosen by `kind`:
 ##   "bolt"       straight or slightly arcing flight (knives, stars, spears, darts, bullets, arrows, pellets); may pierce
-##   "boomerang"  curves out and flies back to the thrower, hitting on both passes
+##   "boomerang"  curves left / right, bounces enemy to enemy (switching curve), then flies back to the thrower
 ##   "lob"        ballistic throw that bounces and goes off on a fuse, or bursts on impact (grenades, molotov, launcher shells)
 ##   "zone"       what a lob leaves behind: fire patch, smoke cloud or a caltrop trap
 ## Hits are reported to the manager (projectile_hit / explode / zone_tick), which applies damage through Elements and the
@@ -51,6 +51,31 @@ var _tick: float = 0.0
 var _uses: int = 2
 var _color: Color = Color(0.2, 0.9, 1.0)
 var _rest: bool = false
+## Boomerang (Dec 16 rework): -1 = curves left (click), +1 = curves right (hold). Set by the manager before _ready.
+var curve_side: float = -1.0
+## Per-shot overrides from the manager (bow draw): "range", "speed", "gravity", "no_loft".
+var overrides: Dictionary = {}
+## Fired from the grenade launcher (goes off on first contact). Hand throws follow each grenade's own rules.
+var launched: bool = false
+# grenade rules: fuse waits for a surface hit (frag, dynamite, incendiary) / stuck to a surface / pipe bomb beeps
+var _fuse_waits: bool = false
+var _armed: bool = false
+var _stuck: bool = false
+var _pipe_elapsed: float = 0.0
+var _beep_t: float = 0.0
+# smoke cloud: enemies hidden inside it (taken out of "blade_target" so nothing can hit them)
+var _hidden: Dictionary = {}
+# category 7 throws: straight leg length (7.1), drop-off gravity, ricochets left, falling after a pop-up hit
+var _straight_until: float = -1.0
+var _drop_g: float = 0.0
+var _ricochets: int = 0
+var _falling: bool = false
+var _leg_origin: Vector3
+var _leg_fwd: Vector3
+var _returning: bool = false
+var _bounces: int = 0
+var _bounce_hit: bool = false
+var _last_bounced: int = 0
 
 func _ready() -> void:
 	if manager != null:
@@ -58,7 +83,8 @@ func _ready() -> void:
 	if kind == "zone":
 		_build_zone()
 		return
-	direction.y = 0.0
+	if not bool(def.get("aim_3d", false)): # aimed guns keep the crosshair's pitch
+		direction.y = 0.0
 	direction = direction.normalized() if direction.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
 	_fwd = direction
 	_range = float(def.get("range", 15.0))
@@ -67,15 +93,21 @@ func _ready() -> void:
 	_spin_speed = float(def.get("spin_speed", 0.0))
 	_build_visual()
 	var speed: float = manager.call("projectile_speed_of", weapon_id) if manager != null else float(def.get("speed", 20.0))
+	_range = float(overrides.get("range", _range))
+	lob_distance = float(overrides.get("lob_distance", lob_distance)) # charged throws land where the arc preview showed
+	speed = float(overrides.get("speed", speed))
 	match kind:
 		"bolt":
-			_gravity = float(def.get("gravity", 0.0))
+			_gravity = float(overrides.get("gravity", def.get("gravity", 0.0)))
 			_vel = direction * speed
-			if _gravity > 0.0: # loft it so the arc comes back down to launch height at the aimed distance
+			if bool(overrides.get("t7", false)):
+				_setup_throw7(speed)
+			elif _gravity > 0.0 and not bool(overrides.get("no_loft", false)): # loft it so the arc comes back down to launch height at the aimed distance
 				var d := lob_distance if lob_distance > 0.0 else minf(_range, 12.0)
 				_vel.y = 0.5 * _gravity * (d / maxf(speed, 0.1))
 		"boomerang":
-			_duration = 2.0 * _range / maxf(speed, 0.1)
+			_duration = maxf(float(def.get("curve_time", 1.0)), 0.1)
+			_leg_fwd = direction
 		"lob":
 			var dist := lob_distance if lob_distance > 0.0 else _range
 			var ang := deg_to_rad(float(def.get("lob_angle", 38.0)))
@@ -84,6 +116,7 @@ func _ready() -> void:
 			_gravity = LOB_GRAVITY * pm * pm # faster projectiles keep the same arc, just flown quicker
 			_vel = (direction * cos(ang) + Vector3.UP * sin(ang)) * v * pm
 			_fuse = float(manager.call("fuse_of", weapon_id)) if manager != null else 1.6
+			_apply_grenade_rules()
 			_spin_mode = "tumble"
 			_spin_speed = 9.0
 			if not bool(def.get("impact", false)) and str(def.get("kind", "")) != "scatter":
@@ -93,7 +126,9 @@ func _ready() -> void:
 				_blink.light_energy = 0.0
 				add_child(_blink)
 	_start = global_position
+	_leg_origin = global_position
 	set_deferred("_start", global_position)
+	set_deferred("_leg_origin", global_position)
 	_orient()
 
 func _build_visual() -> void:
@@ -202,7 +237,14 @@ func _process_bolt(delta: float) -> void:
 	_travel += prev.distance_to(next)
 	_spin_step(delta)
 	_orient()
+	if _straight_until > 0.0 and _travel >= _straight_until: # 7.1: past its range it drops off
+		_gravity = _drop_g
+		_straight_until = -1.0
 	if not wall.is_empty():
+		if weapon_id == "bolas" and bool(overrides.get("t7", false)):
+			_bolas_burst(next, null)
+			if _done:
+				return
 		_stick(wall)
 	elif _travel >= _range:
 		_fade_out()
@@ -227,13 +269,25 @@ func _strike_along(a: Vector3, b: Vector3) -> void:
 		var u := clampf((c - a).dot(seg) / len2, 0.0, 1.0) if len2 > 0.000001 else 0.0
 		var closest := a + seg * u
 		var off := c - closest
-		if Vector2(off.x, off.z).length() <= HIT_RADIUS and absf(off.y) <= 1.3:
-			found.append({"t": t, "u": u})
+		var head := false
+		if bool(def.get("headshots", false)) and manager != null and manager.get("special_handler") != null:
+			var sp: Object = (manager.get("special_handler") as Node).get("specials")
+			if sp != null:
+				var hz: Vector4 = sp.call("head_zone", t)
+				var hc := Vector3(hz.x, hz.y, hz.z)
+				var hu := clampf((hc - a).dot(seg) / len2, 0.0, 1.0) if len2 > 0.000001 else 0.0
+				if (a + seg * hu).distance_to(hc) <= hz.w:
+					head = true
+					u = hu
+		if head or (Vector2(off.x, off.z).length() <= HIT_RADIUS * float(def.get("hit_radius_scale", 1.0)) and absf(off.y) <= 1.3):
+			found.append({"t": t, "u": u, "head": head})
 	if found.is_empty():
 		return
 	found.sort_custom(func(x, y): return float(x["u"]) < float(y["u"]))
 	for f in found:
 		var t: Node3D = f["t"]
+		if _done:
+			return
 		if not is_instance_valid(t):
 			continue
 		_hit_ids[t.get_instance_id()] = true
@@ -243,14 +297,20 @@ func _strike_along(a: Vector3, b: Vector3) -> void:
 			_detonate(at)
 			return
 		var flat := Vector3(_vel.x, 0.0, _vel.z)
-		if kind == "boomerang":
-			flat = (t.global_position - (thrower.global_position if is_instance_valid(thrower) else _start))
-			flat.y = 0.0
+		if kind == "boomerang" and not _returning:
+			_bounce_hit = true
+			_last_bounced = t.get_instance_id()
 		if bool(def.get("tether", false)) and is_instance_valid(thrower):
 			fx_tether(get_parent(), thrower, t, _color, 0.45)
 		fx_spark(get_parent(), at, _color, 10)
+		var hb := blast
+		if bool(f.get("head", false)):
+			hb = blast.duplicate()
+			hb["headshot"] = true
 		manager.call("projectile_hit", weapon_id, t, flat.normalized() if flat.length_squared() > 0.0001 else _fwd,
-			_travel + a.distance_to(at), thrower, blast)
+			_travel + a.distance_to(at), thrower, hb)
+		if _throw7_after_hit(t, at):
+			return
 		if _pierce <= 0:
 			global_position = at
 			_finish()
@@ -281,27 +341,37 @@ func _finish() -> void:
 
 # ---------------------------------------------------------------- boomerang
 
+## Boomerang (Dec 16): it flies one curve "leg": `range` metres out in `curve_time` seconds (about 1 s), bowing out to
+## `curve_side` (left on a click, right on a hold) by `curve_width` metres. If it strikes an enemy on its path, the leg resets
+## from there and it curves the other way, again and again while it keeps hitting enemies (no homing: only what lies on
+## its path). A leg that hits nothing, a wall, or max_bounces sends it back to the thrower, hitting what it passes.
 func _process_boomerang(delta: float) -> void:
 	var prev := global_position
-	_u += delta / maxf(_duration, 0.1)
-	if _u >= 0.5 and not _second_pass:
-		_second_pass = true
-		_hit_ids.clear() # the return leg can hit the same enemies again
-	var home := _start
-	if is_instance_valid(thrower):
-		var back := thrower.global_position + Vector3(0.0, _start.y - thrower.global_position.y, 0.0)
-		home = _start.lerp(back, smoothstep(0.45, 1.0, _u))
-	var right := Vector3(-_fwd.z, 0.0, _fwd.x)
-	var next := home + _fwd * (sin(PI * _u) * _range) + right * (sin(TAU * _u) * float(def.get("curve", 3.0)) * 0.5)
-	if _u >= 1.0:
-		_finish()
-		return
+	var next: Vector3
+	if _returning:
+		var home := _start
+		if is_instance_valid(thrower):
+			home = thrower.global_position + Vector3(0.0, _start.y - thrower.global_position.y, 0.0)
+		var to := home - prev
+		var spd := _range / maxf(_duration, 0.1) * float(def.get("return_speed_scale", 1.3))
+		if to.length() <= maxf(spd * delta, 0.7):
+			_finish()
+			return
+		next = prev + to.normalized() * spd * delta
+	else:
+		_u = minf(_u + delta / maxf(_duration, 0.1), 1.0)
+		var side := Vector3(-_leg_fwd.z, 0.0, _leg_fwd.x) * curve_side
+		next = _leg_origin + _leg_fwd * (_range * _u) + side * (sin(PI * _u) * float(def.get("curve_width", 3.0)))
 	var wall := _ray(prev, next)
 	if not wall.is_empty():
 		fx_spark(get_parent(), wall["position"], _color, 10)
-		_fade_out()
-		return
+		if _returning:
+			_fade_out()
+			return
+		next = wall["position"]
+		_start_return()
 	_vel = (next - prev) / delta
+	_bounce_hit = false
 	_strike_along(prev, next)
 	if _done:
 		return
@@ -309,6 +379,27 @@ func _process_boomerang(delta: float) -> void:
 	_travel += prev.distance_to(next)
 	_spin_step(delta)
 	_orient()
+	if _returning:
+		return
+	if _bounce_hit:
+		_bounces += 1
+		if _bounces > int(def.get("max_bounces", 12)):
+			_start_return()
+			return
+		# Reset the range from here and curve the other way, carrying on in the direction it was flying.
+		var heading := Vector3(_vel.x, 0.0, _vel.z)
+		_leg_fwd = heading.normalized() if heading.length_squared() > 0.0001 else _leg_fwd
+		_leg_origin = global_position
+		curve_side = -curve_side
+		_u = 0.0
+		_hit_ids.clear()
+		_hit_ids[_last_bounced] = true # don't re-hit the enemy it just bounced off on the very next frame
+	elif _u >= 1.0:
+		_start_return()
+
+func _start_return() -> void:
+	_returning = true
+	_hit_ids.clear() # the way back can hit enemies again (no more bounces)
 
 # ---------------------------------------------------------------- lobbed ordnance
 
@@ -330,7 +421,9 @@ func _process_lob(delta: float) -> void:
 				_detonate(global_position)
 				return
 			if scatter and n.y > 0.5:
-				_become_zone("trap", global_position)
+				_scatter_caltrops(global_position)
+				return
+			if _on_surface_hit(n):
 				return
 			_vel = _vel.bounce(n) * 0.38
 			if n.y > 0.5:
@@ -345,7 +438,13 @@ func _process_lob(delta: float) -> void:
 		if global_position.y < _start.y - 30.0:
 			queue_free()
 			return
+	if weapon_id == "incendiary_grenade" and not launched:
+		_ignite_smoke_near(global_position, 0.0)
+	if weapon_id == "pipe_bomb" and not launched:
+		_pipe_beeps(delta)
 	if scatter or bool(def.get("impact", false)):
+		return
+	if _fuse_waits and not _armed:
 		return
 	_fuse -= delta
 	if _blink != null: # the strip blinks faster as the fuse runs down
@@ -361,7 +460,16 @@ func _detonate(at: Vector3) -> void:
 	_done = true
 	var parent := get_parent() as Node3D
 	var radius: float = manager.call("radius_of", weapon_id)
+	if weapon_id == "pipe_bomb":
+		var r := _rules()
+		if r != null:
+			r.call("pipe_self_damage", thrower, at, radius)
+	if weapon_id == "incendiary_grenade":
+		_ignite_smoke_near(at, radius)
 	match str(def.get("effect", "explode")):
+		"trap":
+			_scatter_caltrops(at)
+			return
 		"explode":
 			manager.call("explode", weapon_id, parent, at, thrower)
 			fx_explosion(parent, at, radius, _color)
@@ -417,6 +525,7 @@ func _build_zone() -> void:
 			l.name = "ZoneLight"
 			add_child(l)
 		"smoke":
+			add_to_group("grenade_smoke_zone")
 			_zone_ring(_color, 0.25)
 			var smoke := _particles(int(46.0 * zone_radius), 3.2, Vector3(0.0, 0.5, 0.0), zone_radius * 0.8)
 			smoke.color_ramp = _ramp([Color(0.55, 0.75, 0.6, 0.0), Color(0.5, 0.62, 0.55, 0.55), Color(0.4, 0.46, 0.44, 0.45), Color(0.3, 0.33, 0.32, 0.0)])
@@ -425,7 +534,7 @@ func _build_zone() -> void:
 			smoke.mesh = _puff_mesh(0.9, false)
 			smoke.initial_velocity_max = 0.8
 		"trap":
-			zone_radius = float(def.get("radius", 0.7))
+			zone_radius = float(def.get("mini_radius", def.get("radius", 0.7)))
 			_uses = 2
 			var m := Models.build("caltrop", _color, _color, float(manager.call("strip_energy")))
 			m.rotation.y = randf() * TAU
@@ -435,6 +544,7 @@ func _process_zone(delta: float) -> void:
 	zone_time -= delta
 	if zone_time <= 0.0:
 		_done = true
+		_release_hidden()
 		for c in get_children():
 			if c is CPUParticles3D:
 				(c as CPUParticles3D).emitting = false
@@ -458,8 +568,9 @@ func _process_zone(delta: float) -> void:
 			_tick = float(def.get("zone_tick", 0.5))
 			manager.call("zone_tick", weapon_id, global_position, zone_radius, true)
 		"smoke":
-			_tick = 0.25
+			_tick = 0.1
 			manager.call("zone_tick", weapon_id, global_position, zone_radius, false)
+			_conceal()
 		"trap":
 			_tick = 0.1
 			var caught: Array = manager.call("zone_tick", weapon_id, global_position, zone_radius, true)
@@ -470,6 +581,277 @@ func _process_zone(delta: float) -> void:
 				if _uses <= 0:
 					_done = true
 					queue_free()
+
+# ---------------------------------------------------------------- grenade rules (WeaponSpecials "Grenade Rules")
+
+func _rules() -> Node:
+	if manager == null:
+		return null
+	var h: Variant = manager.get("special_handler")
+	return (h as Node).get("specials") as Node if h is Node and is_instance_valid(h) else null
+
+## Hand-thrown grenades: set up each one's own trigger. Launched ones keep "impact" (instant on contact).
+func _apply_grenade_rules() -> void:
+	var r := _rules()
+	if r == null or launched:
+		if launched and r != null and not bool(r.get("launcher_instant_activate")):
+			def = def.duplicate()
+			def["impact"] = false
+		return
+	match weapon_id:
+		"frag_grenade":
+			_fuse_waits = true
+			_fuse = float(r.get("frag_fuse_after_floor_hit"))
+		"dynamite":
+			_fuse_waits = true
+			_fuse = float(r.get("dynamite_fuse_after_floor_hit"))
+		"incendiary_grenade":
+			_fuse_waits = true
+			_fuse = float(r.get("incendiary_fuse_duration"))
+		"pipe_bomb":
+			var total := float(r.get("pipe_bomb_fuse_duration"))
+			_pipe_elapsed = clampf(total - float(overrides.get("fuse_left", total)), 0.0, total)
+			_fuse = maxf(total - _pipe_elapsed, 0.01)
+			_beep_t = float(r.call("pipe_beep_interval", _pipe_elapsed)) * 0.5
+		"molotov":
+			if not bool(r.get("molotov_explode_immediately")):
+				def = def.duplicate()
+				def["impact"] = false
+		"flashbang":
+			if bool(r.get("flashbang_explode_on_floor_touch")):
+				_fuse_waits = true # goes off the instant it touches the floor (see _on_surface_hit)
+
+## A hand-thrown grenade hits a surface (normal `n`). Returns true if it is finished handling this frame.
+func _on_surface_hit(n: Vector3) -> bool:
+	var r := _rules()
+	if r == null or launched:
+		return false
+	var floor := n.y > 0.5
+	match weapon_id:
+		"flashbang":
+			if floor and bool(r.get("flashbang_explode_on_floor_touch")):
+				_detonate(global_position)
+				return true
+		"frag_grenade":
+			if floor:
+				_armed = true
+		"incendiary_grenade":
+			_armed = true
+		"dynamite", "pipe_bomb":
+			_armed = true
+			var sticks := bool(r.get("dynamite_sticks_to_surface")) if weapon_id == "dynamite" else bool(r.get("pipe_bomb_sticks_to_surface"))
+			if sticks:
+				_stuck = true
+				_rest = true
+				_vel = Vector3.ZERO
+				look_at(global_position + n, Vector3.UP if absf(n.y) < 0.95 else Vector3.RIGHT) # lies flat against what it hit
+				return true
+	return false
+
+## Pipe bomb: beeps through its timer, faster after the threshold. (The timer itself is _fuse.)
+func _pipe_beeps(delta: float) -> void:
+	var r := _rules()
+	if r == null:
+		return
+	_pipe_elapsed += delta
+	_beep_t -= delta
+	if _beep_t > 0.0:
+		return
+	_beep_t = float(r.call("pipe_beep_interval", _pipe_elapsed))
+	var ap := AudioStreamPlayer3D.new()
+	ap.stream = r.call("make_beep")
+	ap.volume_db = float(r.get("pipe_bomb_beep_volume_db")) + 6.0
+	ap.unit_size = 6.0
+	add_child(ap)
+	ap.finished.connect(ap.queue_free)
+	ap.play()
+	if _blink != null:
+		_blink.light_energy = 4.0
+
+## Caltrops: the bag bursts into mini caltrops spread over the caltrops radius; each slows + hurts what steps on it.
+func _scatter_caltrops(at: Vector3) -> void:
+	_done = true
+	var r := _rules()
+	var count := int(r.get("caltrops_mini_count")) if r != null else 10
+	var spread: float = manager.call("radius_of", weapon_id)
+	var mini := def.duplicate()
+	mini["mini_radius"] = float(r.get("caltrops_mini_radius")) if r != null else 0.45
+	for i in count:
+		var z: Node3D = (get_script() as GDScript).new()
+		z.set("manager", manager)
+		z.set("weapon_id", weapon_id)
+		z.set("def", mini)
+		z.set("kind", "zone")
+		z.set("thrower", thrower)
+		z.set("zone_effect", "trap")
+		z.set("zone_time", float(def.get("zone_time", 10.0)))
+		get_parent().add_child(z)
+		var ang := TAU * (float(i) + randf_range(-0.3, 0.3)) / float(maxi(count, 1))
+		var dist := spread * sqrt(randf_range(0.04, 1.0)) # even spread over the disc
+		var p := at + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+		var floor_hit := _ray(p + Vector3(0.0, 0.8, 0.0), p - Vector3(0.0, 3.0, 0.0))
+		z.global_position = (floor_hit["position"] as Vector3) + Vector3(0.0, 0.02, 0.0) if not floor_hit.is_empty() else p
+	fx_spark(get_parent(), at + Vector3(0.0, 0.2, 0.0), _color, 18, 3.0)
+	queue_free()
+
+## Smoke cloud: enemies inside can't be targeted (out of "blade_target"); the player inside can't be hurt.
+func _conceal() -> void:
+	var r := _rules()
+	if r != null and not bool(r.get("smoke_blocks_hits")):
+		return
+	var c := global_position
+	var inside := func(n: Node3D) -> bool:
+		return Vector2(n.global_position.x - c.x, n.global_position.z - c.z).length() <= zone_radius
+	for n in get_tree().get_nodes_in_group("blade_target"):
+		var t := n as Node3D
+		if t != null and t.get("alive") != false and inside.call(t) and not t.has_meta("smoke_hidden"):
+			t.remove_from_group("blade_target")
+			t.set_meta("smoke_hidden", true)
+			_hidden[t.get_instance_id()] = t
+	for id in _hidden.keys():
+		var h: Node3D = _hidden[id]
+		if not is_instance_valid(h):
+			_hidden.erase(id)
+		elif not inside.call(h) or h.get("alive") == false:
+			_unhide(h)
+			_hidden.erase(id)
+	if is_instance_valid(thrower) and inside.call(thrower):
+		var ph: Script = load("res://scripts/player_health.gd")
+		ph.set("_invuln_until_msec", maxi(int(ph.get("_invuln_until_msec")), Time.get_ticks_msec() + 160))
+
+func _unhide(t: Node3D) -> void:
+	if is_instance_valid(t):
+		t.remove_meta("smoke_hidden")
+		if not t.is_in_group("blade_target"):
+			t.add_to_group("blade_target")
+
+func _release_hidden() -> void:
+	for id in _hidden.keys():
+		_unhide(_hidden[id])
+	_hidden.clear()
+
+## An incendiary touching a smoke cloud (point `at`, or its fire circle of `radius`) sets the cloud on fire.
+func _ignite_smoke_near(at: Vector3, radius: float) -> void:
+	var r := _rules()
+	if r == null or not bool(r.get("ignite_smoke_on_contact")):
+		return
+	for n in get_tree().get_nodes_in_group("grenade_smoke_zone"):
+		var z := n as Node3D
+		if z == null or z == self or bool(z.get("_done")):
+			continue
+		if Vector2(z.global_position.x - at.x, z.global_position.z - at.z).length() <= float(z.get("zone_radius")) + radius:
+			z.call("ignite", manager.call("get_archetype", "incendiary_grenade"))
+
+## Smoke cloud catches fire: it turns into a fire zone of the same size (incendiary damage) for the time left.
+func ignite(fire_def: Dictionary) -> void:
+	if zone_effect != "smoke" or _done:
+		return
+	_release_hidden()
+	remove_from_group("grenade_smoke_zone")
+	for ch in get_children():
+		if ch is CPUParticles3D:
+			(ch as CPUParticles3D).emitting = false
+			get_tree().create_timer(3.5).timeout.connect(ch.queue_free)
+		elif ch is MeshInstance3D:
+			ch.queue_free()
+	weapon_id = "incendiary_grenade"
+	def = fire_def
+	zone_effect = "fire"
+	zone_time = maxf(zone_time, float(fire_def.get("zone_time", 5.0)))
+	_build_zone()
+	fx_explosion(get_parent() as Node3D, global_position + Vector3(0.0, 0.6, 0.0), zone_radius * 0.6, Color(1.0, 0.5, 0.1))
+
+func _exit_tree() -> void:
+	_release_hidden()
+
+# ---------------------------------------------------------------- category 7 throwing weapons
+
+## Flight from WeaponSpecials.throw7_plan: reaches the aimed point in the tier's swing duration. 7.1 flies dead
+## straight then drops off; 7.2 / 7.3 arc back down to the floor at the aimed point.
+func _setup_throw7(_speed: float) -> void:
+	var dist := float(overrides.get("dist", 6.0))
+	var t := maxf(float(overrides.get("time", 0.65)), 0.05)
+	var g := float(overrides.get("gravity", 0.0))
+	_vel = direction * (dist / t)
+	_range = 1000.0 # it ends on the floor or a wall, not by distance
+	if bool(overrides.get("straight", false)):
+		_gravity = 0.0
+		_straight_until = dist
+		_drop_g = float(overrides.get("drop_gravity", 22.0))
+	else:
+		_gravity = g
+		_vel.y = (0.5 * g * t * t - float(overrides.get("launch_height", 1.25))) / t
+	var r := _rules()
+	if weapon_id == "tomahawk" and r != null:
+		_ricochets = int(r.get("tomahawk_ricochets"))
+
+## What a category 7 weapon does when it hits `t` at `at`. Returns true if it keeps flying (handled here).
+func _throw7_after_hit(t: Node3D, at: Vector3) -> bool:
+	if not bool(overrides.get("t7", false)):
+		return false
+	var r := _rules()
+	match weapon_id:
+		"tomahawk":
+			if _ricochets > 0 and r != null:
+				var reach := float(r.get("tomahawk_ricochet_radius_feet")) * float(r.get("feet_to_meters"))
+				var best: Node3D = null
+				var best_d := reach
+				for n in get_tree().get_nodes_in_group("blade_target"):
+					var o := n as Node3D
+					if o == null or o == t or o.get("alive") == false or _hit_ids.has(o.get_instance_id()) or not o.has_method("get_hit_center"):
+						continue
+					var dd := (o.call("get_hit_center") as Vector3).distance_to(at)
+					if dd <= best_d:
+						best_d = dd
+						best = o
+				if best != null:
+					_ricochets -= 1
+					var to := (best.call("get_hit_center") as Vector3) - at
+					var spd := maxf(Vector2(_vel.x, _vel.z).length(), 8.0)
+					_vel = to.normalized() * spd
+					_gravity = 0.0
+					_straight_until = -1.0
+					_range = _travel + to.length() + 1.5
+					global_position = at
+					return true
+		"chakram", "throwing_club":
+			if not _falling:
+				_falling = true # pop up off the hit, then hurt whatever it falls onto
+				_vel = Vector3(_vel.x, 0.0, _vel.z) * (float(r.get("chakram_bounce_forward_keep")) if r != null else 0.15)
+				_vel.y = float(r.get("chakram_bounce_up_speed")) if r != null else 5.5
+				_gravity = 14.0
+				_straight_until = -1.0
+				global_position = at
+				return true
+			if weapon_id == "throwing_club" and r != null:
+				r.call("stun", t, float(r.get("throwing_club_stun_duration")))
+			return true
+		"bolas":
+			_bolas_burst(at, t)
+			return true
+	return false
+
+## Bolas: wraps everything within the base grenade radius, bosses too, for bolas_stun_duration.
+func _bolas_burst(at: Vector3, direct: Node3D) -> void:
+	var r := _rules()
+	if r == null or _done:
+		return
+	_done = true
+	var radius := float(r.call("grenade_radius", "frag_grenade"))
+	for n in get_tree().get_nodes_in_group("blade_target"):
+		var o := n as Node3D
+		if o == null or o.get("alive") == false:
+			continue
+		if Vector2(o.global_position.x - at.x, o.global_position.z - at.z).length() > radius:
+			continue
+		if o != direct and not _hit_ids.has(o.get_instance_id()):
+			_hit_ids[o.get_instance_id()] = true
+			manager.call("projectile_hit", weapon_id, o, (o.global_position - at).normalized(), _travel, thrower, blast)
+		if is_instance_valid(o):
+			r.call("stun", o, float(r.get("bolas_stun_duration")))
+	fx_spark(get_parent(), at + Vector3(0.0, 0.3, 0.0), _color, 24, 5.0)
+	global_position = at
+	_fade_out(0.6)
 
 func _zone_ring(col: Color, alpha: float) -> void:
 	var mi := MeshInstance3D.new()

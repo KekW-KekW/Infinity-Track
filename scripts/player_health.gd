@@ -12,6 +12,7 @@ extends RefCounted
 static var max_health: float = 100.0
 static var low_health_threshold: float = 0.30
 static var invuln_seconds: float = 0.7
+static var invuln_multiplier: float = 2.0 # doubles hit i-frames (base + item bonus)
 static var is_dead: bool = false
 static var enemy_damage_multiplier: float = 1.0  # boss-car scaling of all incoming enemy / hazard damage (set by RunManager)
 
@@ -19,8 +20,9 @@ const ItemRarity := preload("res://scripts/item_rarity.gd")
 const CheatState := preload("res://scripts/cheats.gd")
 
 static var _health: float = -1.0
-static var _shield: float = -1.0
-static var _shield_last_max: float = 0.0
+## Remaining overshield per armor piece, keyed by the piece's "shield_uid" (stamped by player_inventory_ui.gd). A piece that is not
+## listed is still full. Unequipping keeps its value, so re-equipping a worn-down piece does not refill it.
+static var _piece_left: Dictionary = {}
 static var _invuln_until_msec: int = 0
 ## Dodge roll i-frames: last physics frame the roll protects. Counted in physics frames, not milliseconds, so the window is the same
 ## at any fps, and kept apart from _invuln_until_msec, which hits, lava, snow and the Mutant's slam overwrite.
@@ -60,24 +62,50 @@ static func pause_roll_iframes(paused: bool) -> void:
 static func overshield_max() -> float:
 	return clampf(ItemRarity.total("overshield"), 0.0, ItemRarity.OVERSHIELD_CAP * 5.0)
 
-## Current overshield. Equipping armor mid-car adds the new capacity; unequipping clamps it down.
+## Equipped armor pieces that carry overshield, in slot order: Array of [key, max_value].
+static func _shield_pieces() -> Array:
+	var out: Array = []
+	if not Engine.has_meta(ItemRarity.INVENTORY_META_KEY):
+		return out
+	var st: Variant = Engine.get_meta(ItemRarity.INVENTORY_META_KEY)
+	if not (st is Dictionary):
+		return out
+	var armor: Variant = (st as Dictionary).get("armor", {})
+	if not (armor is Dictionary):
+		return out
+	for s in ["head", "neck", "body", "wrist", "foot"]:
+		var piece: Variant = (armor as Dictionary).get(s, {})
+		if not (piece is Dictionary):
+			continue
+		var stats: Variant = (piece as Dictionary).get("stats", {})
+		var mx := float((stats as Dictionary).get("overshield", 0.0)) if stats is Dictionary else 0.0
+		if mx > 0.0:
+			out.append([str((piece as Dictionary).get("shield_uid", "slot_" + s)), mx])
+	return out
+
+## Current overshield: the sum of what is left on every equipped piece. Re-equipping a piece brings back only its remaining value.
 static func overshield() -> float:
-	var m := overshield_max()
-	if _shield < 0.0:
-		_shield = m
-	elif m != _shield_last_max:
-		_shield = _shield + maxf(m - _shield_last_max, 0.0)
-	_shield_last_max = m
-	_shield = clampf(_shield, 0.0, m)
-	return _shield
+	var total := 0.0
+	for pc in _shield_pieces():
+		total += clampf(float(_piece_left.get(pc[0], pc[1])), 0.0, float(pc[1]))
+	return minf(total, overshield_max())
+
+## Soaks `amount` out of the equipped pieces, slot order.
+static func _drain_shield(amount: float) -> void:
+	for pc in _shield_pieces():
+		if amount <= 0.0:
+			break
+		var left := clampf(float(_piece_left.get(pc[0], pc[1])), 0.0, float(pc[1]))
+		var take := minf(left, amount)
+		_piece_left[pc[0]] = left - take
+		amount -= take
 
 static func overshield_fraction() -> float:
 	var m := overshield_max()
 	return clampf(overshield() / m, 0.0, 1.0) if m > 0.0 else 0.0
 
 static func refill_overshield() -> void:
-	_shield_last_max = overshield_max()
-	_shield = _shield_last_max
+	_piece_left.clear()
 
 ## Optional hook (relics): Callable(amount: float) -> float, asked before a hit is applied. It returns the damage to
 ## apply, 0 cancels the hit. Unset = no change.
@@ -97,12 +125,12 @@ static func damage(amount: float) -> bool:
 	var shield := overshield()
 	if shield > 0.0:
 		var absorbed := minf(shield, amount)
-		_shield = shield - absorbed
+		_drain_shield(absorbed)
 		amount -= absorbed
 	var hp := current_health() # also initializes _health on first use
 	if amount > 0.0:
 		_health = maxf(hp - amount, 0.0)
-	_invuln_until_msec = Time.get_ticks_msec() + int((invuln_seconds + ItemRarity.total("iframes")) * 1000.0)
+	_invuln_until_msec = Time.get_ticks_msec() + int((invuln_seconds + ItemRarity.total("iframes")) * invuln_multiplier * 1000.0)
 	if _health <= 0.0:
 		is_dead = true
 	return true

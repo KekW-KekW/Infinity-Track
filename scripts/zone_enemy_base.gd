@@ -37,7 +37,7 @@ func _update_enemy(delta: float) -> void:
 	_touch_cd = maxf(_touch_cd - delta, 0.0)
 	var dir := Vector3.ZERO
 	var speed := move_speed
-	if _targetable() and _flat_to_player().length() <= chase_range:
+	if _targetable() and (aggroed or _flat_to_player().length() <= chase_range):
 		dir = _flat_to_player().normalized()
 		if lunge_period > 0.0:
 			speed *= lunge_mult if fmod(_time, lunge_period) < lunge_len else 0.6

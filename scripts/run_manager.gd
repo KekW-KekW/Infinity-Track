@@ -119,6 +119,14 @@ signal run_won
 @export var boss_luck_low_tier_penalty: float = 0.05
 @export_group("")
 
+## Base HP multiplier for every enemy, miniboss and boss (1.5 = +50% max HP; 1.0 = each car's own HP numbers). Applied once per
+## enemy as it spawns (_scale_enemy below), on top of the Boss Car Progression scaling above.
+@export var enemy_hp_multiplier: float = 1.5
+## Scripts that have `hp` + take_hit() but are not enemies (tutorial targets, deflectable spores, test dummies): never multiplied.
+@export var enemy_hp_multiplier_skip_scripts: PackedStringArray = PackedStringArray(["tutorial_target.gd", "jungle_spore.gd", "relic_test_dummy.gd", "weapon_range_dummy.gd"])
+## An `hp` at or above this is an unlimited test pool (Testing Room): enemy_hp_multiplier leaves it alone.
+const UNLIMITED_HP_POOL := 1.0e8
+
 ## Special (non-boss) enemies that also get the 25% bonus weapon roll on death; every *_boss.gd gets it too. (The Treasure
 ## Car Mimic is left out: beating it pays out as a chest, which already rolls the bonus.)
 @export var bonus_weapon_enemy_scripts: PackedStringArray = PackedStringArray(["forest_monster.gd"])
@@ -616,13 +624,27 @@ func _on_node_added(node: Node) -> void:
 		node.ready.connect(_scale_enemy.bind(node), CONNECT_ONE_SHOT) # after _ready(), when hp is final
 
 func _scale_enemy(node: Node) -> void:
-	if not run_active or enemy_stat_multiplier == 1.0 or not node.is_in_group("blade_target") or node.get("hp") == null:
+	var hp: Variant = node.get("hp")
+	if not (hp is float or hp is int):
 		return
-	node.set("hp", float(node.get("hp")) * enemy_stat_multiplier)
+	var mult := _base_hp_multiplier(node, float(hp)) # enemy_hp_multiplier: every enemy, in or out of a run
+	if run_active and node.is_in_group("blade_target"):
+		mult *= enemy_stat_multiplier # Boss Car Progression
+	if mult == 1.0:
+		return
+	node.set("hp", float(hp) * mult)
 	if node.get("max_hp") != null:
-		node.set("max_hp", float(node.get("max_hp")) * enemy_stat_multiplier)
+		node.set("max_hp", float(node.get("max_hp")) * mult)
 		if node.has_signal("hp_changed"):
 			node.emit_signal("hp_changed", node.get("hp"), node.get("max_hp"))
+
+## enemy_hp_multiplier for a real enemy; 1.0 for the non-enemy scripts in enemy_hp_multiplier_skip_scripts and for unlimited
+## test pools.
+func _base_hp_multiplier(node: Node, hp: float) -> float:
+	var scr := node.get_script() as Script
+	if hp >= UNLIMITED_HP_POOL or (scr != null and enemy_hp_multiplier_skip_scripts.has(scr.resource_path.get_file())):
+		return 1.0
+	return maxf(enemy_hp_multiplier, 0.01)
 
 func _on_boss_car_cleared(_boss: Node = null) -> void:
 	if not run_active or PlayerHealth.is_dead:

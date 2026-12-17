@@ -77,14 +77,12 @@ extends Node
 	"katana": 2.0, "rapier": 2.0, "scimitar": 2.0, "machete": 2.0, "club": 2.0,
 	"javelin": 2.0, "chakram": 2.0, "bolas": 2.0, "pilum": 2.0,
 	# Class 3
-	"shotgun": 3.0, "throwing_club": 3.0,
+	"shotgun": 3.0, "throwing_club": 3.0, "fire_axe": 3.0,
 	# Class 4
 	"zweihander": 4.0, "scythe": 4.0, "trident": 4.0, "glaive": 4.0, "morning_star": 4.0,
 	"frag_grenade": 4.0, "pipe_bomb": 4.0, "dynamite": 4.0, "flashbang": 4.0,
 	# Class 5
 	"sledgehammer": 5.0, "greatsword": 5.0, "lance": 5.0, "battleaxe": 5.0, "grenade_launcher": 5.0, "sniper_rifle": 5.0,
-	# Not in your class list yet
-	"fire_axe": -1.0,
 }
 
 @export_group("Lookup (script -> table entry)")

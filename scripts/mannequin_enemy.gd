@@ -17,6 +17,7 @@ const MixamoModel := preload("res://scripts/mixamo_model.gd")
 const MODEL := "res://animations/mixamo/Mannequin.fbx"
 const SFX_BUS := &"SFX"
 const IkeaNav := preload("res://scripts/ikea_nav.gd")
+const PlayerHealth := preload("res://scripts/player_health.gd")
 
 ## Wakes up once the player is closer than this (metres). After that it never goes back to sleep.
 var aggro_range: float = 14.0
@@ -28,6 +29,12 @@ var fov_angle: float = 110.0
 var attack_cooldown: float = 1.1
 ## Damage of one strike.
 var strike_damage: float = 14.0
+## Chance (0..1) that an attack is a two-armed GRAB instead of the single-arm strike.
+var grab_chance: float = 1.0
+## A grab lands when Space Nomad is within this many metres in front of it.
+var grab_range: float = 2.4
+## A successful grab deals this fraction of Space Nomad's total (max) HP. Armor overshield soaks it before HP.
+var grab_hp_fraction: float = 0.4
 ## Data Chips burst out on defeat (inclusive range).
 var chip_reward_min: int = 1
 var chip_reward_max: int = 3
@@ -47,6 +54,7 @@ var state: int = State.STALK
 ## True once the player came into range or struck it; never resets.
 var aggroed: bool = false
 var _struck: bool = false
+var _grabbing: bool = false
 var _stride: float = 0.0
 var _arm_r: Node3D
 var _arm_l: Node3D
@@ -476,10 +484,18 @@ func _update_enemy(delta: float) -> void:
 			if _flat_to_player().length() <= 1.9:
 				state = State.TELEGRAPH
 				_t = 0.0
+				_grabbing = randf() < grab_chance
 		State.TELEGRAPH:
 			_face(to_p, 10.0, delta)
-			_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.6, clampf(12.0 * delta, 0.0, 1.0))
-			_elbow_r.rotation.x = lerpf(_elbow_r.rotation.x, -0.2, clampf(12.0 * delta, 0.0, 1.0))
+			if _grabbing:
+				# Both arms reach out wide to seize Space Nomad.
+				_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -1.6, clampf(12.0 * delta, 0.0, 1.0))
+				_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -1.6, clampf(12.0 * delta, 0.0, 1.0))
+				_elbow_r.rotation.x = lerpf(_elbow_r.rotation.x, -0.1, clampf(12.0 * delta, 0.0, 1.0))
+				_elbow_l.rotation.x = lerpf(_elbow_l.rotation.x, -0.1, clampf(12.0 * delta, 0.0, 1.0))
+			else:
+				_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.6, clampf(12.0 * delta, 0.0, 1.0))
+				_elbow_r.rotation.x = lerpf(_elbow_r.rotation.x, -0.2, clampf(12.0 * delta, 0.0, 1.0))
 			_head_mat.emission_enabled = true
 			_head_mat.emission_energy_multiplier = 0.5 + 4.0 * absf(sin(_t * 26.0))
 			_set_visor(5.0)
@@ -489,15 +505,27 @@ func _update_enemy(delta: float) -> void:
 				_struck = false
 				_head_mat.emission_energy_multiplier = 0.0
 		State.STRIKE:
-			_arm_r.rotation.x = 0.4
+			if _grabbing:
+				_arm_r.rotation.x = -1.5
+				_arm_l.rotation.x = -1.5
+			else:
+				_arm_r.rotation.x = 0.4
 			_elbow_r.rotation.x = -0.1
 			if not _struck and _t >= 0.06:
 				_struck = true
-				var fwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
-				var now := _flat_to_player()
-				if _targetable() and now.length() <= 2.6 and (now.length() < 1.2 or now.normalized().dot(fwd) > 0.3) and _player_pos().y < 1.8:
-					contact_damage = strike_damage
-					hit_player.emit(self)
+				if _grabbing:
+					# Grab: lands only if Space Nomad is close and in front (a dodge roll's i-frames make it miss);
+					# PlayerHealth.damage() drains the armor overshield first, then HP.
+					var gfwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+					var gnow := _flat_to_player()
+					if _targetable() and gnow.length() <= grab_range and (gnow.length() < 1.2 or gnow.normalized().dot(gfwd) > 0.3) and _player_pos().y < 1.8:
+						PlayerHealth.damage(PlayerHealth.max_health * grab_hp_fraction)
+				else:
+					var fwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+					var now := _flat_to_player()
+					if _targetable() and now.length() <= 2.6 and (now.length() < 1.2 or now.normalized().dot(fwd) > 0.3) and _player_pos().y < 1.8:
+						contact_damage = strike_damage
+						hit_player.emit(self)
 			if _t >= 0.25:
 				state = State.RECOVER
 				_t = 0.0

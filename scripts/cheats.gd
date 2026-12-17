@@ -23,7 +23,7 @@ static var cheat_free_door: bool = false
 ## Get Anything: while on, the CHEATS tab shows weapon / rarity / element dropdowns and a GET button that puts that
 ## exact weapon (any shop / drop blade or any of the 46 archetype weapons) straight into the inventory.
 static var cheat_get_anything: bool = false
-## Element choices in the Get Anything element dropdown ("" = the weapon's own colours; ignored by the fixed-element blades).
+## Element choices in the Get Anything element dropdown ("" = the weapon's own colours; for BLADE it picks the blade's element).
 static var get_anything_elements: Array[String] = ["", "Fire", "Water", "Earth", "Frozen", "Poison"]
 ## Free Shop: every Shop Car / vending machine listing costs 0 Data Chips (ShopManager.price_of() asks free_shop()).
 static var cheat_free_shop: bool = false
@@ -52,6 +52,8 @@ static var speed_multiplier_value: float = 2.0
 ## TP Room: while on, the CHEATS tab shows a dropdown of every train car; picking one teleports the player into it
 ## through RunManager.teleport_to_car() (same scene change the EXIT door uses). Only works while a run is active.
 static var cheat_tp_room: bool = false
+## Get Any Relic: while on, the CHEATS tab shows a list of every relic (normal and boss) and a GET button.
+static var cheat_get_relic: bool = false
 ## Attack Hints: boss attack captions ("WINGED LUNGE // SPRINT OR ROLL OUT OF THE LANE") show only in the tutorial car
 ## unless this is on (for testing). Not a gameplay cheat: left out of any_active() / reset_cheats(). Boss cars ask
 ## CheatState.show_attack_hints() before setting an attack caption.
@@ -82,7 +84,7 @@ var _rescan_left: float = 0.0
 var _door_check_left: float = 0.0
 
 static func any_active() -> bool:
-	return cheat_godmode or cheat_one_punch_man or cheat_lucky or cheat_infinite_overcharge or cheat_free_door or cheat_free_shop or cheat_get_anything or cheat_speed or cheat_deborah_wilson or cheat_tp_room
+	return cheat_godmode or cheat_one_punch_man or cheat_lucky or cheat_infinite_overcharge or cheat_free_door or cheat_free_shop or cheat_get_anything or cheat_speed or cheat_deborah_wilson or cheat_tp_room or cheat_get_relic
 
 static func reset_cheats() -> void:
 	cheat_godmode = false
@@ -95,6 +97,7 @@ static func reset_cheats() -> void:
 	cheat_get_anything = false
 	cheat_speed = false
 	cheat_tp_room = false
+	cheat_get_relic = false
 	# cheat_deborah_wilson is deliberately not reset by a new run: it is a Main Menu-only setting.
 
 static func status_text() -> String:
@@ -119,6 +122,8 @@ static func status_text() -> String:
 		parts.append("SPEED x%.1f" % speed_multiplier_value)
 	if cheat_tp_room:
 		parts.append("TP ROOM")
+	if cheat_get_relic:
+		parts.append("GET ANY RELIC")
 	return "CHEATS: " + " + ".join(parts) if not parts.is_empty() else ""
 
 func _ready() -> void:
@@ -358,54 +363,232 @@ static func make_panel(font: Font, on_changed: Callable = Callable()) -> VBoxCon
 	))
 	box.add_child(_tp_room_section(font, on_changed))
 	box.add_child(_get_anything_section(font, on_changed))
+	box.add_child(_get_relic_section(font, on_changed))
 	var names := ["COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY"]
 	var cols := [Color(0.5, 0.5, 0.5), Color(0.0, 1.0, 0.4), Color(1.0, 0.16, 0.29), Color(0.69, 0.15, 1.0), Color(1.0, 0.84, 0.0)]
 	for i in 5:
 		lucky_sliders.add_child(_lucky_row(font, names[i], cols[i], i))
 	return box
 
-## TP ROOM: toggle + a dropdown listing every car (RunManager.car_pool plus the shop car). Picking one teleports there.
+## Cheat-only Testing Room (scenes/testing_room_1.tscn). It is NOT in RunManager.car_pool, so runs never roll it: the TP ROOM list
+## below is the only way in.
+const TESTING_ROOM_SCENE := "res://scenes/testing_room_1.tscn"
+## TP ROOM list colours. Boss rooms (RunManager.boss_car_scene + extra_boss_scenes + asylum_return_boss_scene) are listed last,
+## under a BOSS ROOMS header, in tp_boss_font_color.
+static var tp_boss_font_color: Color = Color(1.0, 0.16, 0.18)
+static var tp_testing_room_font_color: Color = Color(0.24, 0.94, 1.0)
+static var tp_car_font_color: Color = Color(0.88, 0.97, 1.0)
+## TP ROOM pick list size: height cap (pixels) before it scrolls, minimum width, row height and font size.
+static var tp_list_max_height: float = 640.0
+static var tp_list_min_width: float = 520.0
+static var tp_row_height: float = 40.0
+static var tp_row_font_size: int = 20
+## TP ROOM pick list background (fully opaque).
+static var tp_list_bg_color: Color = Color(0.03, 0.05, 0.09, 1.0)
+static var tp_list_border_color: Color = Color(0.24, 0.94, 1.0, 1.0)
+
+static func _tp_car_label(p: String) -> String:
+	return p.get_file().get_basename().trim_suffix("_1").trim_suffix("_car").replace("_", " ").to_upper() + " CAR"
+
+## TP ROOM: toggle + a pick list of every car (RunManager.car_pool plus the shop car, the cheat-only Testing Room near the top
+## and the boss rooms at the bottom in red). Picking one teleports there. A custom list (not an OptionButton) so each row can
+## have its own font colour.
 static func _tp_room_section(font: Font, on_changed: Callable) -> Control:
-	var rm: Node = (Engine.get_main_loop() as SceneTree).root.get_node_or_null("RunManager") if Engine.get_main_loop() is SceneTree else null
+	var tree := Engine.get_main_loop() as SceneTree
+	var rm: Node = tree.root.get_node_or_null("RunManager") if tree != null else null
 	var active: bool = rm != null and bool(rm.get("run_active"))
 	var section := VBoxContainer.new()
 	section.add_theme_constant_override("separation", 4)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	row.visible = cheat_tp_room
-	var paths: Array[String] = []
+	# Rows: [text, scene path ("" = reload current room, "#" = header), font colour].
+	var entries: Array = [["RELOAD CURRENT ROOM (RESET MOBS / DROPS / MIMIC)", "", tp_car_font_color]]
+	if ResourceLoader.exists(TESTING_ROOM_SCENE):
+		entries.append(["TESTING ROOM", TESTING_ROOM_SCENE, tp_testing_room_font_color])
 	if rm != null:
+		var boss_paths: Array[String] = []
+		for b in [rm.get("boss_car_scene"), rm.get("asylum_return_boss_scene")]:
+			if b != null and str(b) != "":
+				boss_paths.append(str(b))
+		var extra = rm.get("extra_boss_scenes")
+		if extra != null:
+			for b in extra:
+				if str(b) != "" and not boss_paths.has(str(b)):
+					boss_paths.append(str(b))
+		var regular: Array[String] = []
+		var bosses: Array[String] = []
 		for p in rm.get("car_pool"):
-			if ResourceLoader.exists(str(p)) and not paths.has(str(p)):
-				paths.append(str(p))
-		var sm := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("ShopManager")
+			var s := str(p)
+			if not ResourceLoader.exists(s) or regular.has(s) or bosses.has(s):
+				continue
+			if boss_paths.has(s):
+				bosses.append(s)
+			else:
+				regular.append(s)
+		for b in boss_paths: # a boss scene missing from car_pool is still listed
+			if ResourceLoader.exists(b) and not bosses.has(b):
+				bosses.append(b)
+		var sm := tree.root.get_node_or_null("ShopManager")
 		var shop := str(sm.get("shop_car_scene")) if sm != null else ""
-		if shop != "" and ResourceLoader.exists(shop) and not paths.has(shop):
-			paths.append(shop)
-	var drop := OptionButton.new()
-	drop.custom_minimum_size = Vector2(260, 30)
-	drop.add_item("SELECT A CAR..." if active else "START A RUN FIRST")
-	drop.add_item("RELOAD CURRENT ROOM (RESET MOBS / DROPS / MIMIC)")
-	for p in paths:
-		drop.add_item(p.get_file().get_basename().trim_suffix("_1").trim_suffix("_car").replace("_", " ").to_upper() + " CAR")
-	drop.disabled = not active
-	drop.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		if shop != "" and ResourceLoader.exists(shop) and not regular.has(shop) and not bosses.has(shop):
+			regular.append(shop)
+		for p in regular:
+			entries.append([_tp_car_label(p), p, tp_car_font_color])
+		if not bosses.is_empty():
+			entries.append(["BOSS ROOMS", "#", tp_boss_font_color])
+			for p in bosses:
+				entries.append([_tp_car_label(p), p, tp_boss_font_color])
+	var pick := Button.new()
+	pick.text = ("SELECT A CAR..." if active else "START A RUN FIRST") + "   v"
+	pick.custom_minimum_size = Vector2(360, tp_row_height)
+	pick.add_theme_font_size_override("font_size", tp_row_font_size)
+	pick.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	pick.disabled = not active
+	pick.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	if font != null:
-		drop.add_theme_font_override("font", font)
-	drop.item_selected.connect(func(idx: int) -> void:
-		if idx <= 0 or idx > paths.size() + 1:
-			return
-		rm.call("teleport_to_car", "" if idx == 1 else paths[idx - 2])
-		drop.select(0)
+		pick.add_theme_font_override("font", font)
+	var pop := PopupPanel.new()
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = tp_list_bg_color
+	bg.border_color = tp_list_border_color
+	bg.set_border_width_all(2)
+	bg.set_corner_radius_all(4)
+	bg.set_content_margin_all(6)
+	pop.add_theme_stylebox_override("panel", bg)
+	pop.transparent_bg = false
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 0)
+	scroll.add_child(list)
+	pop.add_child(scroll)
+	for e in entries:
+		var txt: String = e[0]
+		var path: String = e[1]
+		var col: Color = e[2]
+		if path == "#": # section header, not clickable
+			var hdr := Label.new()
+			hdr.text = "- %s -" % txt
+			hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			hdr.add_theme_color_override("font_color", col)
+			hdr.add_theme_font_size_override("font_size", tp_row_font_size - 2)
+			hdr.custom_minimum_size = Vector2(0.0, tp_row_height * 0.8)
+			hdr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			if font != null:
+				hdr.add_theme_font_override("font", font)
+			list.add_child(hdr)
+			continue
+		var b := Button.new()
+		b.flat = true
+		b.text = txt
+		b.custom_minimum_size = Vector2(0.0, tp_row_height)
+		b.add_theme_font_size_override("font_size", tp_row_font_size)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.add_theme_color_override("font_color", col)
+		b.add_theme_color_override("font_hover_color", col.lightened(0.35))
+		b.add_theme_color_override("font_pressed_color", col.darkened(0.2))
+		b.add_theme_color_override("font_focus_color", col)
+		if font != null:
+			b.add_theme_font_override("font", font)
+		b.pressed.connect(func() -> void:
+			pop.hide()
+			if rm != null:
+				rm.call("teleport_to_car", path)
+		)
+		list.add_child(b)
+	pick.pressed.connect(func() -> void:
+		var w := maxf(pick.size.x, tp_list_min_width)
+		var h := minf(list.get_combined_minimum_size().y + 4.0, tp_list_max_height)
+		scroll.custom_minimum_size = Vector2(w, h)
+		var vp := pick.get_viewport_rect().size
+		h = minf(h, vp.y - 40.0)
+		scroll.custom_minimum_size = Vector2(w, h)
+		var at := pick.get_screen_position() + Vector2(0.0, pick.size.y)
+		at.y = clampf(at.y, 10.0, maxf(vp.y - h - 24.0, 10.0)) # keep the whole list on screen
+		pop.popup(Rect2i(Vector2i(at), Vector2i(int(w) + 12, int(h) + 12)))
 	)
-	row.add_child(drop)
-	section.add_child(_toggle(font, "TP ROOM", "PICK ANY TRAIN CAR FROM A DROPDOWN AND TELEPORT INTO IT (DURING A RUN)", cheat_tp_room, func(on: bool) -> void:
+	row.add_child(pick)
+	row.add_child(pop)
+	section.add_child(_toggle(font, "TP ROOM", "PICK ANY TRAIN CAR FROM A LIST AND TELEPORT INTO IT (DURING A RUN). BOSS ROOMS IN RED AT THE BOTTOM", cheat_tp_room, func(on: bool) -> void:
 		cheat_tp_room = on
 		row.visible = on
 		if on_changed.is_valid():
 			on_changed.call()
 	))
 	section.add_child(row)
+	return section
+
+## GET ANY RELIC: toggle + a list of every relic (the 16 regular ones, then each boss's relics as "BOSS: RELIC") and a GET
+## button that hands it over through the Relics autoload (relics_live.gd grant()), the same way a drop does. Bar slot limits
+## still apply. Boss sets the game excludes (Relics.excluded_boss_sets) are left out.
+static func _get_relic_section(font: Font, on_changed: Callable) -> Control:
+	var tree := Engine.get_main_loop() as SceneTree
+	var relics: Node = tree.root.get_node_or_null("Relics") if tree != null else null
+	var defs: Script = load("res://scripts/relics_poc/relic_defs.gd")
+	var excluded: PackedStringArray = relics.get("excluded_boss_sets") if relics != null else PackedStringArray()
+	var ids: Array[String] = []
+	var drop := OptionButton.new()
+	drop.custom_minimum_size = Vector2(320, 30)
+	if defs != null:
+		for id in defs.call("all_ids"):
+			var d: Dictionary = defs.call("get_def", id)
+			var label := str(d.get("name", id)).to_upper()
+			if d.has("boss"):
+				var boss_id := str(d["boss"])
+				if excluded.has(boss_id):
+					continue
+				label = "%s: %s" % [str((defs.call("boss_def", boss_id) as Dictionary).get("name", boss_id)).to_upper(), label]
+			ids.append(str(id))
+			drop.add_item(label)
+	var section := VBoxContainer.new()
+	section.add_theme_constant_override("separation", 4)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 6)
+	body.visible = cheat_get_relic
+	var get_btn := Button.new()
+	get_btn.text = "GET"
+	get_btn.custom_minimum_size = Vector2(70, 30)
+	var msg := Label.new()
+	msg.add_theme_font_size_override("font_size", 12)
+	msg.add_theme_color_override("font_color", Color(0.72, 0.82, 0.95))
+	for c in [drop, get_btn]:
+		(c as Control).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		if font != null:
+			(c as Control).add_theme_font_override("font", font)
+	get_btn.pressed.connect(func() -> void:
+		var idx := drop.selected
+		if relics == null or idx < 0 or idx >= ids.size():
+			msg.text = "RELICS ARE NOT LOADED"
+			return
+		var rm := tree.root.get_node_or_null("RunManager")
+		if rm == null or not bool(rm.get("run_active")):
+			msg.text = "START A RUN FIRST"
+			return
+		var id := ids[idx]
+		if bool(relics.call("has_relic", id)):
+			msg.text = "ALREADY OWNED: %s" % drop.get_item_text(idx)
+		elif bool(relics.call("grant", id)):
+			msg.text = "ADDED: %s" % drop.get_item_text(idx)
+		else:
+			msg.text = "NO FREE RELIC SLOT"
+	)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.add_child(drop)
+	row.add_child(get_btn)
+	body.add_child(row)
+	body.add_child(msg)
+	section.add_child(_toggle(font, "GET ANY RELIC", "PICK ANY RELIC, NORMAL OR BOSS, AND ADD IT TO YOUR RELIC BAR (DURING A RUN)", cheat_get_relic, func(on: bool) -> void:
+		cheat_get_relic = on
+		body.visible = on
+		if on_changed.is_valid():
+			on_changed.call()
+	))
+	section.add_child(body)
 	return section
 
 ## GET ANYTHING: toggle + weapon / rarity / element dropdowns and a GET button. Builds the item the same way the drop
@@ -417,9 +600,13 @@ static func _get_anything_section(font: Font, on_changed: Callable) -> Control:
 	var weapon_drops: Script = load("res://scripts/weapon_drops.gd")
 	# Each entry: {"label", "blade": Dictionary} or {"label", "arch": id}.
 	var entries: Array[Dictionary] = []
+	# One "BLADE" entry (Dec 16): the held blade, the base weapon. The element dropdown picks which elemental blade you get
+	# (Fire = Ember, Water = Tidal, Earth = Terra, Frozen = Rime, Poison = Venom); NO ELEMENT = a plain Laser Light Blade.
+	var blade_by_element: Dictionary = {}
 	if sm != null:
 		for b in (sm.get("elemental_weapon_pool") as Array) + (sm.get("drop_only_weapon_pool") as Array):
-			entries.append({"label": "%s (%s)" % [str(b.get("name", "BLADE")).to_upper(), str(b.get("element", "")).to_upper()], "blade": b})
+			blade_by_element[str(b.get("element", ""))] = b
+		entries.append({"label": "BLADE", "blade_any": true})
 	if weapon_drops != null:
 		var mgr: Node = weapon_drops.call("manager")
 		for id in weapon_drops.call("archetype_ids"):
@@ -454,36 +641,85 @@ static func _get_anything_section(font: Font, on_changed: Callable) -> Control:
 		(c as Control).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		if font != null:
 			(c as Control).add_theme_font_override("font", font)
-	get_btn.pressed.connect(func() -> void:
-		var idx := weapon_drop.selected
-		if sm == null or idx < 0 or idx >= entries.size():
-			return
-		var scene := tree.current_scene
-		if scene == null or scene.get_node_or_null("Player") == null:
-			msg.text = "LOAD INTO THE HUB OR A CAR FIRST"
-			return
-		var e: Dictionary = entries[idx]
+	# Builds one weapon of entry `e` at the picked rarity / element (rarity raised to the weapon's lowest, e.g. chainsaw Epic+).
+	var build := func(e: Dictionary) -> Dictionary:
 		var item: Dictionary
+		var tier := rarity_drop.selected
 		if e.has("arch"):
 			item = weapon_drops.call("make_item", str(e["arch"]), get_anything_elements[element_drop.selected])
+			tier = maxi(tier, int(weapon_drops.call("min_rarity_of", str(e["arch"])))) # chainsaw / whip Epic+, kusarigama Rare+
 		else:
-			item = (e["blade"] as Dictionary).duplicate(true)
+			var picked_el := get_anything_elements[element_drop.selected]
+			var src: Dictionary = blade_by_element.get(picked_el, {})
+			if src.is_empty():
+				src = {"id": "laser_light_blade", "name": "Laser Light Blade", "element": "",
+					"description": "Superheated plasma-edge tactical blade issued on station boarding."}
+			item = src.duplicate(true)
 			item["type"] = "weapon"
 			item["id"] = "%s_%d_%d" % [item.get("id", "weapon"), Time.get_ticks_msec(), randi() % 1000]
 			item["model_path"] = "res://assets/weapons/laser_light_blade.glb"
 			item["icon_path"] = "res://assets/weapons/laser_light_blade.jpg"
-			item["category"] = "RIGHT HAND // %s" % str(item.get("element", "")).to_upper()
+			item["category"] = "RIGHT HAND // %s" % (str(item.get("element", "")).to_upper() if str(item.get("element", "")) != "" else "STARTER MELEE")
+		if not item.is_empty():
+			_roll_forced_rarity(item, tier)
+		return item
+	var ready_check := func() -> bool:
+		if sm == null:
+			return false
+		var scene := tree.current_scene
+		if scene == null or scene.get_node_or_null("Player") == null:
+			msg.text = "LOAD INTO THE HUB OR A CAR FIRST"
+			return false
+		return true
+	get_btn.pressed.connect(func() -> void:
+		var idx := weapon_drop.selected
+		if idx < 0 or idx >= entries.size() or not bool(ready_check.call()):
+			return
+		var item: Dictionary = build.call(entries[idx])
 		if item.is_empty():
 			return
-		_roll_forced_rarity(item, rarity_drop.selected)
 		if bool(sm.call("add_item_to_inventory", item)):
-			msg.text = "ADDED: %s %s" % [rarity_drop.get_item_text(rarity_drop.selected), str(item.get("name", "WEAPON")).to_upper()]
+			msg.text = "ADDED: %s %s" % [rarity_drop.get_item_text(int(item.get("rarity", 0))), str(item.get("name", "WEAPON")).to_upper()]
 		else:
 			msg.text = "INVENTORY FULL"
+	)
+	# GET EVERYTHING (red): one of every weapon in the list at the picked rarity / element, until the inventory is full.
+	# Weapons with their own rules keep them (kusarigama / harpoon / battleaxe elements, lowest rarities).
+	var all_btn := Button.new()
+	all_btn.text = "GET EVERYTHING"
+	all_btn.custom_minimum_size = Vector2(150, 30)
+	all_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if font != null:
+		all_btn.add_theme_font_override("font", font)
+	var red_box := StyleBoxFlat.new()
+	red_box.bg_color = Color(0.62, 0.04, 0.06)
+	red_box.border_color = Color(1.0, 0.3, 0.3)
+	red_box.set_border_width_all(2)
+	red_box.set_corner_radius_all(4)
+	var red_hover := red_box.duplicate() as StyleBoxFlat
+	red_hover.bg_color = Color(0.85, 0.08, 0.1)
+	all_btn.add_theme_stylebox_override("normal", red_box)
+	all_btn.add_theme_stylebox_override("hover", red_hover)
+	all_btn.add_theme_stylebox_override("pressed", red_hover)
+	all_btn.add_theme_color_override("font_color", Color(1.0, 0.92, 0.92))
+	all_btn.pressed.connect(func() -> void:
+		if not bool(ready_check.call()):
+			return
+		var added := 0
+		for e in entries:
+			var item: Dictionary = build.call(e)
+			if item.is_empty():
+				continue
+			if not bool(sm.call("add_item_to_inventory", item)):
+				msg.text = "INVENTORY FULL // ADDED %d OF %d WEAPONS" % [added, entries.size()]
+				return
+			added += 1
+		msg.text = "ADDED ALL %d WEAPONS" % added
 	)
 	row.add_child(rarity_drop)
 	row.add_child(element_drop)
 	row.add_child(get_btn)
+	row.add_child(all_btn)
 	body.add_child(weapon_drop)
 	body.add_child(row)
 	body.add_child(msg)

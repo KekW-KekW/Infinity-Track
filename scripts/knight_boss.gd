@@ -9,18 +9,20 @@ extends Node3D
 ## Dec 15 overhaul. Before every move he turns to face Space Nomad at knight_tracking_turn_rate right up to track_lock_lead
 ## (0.1 s) before the blow, then commits. Nothing is drawn on the floor (show_attack_destination_indicators = false): the tells
 ## are his stance, the armour veins charging, the charge sound and, for the backfist, a dark glint on the gauntlet.
-##   ARMED (start)        GREATSWORD OVERHEAD CLEAVE (Mixamo "Great Sword Downward Slash": narrow, long, heavy; sidestep or
-##                        roll), SHADOW-WAVE SWEEP ("Standing Melee Attack 360 Low" + a crescent of shadow racing down the lane:
-##                        jump or roll it), LUNGING STRIKE ("Great Sword Slide Attack": charges down the lane he locked on).
-##   SWORD TOSS           at weapon_toss_threshold health he hurls the greatsword ("Throw") end over end into the dais beside
-##                        the throne and fights bare-handed with the first unarmed_melee_move_count of:
+##   SWORD TOSS (start)   the moment he is up from the throne he looks down on Space Nomad and throws the greatsword away
+##                        ("Throw"): it spins out over the hall and sticks in the floor beside the dais. He comes down the
+##                        steps bare-handed and fights with the first unarmed_melee_move_count of:
 ##                        GAUNTLET HAYMAKER ("Right Hook"), KNEE RUSH ("Flying Knee Punch Combo", step-in), SPINNING BACKFIST
 ##                        ("Standing Melee Attack Backhand", wide, dark glint), GROUND-POUND TREMOR ("Mutant Jump Attack" + a
 ##                        short tremor ring), SHOULDER TACKLE ("Defender" running tackle, big shove).
-##   HALF HEALTH          knight_half_hp_cutscene(): at half_hp_throne_threshold he walks back up to the throne, sits ("Stand To
-##                        Sit"), takes up the greatsword ("Sitting Weapon Grab"), rises and opens with the SWORD DASH ("Great
-##                        Sword High Spin Attack": dashes at sword_dash_speed and ends in a spinning cut). Armed again, the
-##                        Sword Dash joins his moves. He cannot be hurt during the cutscene.
+##   HALF HEALTH          knight_half_hp_cutscene(): at half_hp_throne_threshold the camera goes to him, he raises a hand
+##                        ("Standing 1H Cast Spell 01"), the sword sinks through a violet spell circle where it stands and
+##                        rises out of a second circle at his feet; he stoops and draws it up ("Unarmed Grab Torch From
+##                        Floor") and opens with the SWORD DASH ("Great Sword High Spin Attack": dashes at sword_dash_speed,
+##                        ends in a spinning cut). He cannot be hurt during the cutscene.
+##   ARMED (after)        GREATSWORD OVERHEAD CLEAVE ("Great Sword Downward Slash": narrow, long, heavy; sidestep or roll),
+##                        SHADOW-WAVE SWEEP ("Standing Melee Attack 360 Low" + a crescent of shadow racing down the lane:
+##                        jump or roll it), LUNGING STRIKE ("Great Sword Slide Attack": charges down the locked lane), SWORD DASH.
 ## Every blow lands with hit-stop and camera shake; no move comes twice in a row; close / mid / far range have their own picks.
 ## The car owns damage numbers, the boss bar and rewards; this script only reports through its signals (last_hit_knockback says
 ## how hard the hit that just landed shoves). relics_live.gd drops relic_drop_count Black Knight totems when he dies.
@@ -113,15 +115,136 @@ var show_attack_destination_indicators: bool = false
 var auto_bind_best_available_animations: bool = true
 ## How many of the five bare-handed moves he uses (1-5, in UNARMED_MOVES order).
 var unarmed_melee_move_count: int = 5
-## Health fraction at which he throws the greatsword down and fights bare-handed.
-var weapon_toss_threshold: float = 0.75
-## Health fraction that starts the throne cutscene (knight_half_hp_cutscene).
+## How far out to the side of the dais he throws the greatsword when he gets up (metres).
+var toss_distance: float = 7.0
+## Health fraction that starts the sword-summoning cutscene (knight_half_hp_cutscene).
 var half_hp_throne_threshold: float = 0.5
 ## Seconds of each wind-up at attack_speed 1 (tracking runs until track_lock_lead before the end of it).
 var cleave_windup: float = 0.85
 var sweep_windup: float = 0.8
 var lunge_windup: float = 0.7
 var sword_dash_windup: float = 0.55
+
+# ---------------------------------------------------------------- boss_effect_telegraphs (Dec 16)
+## Elden Ring-style diegetic telegraphs (scripts/boss_effect_telegraphs.gd): heavy stone-dust tremors, dark shadow air currents, greatsword/gauntlet motion cues, charged Sword Dash opening phase 2.
+## No exact landing circles / trajectory lines; 1-2 moves get a deliberate, readable charge wind-up.
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+## Off = no exact target circles, landing bullseyes or trajectory lines (true also turns this boss's old markers back on).
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
+@export var windup_charge_duration_multiplier: float = 1.0
+## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
+@export var telegraph_timing_multipliers: Dictionary = {"CLEAVE": 1.0, "SWEEP": 1.0, "LUNGE": 1.0, "DASH": 1.0, "HOOK": 1.0, "KNEE": 1.0, "BACKFIST": 1.0, "POUND": 1.0, "TACKLE": 1.0}
+## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
+@export var charged_windup_moves: Dictionary = {"CLEAVE": 1.4, "POUND": 1.5}
+## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
+@export var ground_guard_enabled: bool = true
+## Ground-Pound: when the leap clip is sped up to fit a short hop, its jump height is cut to (1 / speed) ^ this power
+## (0 = always the clip's full height), but never below pound_leap_min_height of it. Timing and reach do not change.
+@export var pound_leap_height_power: float = 1.5
+@export_range(0.05, 1.0, 0.05) var pound_leap_min_height: float = 0.2
+## Shortest cross-fade (seconds) between any two of his animations: higher = smoother, lower = snappier.
+@export var animation_blend_min: float = 0.22
+var _fx: Node3D
+var _ground_guard: Node
+
+func _tele_k(move: String) -> float:
+	var k := float(telegraph_timing_multipliers.get(move, 1.0))
+	if charged_windup_moves.has(move):
+		k *= float(charged_windup_moves[move]) * windup_charge_duration_multiplier
+	return maxf(k, 0.05)
+
+func _make_fx(theme: String) -> void:
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup(theme, telegraph_effects_enabled, telegraph_effect_intensity, show_exact_target_markers)
+	# boss_ground_guard: no limb sinks through the floor, lifts ease in/out, blends never shorter than animation_blend_min
+	_ground_guard = preload("res://scripts/boss_ground_guard.gd").new()
+	_ground_guard.ground_guard_enabled = ground_guard_enabled
+	_ground_guard.default_blend_time = animation_blend_min
+	add_child(_ground_guard)
+## Seconds of the deliberately charged Sword Dash that opens his 50% HP phase (right after the sword-summon cutscene):
+## the blade is drawn back and fills with dark earth/shadow energy, he tracks Space Nomad until track_lock_lead, then lunges.
+@export var knight_phase2_sword_dash_charge_time: float = 2.2
+## Clip time (fraction of the push-off point) where the charged dash holds its drawn-back pose.
+@export_range(0.1, 0.95, 0.05) var knight_phase2_dash_hold_fraction: float = 0.6
+const ATK_KEYS := ["CLEAVE", "SWEEP", "LUNGE", "DASH", "HOOK", "KNEE", "BACKFIST", "POUND", "TACKLE"]
+var _opening_dash_pending: bool = false
+var _charged_dash: bool = false
+var _dash_hold_at: float = 0.0
+
+func _sword_mid() -> Vector3:
+	return Vector3(0.0, _sword_len * 0.55, 0.0)
+
+func _fist_anchor() -> Node3D:
+	return _content(_hand) if _hand != null else self
+
+## Called as each wind-up starts: stone dust, shadow currents and blade/gauntlet tension; never a floor outline.
+func _telegraph_attack(a: int) -> void:
+	if _fx == null:
+		return
+	var w := _windup
+	var f := _lock_dir
+	var sw: Node3D = _sword if _sword != null and _armed else null
+	match a:
+		Atk.CLEAVE: # CHARGED: greatsword raised, shadow pours up the blade, flagstones ahead shiver and crack
+			if sw != null:
+				_fx.charge(sw, _sword_mid(), w, "shadow", 0.9)
+			_fx.ground_tremor(global_position + f * melee_radius * 0.6, melee_radius * 0.75, w, "earth", _floor_y)
+		Atk.SWEEP: # dark air currents curl along the blade and swirl round the side it will sweep
+			if sw != null:
+				_fx.edge_glint(sw, _sword_mid(), w, "shadow", _sword_len)
+			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, melee_radius, sweep_half_angle_deg * 2.0, w, "shadow", 1.2)
+		Atk.LUNGE, Atk.DASH: # the blade's edge glints with shadow, dust is shoved down the lane he will charge
+			if _charged_dash:
+				_telegraph_charged_dash()
+				return
+			if sw != null:
+				_fx.edge_glint(sw, _sword_mid(), w, "shadow", _sword_len)
+			_fx.lane_gust(global_position, f, _move_distance(a, _flat_to_player().length()), 1.2, w, "earth")
+		Atk.HOOK: # the gauntlet knots with dark energy
+			_fx.charge(_fist_anchor(), Vector3.ZERO, w, "shadow", 0.45)
+		Atk.KNEE: # stone grit kicks up as he coils to rush
+			_fx.lane_gust(global_position, f, 6.0, 0.9, w, "earth")
+		Atk.BACKFIST: # air whips round the side the backfist will spin through
+			_fx.sweep_air(global_position, f, 1.0, melee_radius * 0.8, 160.0, w, "shadow", 1.4)
+		Atk.POUND: # CHARGED: both fists rise heavy with earth, the hall floor tremors and sheds stone dust all round him
+			_fx.charge(_fist_anchor(), Vector3.ZERO, w, "earth", 0.8)
+			_fx.ground_tremor(global_position, tremor_radius * 0.8, w, "earth", _floor_y)
+			_fx.falling_debris(global_position, tremor_radius * 0.6, 7.0, w, "earth")
+		Atk.TACKLE: # he drops his shoulder: dust boils off his feet and is driven ahead of him
+			_fx.updraft(global_position, 0.9, w, "earth")
+			_fx.lane_gust(global_position, f, _move_distance(a, _flat_to_player().length()), 1.4, w, "earth")
+
+## The phase-2 opener: a long, readable charge before the Sword Dash releases.
+func _telegraph_charged_dash() -> void:
+	var w := _windup
+	if _sword != null:
+		_fx.charge(_sword, _sword_mid(), w, "shadow", 1.4)
+		_fx.edge_glint(_sword, _sword_mid(), w, "earth", _sword_len)
+	_fx.charge(self, Vector3(0.0, 0.25, 0.0), w, "earth", 1.6) # dark earth swirls up round his boots
+	_fx.ground_tremor(global_position, 3.2, w, "earth", _floor_y)
+	_fx.lane_gust(global_position, _lock_dir, sword_dash_distance, 1.6, w, "shadow")
+
+## Charged dash pacing: the clip plays into the draw-back, holds there trembling while the charge builds, then
+## finishes the push-off at full speed so the lunge lands exactly when the wind-up ends.
+func _update_charged_dash_hold() -> void:
+	if _anim == null or not _anim.is_playing():
+		return
+	var left := _windup - _t
+	var rest := maxf(_pre - _dash_hold_at, 0.0)
+	var want := 1.0
+	if left <= rest:
+		want = clampf(rest / maxf(left, 0.05), 0.5, 2.0)
+	elif _anim.current_animation_position >= _dash_hold_at:
+		want = 0.03 # held, drawn back
+	else:
+		# slow smoothly into the hold over the last part of the draw-back
+		want = clampf((_dash_hold_at - _anim.current_animation_position) / maxf(_dash_hold_at * 0.35, 0.01), 0.08, 1.0)
+	_anim.speed_scale = lerpf(_anim.speed_scale, want, clampf(14.0 * get_process_delta_time(), 0.0, 1.0))
 var hook_windup: float = 0.55
 var knee_windup: float = 0.45
 var backfist_windup: float = 0.6
@@ -162,9 +285,9 @@ var backfist_damage: float = 0.75
 var pound_damage: float = 1.0
 var tremor_damage: float = 0.55
 var tackle_damage: float = 0.85
-## Cutscene pacing: walk speed back to the throne (m/s) and playback speed of the sit / grab / rise clips.
-var cutscene_walk_speed: float = 7.0
-var cutscene_clip_speed: float = 1.4
+## Cutscene pacing: seconds the sword takes to sink through the floor, playback speed of the stoop-and-draw clip.
+var summon_sink_time: float = 0.9
+var summon_clip_speed: float = 1.2
 var toss_clip_speed: float = 1.15
 ## Totems (relics) dropped on defeat, read by relics_live.gd _on_boss_defeated.
 var relic_drop_count: int = 1
@@ -200,16 +323,19 @@ var _role_clips: Dictionary = {}
 var _leap_from: Vector3
 var _leap_to: Vector3
 var _pace_time: float = 1.0
-## 0 = armed (first), 1 = bare-handed, 2 = armed again after the throne cutscene.
+## 0 = before the sword summon (thrown away right after he stands up), 2 = after it.
 var _phase: int = 0
 var _armed: bool = true
 var _toss_released: bool = false
 var _throne_pos: Vector3
 var _throne_rot: float = 0.0
-var _seat_approach: Vector3
-var _path: Array = []
-var _path_from: Vector3
-var _walk_len: float = 0.0
+var _toss_target: Vector3
+var _sword_ooze: MeshInstance3D
+var _circle_from: Node3D
+var _circle_to: Node3D
+var _sink_from: Transform3D
+var _rise_at: Vector3
+var _sword_glow: StandardMaterial3D
 ## Step of the throne cutscene; -1 when no cutscene is running.
 var _cut_step: int = -1
 var _glint: OmniLight3D
@@ -298,6 +424,9 @@ func _ready() -> void:
 	_floor_y = descend_to.y
 	_throne_pos = position
 	_throne_rot = rotation.y
+	if show_exact_target_markers:
+		show_attack_destination_indicators = true
+	_make_fx("earth")
 	_enter_dormant()
 	hp_changed.emit(hp, max_hp)
 
@@ -1014,7 +1143,7 @@ func _play(clip: StringName, speed: float = 1.0, blend: float = -1.0) -> void:
 	_atk_speed = speed
 	if _anim == null or not _anim.has_animation(clip):
 		return
-	_anim.play(clip, blend)
+	_anim.play(clip, blend if blend < 0.0 else maxf(blend, animation_blend_min))
 	_anim.speed_scale = speed
 
 func _clip(clip: StringName) -> Animation:
@@ -1127,7 +1256,7 @@ func _start_clip(clip: StringName, reach: float, seconds: float) -> void:
 		return
 	var s := clampf(reach / maxf(seconds, 0.05), 0.5, 1.7)
 	var from := maxf(reach - s * seconds, 0.0)
-	_anim.play(clip, 0.12)
+	_anim.play(clip, maxf(0.12, animation_blend_min))
 	_anim.seek(from, true)
 	_anim.speed_scale = s
 	_atk_speed = s
@@ -1191,20 +1320,23 @@ func _update_rising(_delta: float) -> void:
 	var u := clampf(inverse_lerp(float(tr[0]), float(tr[1]), pos), 0.0, 1.0)
 	position = _rise_from + _facing() * float(tr[2]) * _k * u
 	if pos >= _clip_len(&"rise", 2.2) - 0.05:
-		if _cut_step >= 0:
-			_finish_cutscene()
+		if _armed and _phase == 0:
+			_begin_toss() # up from the throne, he throws the greatsword away: he means to beat you bare-handed
 			return
-		state = State.DESCEND
-		_t = 0.0
-		_rise_from = position
-		_play(&"walk", 0.85, 0.3)
+		_begin_descend()
+
+func _begin_descend() -> void:
+	state = State.DESCEND
+	_t = 0.0
+	_rise_from = position
+	_play(_walk_clip(), 0.85, 0.3)
 
 ## Walks down the dais steps to its foot, then roars.
 func _update_descend(delta: float) -> void:
 	var to := descend_to - _rise_from
 	to.y = 0.0
 	var dist := to.length()
-	var speed := maxf(_walk_rate() * 0.85, 0.6)
+	var speed := maxf(_walk_rate(_walk_clip()) * 0.85, 0.6)
 	var u := clampf(_t * speed / maxf(dist, 0.01), 0.0, 1.0)
 	position = _rise_from + to * u
 	position.y = lerpf(_rise_from.y, descend_to.y, smoothstep(0.0, 1.0, u))
@@ -1282,14 +1414,8 @@ func _phase_change_due() -> bool:
 	if not alive:
 		return false
 	var f := hp / maxf(max_hp, 1.0)
-	if _phase == 0 and _armed and f <= weapon_toss_threshold:
-		_begin_toss()
-		return true
-	if _phase < 2 and f <= half_hp_throne_threshold:
-		if _armed and _phase == 0: # crossed both thresholds at once: the sword still goes to the dais first
-			_begin_toss()
-		else:
-			knight_half_hp_cutscene()
+	if _phase < 2 and not _armed and f <= half_hp_throne_threshold:
+		knight_half_hp_cutscene()
 		return true
 	return false
 
@@ -1363,14 +1489,20 @@ func _is_travel_move(a: int) -> bool:
 func _begin_attack(a: int) -> void:
 	_atk = a
 	_last_atk = a
+	if _ground_guard != null:
+		_ground_guard.set("air_scale", 1.0)
 	state = State.WINDUP
 	_t = 0.0
 	_hit_done = false
 	_locked = false
 	var to_p := _flat_to_player()
 	_lock_dir = to_p.normalized() if to_p.length_squared() > 0.01 else _facing()
-	var base: float = [cleave_windup, sweep_windup, lunge_windup, sword_dash_windup, hook_windup, knee_windup, backfist_windup, pound_windup, tackle_windup][a]
+	var base: float = [cleave_windup, sweep_windup, lunge_windup, sword_dash_windup, hook_windup, knee_windup, backfist_windup, pound_windup, tackle_windup][a] * _tele_k(ATK_KEYS[a])
 	_windup = maxf(base / _speed(), track_lock_lead + 0.12)
+	_charged_dash = a == Atk.DASH and _opening_dash_pending
+	_opening_dash_pending = false
+	if _charged_dash:
+		_windup = maxf(knight_phase2_sword_dash_charge_time * windup_charge_duration_multiplier, _windup)
 	var clip := _role_clip(a)
 	var hit := _hit_of(clip)
 	# Travelling moves crouch into the push-off during the wind-up; the move itself plays the rest of the clip up to the blow.
@@ -1379,11 +1511,16 @@ func _begin_attack(a: int) -> void:
 		var tr: Array = _clip_meta(clip, "travel", [])
 		_pre = clampf(float(tr[0]) if tr.size() == 3 else hit * 0.45, 0.0, maxf(hit - 0.08, 0.0))
 	_start_clip(clip, _pre, _windup)
+	if _charged_dash and _anim != null and _anim.has_animation(clip):
+		_dash_hold_at = _pre * knight_phase2_dash_hold_fraction
+		_anim.seek(0.0, true)
+		_anim.speed_scale = 1.0
 	_sfx("charge", -1.0, [1.0, 1.15, 0.9, 1.3, 1.4, 1.55, 1.45, 0.8, 1.2][a])
 	attack_started.emit(ATK_NAMES[a])
+	_telegraph_attack(a)
 	if a == Atk.BACKFIST:
 		_glint_t = _windup # the dark glint gathers on his gauntlet as he winds up
-	if show_attack_destination_indicators:
+	if show_attack_destination_indicators or show_exact_target_markers:
 		match a:
 			Atk.CLEAVE:
 				_show_wedge(global_position, melee_radius * 1.25, cleave_half_angle_deg)
@@ -1438,6 +1575,8 @@ func _show_lane(from: Vector3, length: float) -> void:
 
 func _update_attack(delta: float) -> void:
 	if state == State.WINDUP:
+		if _charged_dash:
+			_update_charged_dash_hold()
 		var left := _windup - _t
 		if not _locked and left > track_lock_lead:
 			_track(delta)
@@ -1489,9 +1628,12 @@ func _update_attack(delta: float) -> void:
 		if _anim == null or not _anim.is_playing() or pos >= minf(end, _hit_of(_cur_clip) + follow) or _t > 2.5:
 			state = State.RECOVER
 			_t = 0.0
+			if _ground_guard != null:
+				_ground_guard.set("air_scale", 1.0)
 			_play(_idle_clip(), 1.0, 0.3)
 
 func _begin_move() -> void:
+	_charged_dash = false
 	state = State.MOVE
 	_locked = true
 	_leap_from = position
@@ -1502,6 +1644,9 @@ func _begin_move() -> void:
 	_move_time = clampf(dist / maxf(_move_speed_of(_atk), 1.0), 0.12, 1.4)
 	if _anim != null and _anim.is_playing():
 		_anim.speed_scale = clampf((_hit_of(_cur_clip) - _anim.current_animation_position) / _move_time, 0.3, 4.0)
+		if _atk == Atk.POUND and _ground_guard != null:
+			# a short hop does not rocket to the full height of the leap the clip was made for
+			_ground_guard.set("air_scale", clampf(pow(1.0 / maxf(_anim.speed_scale, 1.0), pound_leap_height_power), pound_leap_min_height, 1.0))
 	_sfx("dash", 0.0, 1.0 if _armed else 1.3)
 	shake.emit(0.2)
 
@@ -1754,66 +1899,79 @@ func _update_glint(delta: float) -> void:
 
 # ---------------------------------------------------------------- weapon toss
 
-## He turns to the throne and hurls the greatsword over the hall; it spins end over end and buries its point in the dais beside
-## the throne, where it stands until he comes back for it. From then on he fights bare-handed.
+## Just up from the throne he looks down on Space Nomad and throws the greatsword away: it spins end over end out over the hall
+## and buries its point in the flagstones off to one side, where it stands until he calls it back. He comes down the steps
+## bare-handed and fights with his fists.
 func _begin_toss() -> void:
 	state = State.TOSS
 	_t = 0.0
-	_phase = 1
 	_toss_released = false
-	_clear_waves()
-	if _mark != null:
-		_mark.visible = false
-	_set_charge(0.0)
+	_toss_target = _pick_toss_target()
 	var clip: StringName = &"throw" if _clip(&"throw") != null else &"roar"
 	_cur_clip = clip
-	_play(clip, toss_clip_speed, 0.2)
+	_play(clip, toss_clip_speed, 0.25)
 	_sfx("charge", 0.0, 0.7)
-	attack_started.emit("GREATSWORD CAST DOWN")
 	phase_changed.emit("unarmed")
 
+## Where the sword lands: out to whichever side of the foot of the dais has more room, kept off the pews and pillars.
+func _pick_toss_target() -> Vector3:
+	var side := Vector3(cos(_throne_rot), 0.0, -sin(_throne_rot)) # his left while he faces the hall
+	var ahead := Vector3(sin(_throne_rot), 0.0, cos(_throne_rot))
+	var best := descend_to
+	var best_room := -1.0
+	for sx: float in [-1.0, 1.0]:
+		var want := descend_to + side * sx * toss_distance + ahead * 2.0
+		var p := _push_out(Vector2(want.x, want.z), 1.2)
+		var room := Vector2(p.x - descend_to.x, p.y - descend_to.z).length()
+		if room > best_room:
+			best_room = room
+			best = Vector3(p.x, _floor_y, p.y)
+	return best
+
 func _update_toss(delta: float) -> void:
-	var to_throne := _throne_pos - position
-	to_throne.y = 0.0
-	if not _toss_released:
-		_face(to_throne, delta, 6.0)
 	var release := _hit_of(_cur_clip) if _cur_clip == &"throw" else 0.9
 	var pos := _clip_pos(_cur_clip)
-	if not _toss_released and pos >= release:
-		_toss_released = true
-		_throw_sword()
-	if _toss_released and (pos >= _clip_len(_cur_clip, 2.2) - 0.1 or _t > 3.5):
-		_armed = false
-		_play(&"fist_idle", 1.0, 0.3)
-		_enter_pace()
+	if not _toss_released:
+		# He turns his shoulder to the spot and flings the blade away without a second look at it.
+		var to := _toss_target - position
+		to.y = 0.0
+		_face(to, delta, 7.0)
+		if pos >= release:
+			_toss_released = true
+			_throw_sword()
+	else:
+		_face(_flat_to_player(), delta, 3.0)
+		if pos >= _clip_len(_cur_clip, 2.2) - 0.15 or _t > 3.5:
+			_armed = false
+			_begin_descend()
 
-## The planted pose of the sword on the dais: point a hand into the stone at sword_plant, blade upright, flat to the hall.
-func _plant_xf() -> Transform3D:
-	var tip := _plant_point()
-	var grip := tip + Vector3(0.0, _sword_len, 0.0)
-	var face := Vector3(sin(_throne_rot), 0.0, cos(_throne_rot))
-	var y := Vector3.DOWN
-	var x := face.cross(y).normalized()
+## The sword standing in the floor: point a hand's breadth into the stone at `tip`, leaning a little away from `from`.
+func _stuck_xf(tip: Vector3, from: Vector3) -> Transform3D:
+	var away := tip - from
+	away.y = 0.0
+	away = away.normalized() if away.length() > 0.01 else Vector3.FORWARD
+	var y := (Vector3.DOWN + away * 0.18).normalized() # +Y of the sword runs from the grip to the point
+	var x := y.cross(Vector3.UP).normalized()
+	var grip := tip - y * _sword_len
 	return Transform3D(Basis(x, y, x.cross(y)), grip)
 
 func _throw_sword() -> void:
-	if _sword == null:
+	var par := get_parent() as Node3D
+	if _sword == null or par == null:
 		return
 	var from := _sword.global_transform
-	var par := get_parent() as Node3D
-	if par == null:
-		return
 	_sword.reparent(par, true)
 	_sword.top_level = true
 	_sword.global_transform = from
 	_sword_gripped = false
-	var to := _plant_xf()
+	var tip := _toss_target + Vector3(0.0, -0.12 * _k, 0.0)
+	var to := _stuck_xf(tip, global_position)
 	var p0 := from.origin
 	var p2 := to.origin
-	var p1 := (p0 + p2) * 0.5 + Vector3(0.0, maxf(4.0, p0.distance_to(p2) * 0.35), 0.0)
+	var p1 := (p0 + p2) * 0.5 + Vector3(0.0, maxf(3.0, p0.distance_to(p2) * 0.4), 0.0)
 	var b0 := from.basis.get_rotation_quaternion()
 	var b2 := to.basis.get_rotation_quaternion()
-	var flight := clampf(p0.distance_to(p2) / 16.0, 0.45, 1.1)
+	var flight := clampf(p0.distance_to(p2) / 15.0, 0.45, 1.0)
 	_sfx("dash", 0.0, 0.8)
 	var tw := _sword.create_tween()
 	tw.tween_method(func(u: float) -> void:
@@ -1821,113 +1979,224 @@ func _throw_sword() -> void:
 		var a := p0.lerp(p1, e)
 		var b := p1.lerp(p2, e)
 		var spin := Basis(Vector3.RIGHT, (1.0 - e) * TAU * 2.0)
-		var rot := Basis(b0.slerp(b2, e)) * spin
-		_sword.global_transform = Transform3D(rot, a.lerp(b, e)), 0.0, 1.0, flight)
-	tw.tween_callback(_sword_landed)
+		_sword.global_transform = Transform3D(Basis(b0.slerp(b2, e)) * spin, a.lerp(b, e)), 0.0, 1.0, flight)
+	tw.tween_callback(_sword_landed.bind(to))
 
-func _sword_landed() -> void:
-	_sword.global_transform = _plant_xf()
-	shake.emit(0.6)
-	_sfx("hit", 2.0, 1.4)
-	var tip := _plant_point()
-	_burst(tip + Vector3(0.0, 0.25, 0.0), true)
-	_ooze(tip + Vector3(0.0, 0.1 * _k, 0.0), 1.0, 999.0)
+func _sword_landed(xf: Transform3D) -> void:
+	_sword.global_transform = xf
+	shake.emit(0.5)
+	_sfx_alt("hit", 2.0, 1.4)
+	_burst(_toss_target + Vector3(0.0, 0.25, 0.0), true)
+	_sword_ooze = _ooze_keep(_toss_target, 0.9)
 
-# ---------------------------------------------------------------- 50% cutscene
+## A shadow pool that stays until it is freed (the one under the thrown sword).
+func _ooze_keep(at: Vector3, size: float) -> MeshInstance3D:
+	_ooze(at, size, 9999.0)
+	return get_child(get_child_count() - 1) as MeshInstance3D
 
-## knight_half_hp_cutscene: at half_hp_throne_threshold health he breaks off, strides back up the dais to his throne, sits,
-## takes up the greatsword standing beside it and rises; the moment he is up he opens with the Sword Dash. He cannot be hurt
-## from the first step of the cutscene to the end of the rise. The car letterboxes the picture while cutscene_active is on.
+# ---------------------------------------------------------------- 50% cutscene: the sword is summoned
+
+## knight_half_hp_cutscene: at half_hp_throne_threshold health he stops, raises a hand and calls the greatsword back. A violet
+## spell circle opens under the sword and it sinks through the floor; a second circle opens at his feet and the sword rises out
+## of it, hilt first; he stoops, takes it and draws it up out of the stone, and the moment it is in his hands he opens with the
+## Sword Dash. He cannot be hurt during the cutscene. The car points a camera at him and letterboxes the picture while
+## cutscene_active is on.
 func knight_half_hp_cutscene() -> void:
 	if not alive or _phase >= 2:
 		return
 	_phase = 2
 	state = State.CUTSCENE
 	cutscene_active = true
+	_charged_dash = false
+	if _fx != null:
+		_fx.stop_all()
 	_t = 0.0
+	_cut_step = 0
 	_clear_waves()
 	if _mark != null:
 		_mark.visible = false
 	_set_charge(0.0)
 	_glint_t = 0.0
-	# Walk the aisle back: across to the nave's centre line, to the foot of the dais, then up to the seat.
-	var seat_dir := Vector3(sin(_throne_rot), 0.0, cos(_throne_rot))
-	var sit_tr: Array = _clip_meta(&"sit", "travel", [0.5, 1.3, 0.44])
-	_seat_approach = _throne_pos + seat_dir * float(sit_tr[2]) * _k
-	_path = []
-	if absf(position.x - descend_to.x) > 1.0 and position.distance_to(descend_to) > 4.0:
-		_path.append(Vector3(descend_to.x, _floor_y, position.z))
-	_path.append(descend_to)
-	_path.append(_seat_approach)
-	_path_from = position
-	_cut_step = 0
-	_walk_len = 0.0
-	_play(_walk_clip(), cutscene_walk_speed / maxf(_walk_rate(_walk_clip()), 0.1), 0.25)
+	var to_p := _flat_to_player()
+	if to_p.length_squared() > 0.01:
+		rotation.y = atan2(to_p.x, to_p.z)
+	var clip: StringName = &"summon" if _clip(&"summon") != null else &"roar"
+	_play(clip, 1.0, 0.25)
 	_sfx("roar", 0.0)
-	shake.emit(0.5)
+	shake.emit(0.4)
+	# Circle under the sword where it stands in the floor.
+	var at := _sword.global_transform * Vector3(0.0, _sword_len, 0.0) if _sword != null else global_position
+	_circle_from = _spell_circle(Vector3(at.x, _floor_y, at.z), 1.6)
 	cutscene_started.emit()
 
 func _update_cutscene(delta: float) -> void:
 	match _cut_step:
-		0: # walking back along the path
-			if _path.is_empty():
+		0: # hand raised: at the top of the gesture the sword sinks through its circle
+			var clip: StringName = &"summon" if _clip(&"summon") != null else &"roar"
+			var peak := _hit_of(clip) if clip == &"summon" else 0.9
+			_armor.set_shader_parameter("charge", clampf(_t / maxf(peak, 0.1), 0.0, 1.0) * 0.8)
+			if _clip_pos(clip) >= peak:
 				_cut_step = 1
 				_t = 0.0
-				return
-			var target: Vector3 = _path[0]
-			var to := target - position
-			var flat := Vector3(to.x, 0.0, to.z)
-			var step := cutscene_walk_speed * delta
-			_face(flat, delta, 8.0)
-			if flat.length() <= step:
-				position = target
-				_path.remove_at(0)
-				_path_from = position
-			else:
-				var leg := Vector3(target.x - _path_from.x, 0.0, target.z - _path_from.z).length()
-				position += flat.normalized() * step
-				var u := 1.0 - (flat.length() - step) / maxf(leg, 0.01)
-				position.y = lerpf(_path_from.y, target.y, smoothstep(0.0, 1.0, u))
-		1: # turn round to face the hall, then sit
-			var seat_dir := Vector3(sin(_throne_rot), 0.0, cos(_throne_rot))
-			_face(seat_dir, delta, 9.0)
-			if _t >= 0.3:
-				rotation.y = _throne_rot
+				_sink_from = _sword.global_transform
+				_sfx_alt("charge", 2.0, 0.55)
+				_burst(_sink_from.origin + _sink_from.basis.y * _sword_len * 0.6, true)
+				if _sword_ooze != null and is_instance_valid(_sword_ooze):
+					_sword_ooze.queue_free()
+		1: # the sword phases down into the floor
+			var u := clampf(_t / summon_sink_time, 0.0, 1.0)
+			var e := u * u
+			_sword.global_transform = Transform3D(_sink_from.basis, _sink_from.origin + Vector3(0.0, -(_sword_len + 0.3 * _k) * e, 0.0))
+			_set_sword_glow(u)
+			if u >= 1.0:
+				_sword.visible = false
+				_close_circle(_circle_from)
+				# The second circle opens where it will come up: under his left hand as he stoops for it.
+				_rise_at = _pickup_spot()
+				_circle_to = _spell_circle(_rise_at, 1.4)
 				_cut_step = 2
 				_t = 0.0
-				_play(&"sit", cutscene_clip_speed, 0.25)
-		2: # sitting back into the throne
-			var tr: Array = _clip_meta(&"sit", "travel", [0.5, 1.3, 0.44])
-			var pos := _clip_pos(&"sit")
-			var u := clampf(inverse_lerp(float(tr[0]), float(tr[1]), pos), 0.0, 1.0)
-			position = _seat_approach.lerp(_throne_pos, u)
-			if pos >= _clip_len(&"sit", 2.2) - 0.08 or _clip(&"sit") == null and _t > 1.6:
-				position = _throne_pos
+				_play(&"pickup" if _clip(&"pickup") != null else &"idle", summon_clip_speed, 0.25)
+		2: # it rises hilt first out of the circle at his feet; he stoops and closes his hand on the grip
+			var grab := _hit_of(&"pickup") if _clip(&"pickup") != null else 0.6
+			var pos := _clip_pos(&"pickup")
+			var lead := maxf(grab - 0.15, 0.05)
+			var u := clampf(pos / lead, 0.0, 1.0)
+			var e := 1.0 - pow(1.0 - u, 2.0)
+			_sword.visible = true
+			var grip_y := lerpf(_floor_y - 0.4 * _k, _floor_y + 0.3 * _k, e)
+			var hand := _left_hand_point()
+			var xz := Vector3(_rise_at.x, 0.0, _rise_at.z).lerp(Vector3(hand.x, 0.0, hand.z), smoothstep(0.6, 1.0, u))
+			_sword.global_transform = Transform3D(_upright_basis(), Vector3(xz.x, grip_y, xz.z))
+			_set_sword_glow(1.0 - u * 0.6)
+			if pos >= grab:
 				_cut_step = 3
 				_t = 0.0
-				_play(&"grab", cutscene_clip_speed, 0.2)
-				_sfx("charge", -2.0, 0.8)
-		3: # reaching for the greatsword: it leaves the stone at the grab
-			var grab_at := _hit_of(&"grab") if _clip(&"grab") != null else 0.5
-			var pos := _clip_pos(&"grab")
-			if not _sword_gripped and pos >= grab_at:
-				_grip_sword(0.22)
-				_armed = true
-				shake.emit(0.4)
-				_burst(_hand_point(), true)
-				_sfx("hit", -2.0, 1.5)
+				shake.emit(0.5)
+				_sfx("hit", 0.0, 1.5)
+				_burst(Vector3(xz.x, _floor_y + 0.3, xz.z), true)
 				phase_changed.emit("armed")
-			if _sword_gripped and (pos >= minf(_clip_len(&"grab", 3.0) - 0.1, grab_at + 0.9) or _t > 3.0):
+		3: # he draws it up out of the stone in his left hand, then swings it into his two-handed guard
+			var hand := _left_hand_point()
+			_sword.global_transform = Transform3D(_upright_basis(), hand)
+			_set_sword_glow(maxf(0.4 - _t, 0.0))
+			var pos := _clip_pos(&"pickup")
+			if pos >= _clip_len(&"pickup", 3.0) - 0.45 or _t > 2.5:
+				_close_circle(_circle_to)
+				_set_sword_glow(0.0)
+				_grip_sword(0.3)
+				_armed = true
 				_eye_mat.albedo_color = VIOLET * 2.0
-				_begin_rise(cutscene_clip_speed)
+				_finish_cutscene()
 
-## The rise from the throne has finished: the cutscene ends and he opens straight into the Sword Dash.
+## The rise from the summon has finished: the cutscene ends and he opens straight into the Sword Dash.
 func _finish_cutscene() -> void:
 	_cut_step = -1
 	cutscene_active = false
 	cutscene_finished.emit()
 	_sfx("roar", 2.0)
+	_opening_dash_pending = true # the opener is the deliberately charged Sword Dash
 	_begin_attack(Atk.DASH)
+
+## World point of his left palm (the stooping pick-up grabs with that hand).
+func _left_hand_point() -> Vector3:
+	if _skel != null:
+		var b := MixamoModel.bone(_skel, "LeftHand")
+		if b >= 0:
+			return _skel.global_transform * _skel.get_bone_global_pose(b).origin
+	return global_position + _facing() * 0.8 + Vector3(0.0, 0.4, 0.0)
+
+## Where the sword comes up: under his left hand at the bottom of the pick-up (from the clip, measured when the set was built).
+func _pickup_spot() -> Vector3:
+	var side := Vector3(cos(rotation.y), 0.0, -sin(rotation.y)) # his left
+	var p := global_position + side * 0.32 * model_scale + _facing() * 0.2 * model_scale
+	return Vector3(p.x, _floor_y, p.z)
+
+## Blade straight down (point in the floor), flat towards whoever he faces.
+func _upright_basis() -> Basis:
+	var y := Vector3.DOWN
+	var x := _facing().cross(y).normalized()
+	return Basis(x, y, x.cross(y))
+
+## Violet glow over the sword while it phases through the floor (0 = plain steel).
+func _set_sword_glow(v: float) -> void:
+	if _sword == null:
+		return
+	if _sword_glow == null:
+		_sword_glow = StandardMaterial3D.new()
+		_sword_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_sword_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_sword_glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_sword_glow.albedo_color = Color(1.2, 0.35, 2.4, 0.0)
+	_sword_glow.albedo_color.a = clampf(v, 0.0, 1.0) * 0.75
+	for mi: MeshInstance3D in _sword.find_children("*", "MeshInstance3D", true, false):
+		mi.material_overlay = _sword_glow if v > 0.01 else null
+
+## A violet spell circle opening on the floor (rings, runes and a star drawn by spell_circle.gdshader), with its own light and
+## motes of light drifting up out of it. Returns the node so the cutscene can close it again.
+func _spell_circle(at: Vector3, radius: float) -> Node3D:
+	var host := Node3D.new()
+	host.top_level = true
+	add_child(host)
+	host.global_position = Vector3(at.x, _floor_y + 0.05, at.z)
+	var mat := ShaderMaterial.new()
+	mat.shader = load(DIR + "spell_circle.gdshader")
+	mat.set_shader_parameter("grow", 0.0)
+	mat.set_shader_parameter("seed", randf() * 10.0)
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2.0, 2.0)
+	var disc := MeshInstance3D.new()
+	disc.name = "Disc"
+	disc.mesh = pm
+	disc.material_override = mat
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	disc.scale = Vector3(radius, 1.0, radius)
+	host.add_child(disc)
+	var light := OmniLight3D.new()
+	light.name = "Light"
+	light.light_color = Color(0.7, 0.3, 1.0)
+	light.light_energy = 0.0
+	light.omni_range = radius * 3.0
+	light.position = Vector3(0.0, 0.6, 0.0)
+	host.add_child(light)
+	var motes := CPUParticles3D.new()
+	motes.name = "Motes"
+	motes.amount = 40
+	motes.lifetime = 1.4
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	motes.emission_ring_axis = Vector3.UP
+	motes.emission_ring_radius = radius * 0.85
+	motes.emission_ring_inner_radius = radius * 0.2
+	motes.emission_ring_height = 0.05
+	motes.direction = Vector3.UP
+	motes.spread = 12.0
+	motes.gravity = Vector3(0.0, 1.2, 0.0)
+	motes.initial_velocity_min = 0.4
+	motes.initial_velocity_max = 1.6
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1.6, 0.6, 2.8, 1.0))
+	ramp.set_color(1, Color(0.5, 0.1, 1.0, 0.0))
+	motes.color_ramp = ramp
+	motes.mesh = _embers.mesh.duplicate()
+	(motes.mesh as QuadMesh).size = Vector2.ONE * 0.06
+	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	host.add_child(motes)
+	var tw := host.create_tween().set_parallel(true)
+	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("grow", v), 0.0, 1.0, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(light, "light_energy", 2.2, 0.45)
+	_sfx_alt("charge", -1.0, 1.6)
+	return host
+
+func _close_circle(host: Node3D) -> void:
+	if host == null or not is_instance_valid(host):
+		return
+	var disc := host.get_node("Disc") as MeshInstance3D
+	var mat := disc.material_override as ShaderMaterial
+	(host.get_node("Motes") as CPUParticles3D).emitting = false
+	var tw := host.create_tween().set_parallel(true)
+	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("grow", v), 1.0, 0.0, 0.6).set_ease(Tween.EASE_IN)
+	tw.tween_property(host.get_node("Light"), "light_energy", 0.0, 0.6)
+	tw.chain().tween_callback(host.queue_free)
 
 # ---------------------------------------------------------------- damage
 
@@ -1954,7 +2223,9 @@ func take_hit(damage: float) -> void:
 		_die()
 		return
 	# Crossing a threshold between blows turns him straight away; mid-blow he finishes the blow first (RECOVER -> _enter_pace).
-	if state in [State.PACE, State.RECOVER]:
+	if state in [State.PACE, State.RECOVER, State.WINDUP]:
+		if state == State.WINDUP and _locked:
+			return # a blow already committed lands first
 		_phase_change_due()
 
 func _flash() -> void:
@@ -1970,6 +2241,8 @@ func _die() -> void:
 	remove_from_group("blade_target")
 	if _mark != null:
 		_mark.visible = false
+	if _fx != null:
+		_fx.stop_all()
 	_set_charge(0.0)
 	_clear_waves()
 	defeated.emit(self)
@@ -2022,7 +2295,7 @@ func _drop_sword() -> void:
 
 ## Called by the car after a player respawn so nothing is mid-swing (a cutscene in progress plays on).
 func reset_to_idle() -> void:
-	if alive and not dormant and state != State.CUTSCENE and state != State.TOSS:
+	if alive and not dormant and state != State.CUTSCENE:
 		_enter_pace()
 
 # ---------------------------------------------------------------- sound

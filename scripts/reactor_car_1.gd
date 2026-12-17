@@ -174,7 +174,7 @@ const MAGENTA := Color(2.35, 0.32, 1.85)
 @export_range(0.02, 2.0, 0.01) var techno_ceiling_tile_scale: float = 0.15
 @export_range(0.0, 6.0, 0.05) var techno_neon_emission: float = 1.0
 @export_group("Laser Light Blade")
-@export var blade_attack_cooldown: float = 0.45
+@export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
 @export var blade_reach: float = 2.4
 @export var blade_hit_delay: float = 0.14
