@@ -30,6 +30,20 @@ const BULLET_GUNS := ["pistol", "machine_gun", "shotgun", "sniper_rifle"]
 
 ## Swing clips used for melee archetypes when the car has none of its own (car_base.blade_anim_names wins).
 @export var fallback_anim_names: PackedStringArray = PackedStringArray(["sword_regular_a", "sword_regular_b"])
+## Rolling cancels any hold-to-charge (whip, kusarigama, boomerang, bow, shotgun slug, grenades, throwing weapons).
+@export var cancel_charge_on_roll: bool = true
+## Aimed weapons (bow, pistol, machine gun, shotgun, grenade launcher, sniper): crosshair the whole time one is equipped.
+## Holding right click focuses (the sniper keeps its full scope): slight zoom, tighter spread, less recoil.
+const FOCUS_WEAPONS := ["bow", "pistol", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
+@export var focus_fov_scale: float = 0.85
+@export var focus_spread_scale: float = 0.5
+@export var focus_recoil_reduction: float = 0.3
+## Headshot damage x (sniper keeps WeaponSpecials.sniper_headshot_multiplier); same head zone as the sniper.
+@export var pistol_headshot_multiplier: float = 2.0
+@export var machine_gun_headshot_multiplier: float = 1.5
+@export var shotgun_headshot_multiplier: float = 1.3
+## Grenade launcher headshot: an extra impact hit of this much damage before the grenade does its normal thing.
+@export var launcher_headshot_impact_damage: float = 0.5
 ## Hold the attack button to keep firing auto weapons (machine gun).
 @export var auto_fire_on_hold: bool = true
 ## Whip lash clip (baked Animation on Space Nomad's rig). The first file that exists is used.
@@ -122,6 +136,11 @@ func _ready() -> void:
 		mgr.call("set_archetype_value", g, "windup", 0.0)
 	mgr.call("set_archetype_value", "shotgun", "pellets", int(specials.get("shotgun_pellets")))
 	mgr.call("set_archetype_value", "sniper_rifle", "headshots", true)
+	for hs in [["pistol", pistol_headshot_multiplier], ["machine_gun", machine_gun_headshot_multiplier], ["shotgun", shotgun_headshot_multiplier]]:
+		mgr.call("set_archetype_value", hs[0], "headshots", true)
+		mgr.call("set_archetype_value", hs[0], "headshot_mult", hs[1])
+	mgr.call("set_archetype_value", "grenade_launcher", "headshots", true)
+	mgr.call("set_archetype_value", "grenade_launcher", "headshot_impact", launcher_headshot_impact_damage)
 	for t in specials.get("throw_charge_ids"):
 		mgr.call("set_archetype_value", str(t), "no_assist", true) # charged throws go where the arc shows
 	_apply_grenade_rules()
@@ -189,6 +208,8 @@ func try_attack() -> bool:
 			_next_msec = now + 600
 		return false
 	if id in CHARGE_WEAPONS or _is_throwable(id) or _is_t7(id):
+		if cancel_charge_on_roll and bool(player.get("is_rolling")):
+			return false
 		if _charge_id == "":
 			_charge_id = id
 			_charge_item_id = str(eq.get("id", ""))
@@ -343,10 +364,15 @@ func _resolve(id: String, swing: int, extra: Dictionary = {}) -> void:
 				mgr.set("next_slug_damage_scale", float(specials.get("shotgun_slug_damage_vs_spread")) * float(specials.get("shotgun_pellets")))
 				mgr.set("next_projectile_overrides", specials.call("slug_shot"))
 			else:
-				mgr.set("next_pellet_ring_deg", float(specials.get("shotgun_ring_deg")))
+				mgr.set("next_pellet_ring_deg", float(specials.get("shotgun_ring_deg")) * (focus_spread_scale if _focusing() else 1.0))
 		if extra.has("payload"):
 			mgr.set("next_launcher_payload", extra["payload"])
+		var base_spread: Variant = mgr.call("get_archetype", id).get("spread")
+		if base_spread != null and _focusing(): # focus: tighter spread for this shot only
+			mgr.call("set_archetype_value", id, "spread", float(base_spread) * focus_spread_scale)
 		mgr.call("fire", id, car, player, muzzle, dir)
+		if base_spread != null:
+			mgr.call("set_archetype_value", id, "spread", base_spread)
 		mgr.set("next_projectile_overrides", {})
 		mgr.set("next_launcher_payload", {})
 		if id in BULLET_GUNS:
@@ -359,6 +385,11 @@ func _step_charge() -> void:
 	if str(eq.get("id", "")) != _charge_item_id or not _can_act(_player()):
 		_charge_id = ""
 		specials.call("stop_shake")
+		return
+	if cancel_charge_on_roll and bool(_player().get("is_rolling")): # a roll drops any charge (user, Dec 17); click again to restart
+		_charge_id = ""
+		specials.call("stop_shake")
+		_flash("CHARGE CANCELLED")
 		return
 	var held := float(Time.get_ticks_msec() - _charge_start) / 1000.0
 	if _charge_id == "pipe_bomb" and _step_pipe_in_hand(held):
@@ -379,7 +410,8 @@ func _step_charge() -> void:
 			_use_round(eq)
 		return
 	if _is_throwable(id):
-		_attack(id, {"throw": held})
+		if _attack(id, {"throw": held}):
+			_use_throwable(eq) # every grenade / caltrops thrown uses one piece of the stack; the last one leaves the inventory
 		return
 	if _is_t7(id):
 		if _attack(id, {"t7": held}):
@@ -583,6 +615,8 @@ func _kick(id: String) -> void:
 	if _recoil_left <= 0.0:
 		_burst = 0
 	var r: Vector2 = specials.call("recoil_of", id, _burst)
+	if _focusing():
+		r *= 1.0 - focus_recoil_reduction
 	_burst += 1
 	var room := deg_to_rad(float(specials.get("recoil_max_climb_deg"))) - _recoil_left
 	var up := clampf(deg_to_rad(r.y), 0.0, maxf(room, 0.0))
@@ -660,6 +694,10 @@ func _step_reload(delta: float) -> void:
 	specials.call("patch_item", _player(), _reload_item, "reserve", int(g["reserve"]) - take, false)
 	specials.call("patch_item", _player(), _reload_item, "mag", int(g["mag"]) + take)
 
+## Right click held with an aimed weapon (the focus / sniper scope).
+func _focusing() -> bool:
+	return _scope_k > 0.5 and str(equipped_archetype().get("archetype", "")) in FOCUS_WEAPONS
+
 ## Sniper scope: hold right click (mouse-look scheme) to zoom the camera in; aim sensitivity follows the zoom.
 func _step_scope(delta: float) -> void:
 	var player := _player()
@@ -667,15 +705,16 @@ func _step_scope(delta: float) -> void:
 	if player == null or cam == null:
 		return
 	var click_scheme := Engine.has_meta("infinity_train_control_scheme") and str(Engine.get_meta("infinity_train_control_scheme")) == "click"
-	var want := not click_scheme and str(equipped_archetype().get("archetype", "")) == "sniper_rifle" \
+	var want := not click_scheme and str(equipped_archetype().get("archetype", "")) in FOCUS_WEAPONS \
 		and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _can_act(player)
+	var sniper := str(equipped_archetype().get("archetype", "")) == "sniper_rifle"
 	if want and _scope_k <= 0.0:
 		_scope_base_fov = cam.fov
 		_scope_base_sens = float(player.get("mouse_sensitivity")) if player.get("mouse_sensitivity") != null else -1.0
 	if _scope_k <= 0.0 and not want:
 		return
 	_scope_k = move_toward(_scope_k, 1.0 if want else 0.0, delta * float(specials.get("sniper_zoom_speed")) * 0.25)
-	var fov := lerpf(_scope_base_fov, float(specials.get("sniper_zoom_fov")), ease(_scope_k, -1.8))
+	var fov := lerpf(_scope_base_fov, float(specials.get("sniper_zoom_fov")) if sniper else _scope_base_fov * focus_fov_scale, ease(_scope_k, -1.8))
 	cam.fov = fov
 	if _scope_base_sens > 0.0:
 		player.set("mouse_sensitivity", _scope_base_sens * (fov / _scope_base_fov if bool(specials.get("sniper_scaled_sensitivity")) else 1.0))
@@ -720,6 +759,9 @@ func _step_pipe_in_hand(held: float) -> bool:
 	var at := player.global_position + Vector3(0.0, 1.0, 0.0)
 	var radius := float(mgr.call("radius_of", "pipe_bomb"))
 	mgr.call("explode", "pipe_bomb", car, at, player)
+	var held_eq := equipped_archetype()
+	if str(held_eq.get("archetype", "")) == "pipe_bomb":
+		_use_throwable(held_eq) # it went off in your hand: that piece is gone too
 	Fx.fx_explosion(car as Node3D, at, radius, mgr.call("strip_color", "pipe_bomb", 0))
 	specials.call("pipe_self_damage", player, at, radius)
 	_flash("PIPE BOMB WENT OFF IN YOUR HAND")
@@ -925,7 +967,7 @@ func _step_crosshair() -> void:
 	var player := _player()
 	var id := str(equipped_archetype().get("archetype", ""))
 	var d: Dictionary = mgr.call("get_archetype", id) if id != "" and bool(mgr.call("has_weapon", id)) else {}
-	var show := bool(specials.get("show_crosshair")) and bool(d.get("aimed", false)) and player != null and _can_act(player)
+	var show := bool(specials.get("show_crosshair")) and (bool(d.get("aimed", false)) or id in FOCUS_WEAPONS) and player != null and _can_act(player)
 	_crosshair.visible = show
 	if not show:
 		return
@@ -933,8 +975,8 @@ func _step_crosshair() -> void:
 	var shot: Dictionary = specials.call("bow_shot", held)
 	var cam := get_viewport().get_camera_3d()
 	var at := _aim_screen_point()
-	if id in BULLET_GUNS:
-		_crosshair.set("scope_k", _scope_k)
+	if id in BULLET_GUNS or id == "grenade_launcher":
+		_crosshair.set("scope_k", _scope_k if id == "sniper_rifle" else 0.0) # only the sniper gets the scope overlay
 		_crosshair.call("place", at, 0.0)
 		return
 	if cam != null and bool(specials.get("crosshair_follows_range")):
@@ -987,7 +1029,12 @@ func _flash(text: String) -> void:
 	car.set("hit_tween", nt)
 
 ## The car's HIT marker, as its own slash shows it.
-func _on_weapon_hit(_id: String, _target: Node3D, damage: float, info: Dictionary) -> void:
+func _on_weapon_hit(id: String, target: Node3D, damage: float, info: Dictionary) -> void:
+	# Bleed-status weapons build bleed on every hit (battleaxe / kusarigama / harpoon do it in their own code paths).
+	if damage > 0.0 and id != "battleaxe" and id != "kusarigama" and id != "harpoon":
+		var beq := equipped_archetype()
+		if str(beq.get("status", "")) == "bleed" and str(beq.get("archetype", "")) == id:
+			specials.call("weapon_bleed_hit", target, id, int(beq.get("rarity", 0)))
 	var hit_label := car.get("hit_label") as Label if car != null else null
 	if _hit_frame == Engine.get_process_frames() or hit_label == null:
 		return

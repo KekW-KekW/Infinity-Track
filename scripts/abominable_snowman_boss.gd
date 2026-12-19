@@ -98,7 +98,7 @@ const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 ## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
 @export var windup_charge_duration_multiplier: float = 1.0
 ## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
-@export var telegraph_timing_multipliers: Dictionary = {"FROST SLAM": 1.0, "ICE BOULDERS": 1.0, "HOWLING CHARGE": 1.0, "CLAW SWIPE": 1.0}
+@export var telegraph_timing_multipliers: Dictionary = {"FROST SLAM": 1.0, "ICE BOULDERS": 1.08, "HOWLING CHARGE": 1.0, "CLAW SWIPE": 0.86}
 ## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
 @export var charged_windup_moves: Dictionary = {"FROST SLAM": 1.35, "HOWLING CHARGE": 1.25}
 ## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
@@ -124,35 +124,62 @@ func _make_fx(theme: String) -> void:
 	_ground_guard.default_blend_time = animation_blend_min
 	add_child(_ground_guard)
 
+var _pose_pitch: float = 0.0
+var _pose_yaw: float = 0.0
+var _pose_roll: float = 0.0
+var _pose_dip: float = 0.0
+var _swipe_dir: float = 1.0
+
+func _set_yeti_tint(col: Color) -> void:
+	if _glow != null:
+		_glow.light_color = col
+
+func _reset_windup_pose() -> void:
+	_pose_pitch = 0.0
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = 0.0
+
 func _howl_time() -> float:
 	return howl_time * _tele_k("HOWLING CHARGE")
 
-## Called as each attack winds up: snow, wind and frost on his arms; no rings or lanes on the deck.
+## Called as each attack winds up: distinct frost color, body/claw cue and sound per move; no rings or lanes on the deck.
 func _telegraph_attack(a: String) -> void:
 	if _fx == null:
 		return
 	var k := _k()
 	var f := _forward()
 	match a:
-		"FROST SLAM": # CHARGED: frost rimes both arms as they rise, snow on the deck ahead cracks and lifts
+		"FROST SLAM": # CHARGED: deep glacial ice-violet body pulse + overhead fist charge + sub-bass rumble
 			var w := slam_windup * _tele_k(a) / _speed()
-			_fx.charge(self, Vector3(0.0, 1.9 * k, 0.3 * k), w, "frost", 1.1 * k)
-			var at := global_position + f * 0.55 * k
-			_fx.ground_tremor(at, slam_radius * 1.3, w, "frost", global_position.y)
-		"HOWLING CHARGE": # CHARGED: the howl whips snow up round him and a gust tears down the deck ahead
+			_set_yeti_tint(_fx.theme_light("ice_violet"))
+			_fx.charge(self, Vector3(0.0, 1.9 * k, 0.3 * k), w, "ice_violet", 1.15 * k)
+			_fx.body_aura_pulse(self, 1.15 * k, w, "ice_violet", 4)
+			_fx.windup_sfx(global_position, "sub_rumble", 0.78, -2.0)
+		"HOWLING CHARGE": # CHARGED: roaring blizzard-white jaw vortex + deck gale + cavernous bellow inhale
 			var w2 := _howl_time() / _speed()
-			_fx.updraft(global_position, 1.4 * k, w2, "frost")
-			_fx.lane_gust(global_position, f, 16.0, 1.6 * k, w2, "frost")
-		"CLAW SWIPE": # frost-rimed claws drawn back; snow swirls round the side they'll rake
+			_set_yeti_tint(_fx.theme_light("blizzard"))
+			_fx.vortex_pull(self, Vector3(0.0, 1.45 * k, 0.35 * k), w2, "blizzard", 2.6 * k)
+			_fx.lane_gust(global_position, f, 16.0, 1.6 * k, w2, "blizzard")
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.76, -2.0)
+		"CLAW SWIPE": # arctic sea-teal claw sparks + lateral snow gale + feral predator snarl
 			var w3 := swipe_windup * _tele_k(a) / _speed()
-			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, swipe_reach, swipe_half_angle * 2.0, w3, "frost", 1.2 * k)
+			_swipe_dir = 1.0 if randf() < 0.5 else -1.0
+			_set_yeti_tint(_fx.theme_light("sea"))
+			_fx.limb_arc_sparks(self, Vector3(0.45 * _swipe_dir * k, 1.2 * k, 0.1 * k), Vector3(0.7 * _swipe_dir, 0.4, -0.4), w3, "sea", 1.1 * k)
+			_fx.sweep_air(global_position, f, _swipe_dir, swipe_reach, swipe_half_angle * 2.0, w3, "sea", 1.2 * k)
+			_fx.windup_sfx(global_position, "feral_snarl", 1.12, -2.5)
 
-## Each boulder: snow is scooped and packed, ice dust swirls round his hands.
+## Each boulder: electric plasma-cyan crystal halo between his scooping hands + crystalline chime.
 func _telegraph_throw(windup: float) -> void:
 	if _fx == null:
 		return
-	_fx.charge(self, Vector3(0.0, 1.3 * _k(), 0.45 * _k()), windup / _speed(), "frost", 0.8 * _k())
-	_fx.updraft(global_position + _forward() * 0.6 * _k(), 0.7 * _k(), minf(windup / _speed(), 0.9), "frost")
+	var k := _k()
+	var dur := windup / _speed()
+	_set_yeti_tint(_fx.theme_light("plasma_cyan"))
+	_fx.halo_flare(self, Vector3(0.0, 1.25 * k, 0.45 * k), dur, "plasma_cyan", 1.05 * k, 9.5)
+	_fx.updraft(global_position + _forward() * 0.6 * k, 0.75 * k, minf(dur, 0.9), "plasma_cyan")
+	_fx.windup_sfx(global_position, "frost_chime", 0.95 if _throws_left >= maxi(boulder_count, 1) - 1 else 1.18, -2.5)
 ## Seconds he waits between attacks, and stands after one.
 var attack_pause: float = 1.1
 var recover_time: float = 0.6
@@ -509,7 +536,13 @@ func _process(delta: float) -> void:
 	_update_boulders(delta)
 	_frost = lerpf(_frost, _frost_to, clampf(6.0 * delta, 0.0, 1.0))
 	_mesh.set_instance_shader_parameter("frost", _frost)
-	_glow.light_energy = 0.5 * _frost
+	_glow.light_energy = 1.4 * _frost
+	if _rig != null:
+		var pk := clampf(delta * 9.5, 0.0, 1.0)
+		_rig.rotation.x = lerpf(_rig.rotation.x, _pose_pitch, pk)
+		_rig.rotation.y = lerpf(_rig.rotation.y, _pose_yaw, pk)
+		_rig.rotation.z = lerpf(_rig.rotation.z, _pose_roll, pk)
+		_rig.position.y = lerpf(_rig.position.y, -_pose_dip, pk)
 	_breath.global_position = _bone_pos(_head) + _forward() * 0.2 * _k()
 	for k in _fist_frost.size():
 		_fist_frost[k].global_position = _bone_pos(_hand_l if k == 0 else _hand_r)
@@ -642,9 +675,6 @@ func _start_attack(a: String) -> void:
 		"FROST SLAM":
 			_enter(State.SLAM)
 			_begin_blow("slam", SLAM_HIT, slam_windup * _tele_k(a))
-			_say("growl", 0.0)
-			if show_attack_destination_indicators:
-				_show_circle(position + _forward() * 0.55 * _k(), slam_radius, 180.0)
 		"ICE BOULDERS":
 			_throws_left = maxi(boulder_count, 1)
 			_enter(State.BOULDERS)
@@ -655,20 +685,17 @@ func _start_attack(a: String) -> void:
 			_wind_speed = clampf((HOWL_TO - 0.3) / maxf(_howl_time() / _speed(), 0.3), 0.4, 3.0)
 			_say("howl", 4.0)
 			_charge_dir = _forward()
-			if show_attack_destination_indicators:
-				_aim_charge()
 		"CLAW SWIPE":
 			_enter(State.SWIPE)
 			_begin_blow("swipe", SWIPE_HIT, swipe_windup * _tele_k(a))
-			_say("growl", 0.0)
 			_fists_frost(true)
-			if show_attack_destination_indicators:
-				_show_circle(position, swipe_reach, swipe_half_angle)
 	_telegraph_attack(a)
 	attack_started.emit(a)
 
 func _recover() -> void:
 	_mark.visible = false
+	_reset_windup_pose()
+	_set_yeti_tint(Color(0.45, 0.85, 1.0))
 	_breath.emitting = false
 	_fists_frost(false)
 	_frost_to = 0.0
@@ -684,7 +711,7 @@ func _show_circle(at: Vector3, radius: float, half_deg: float) -> void:
 	_mark.global_rotation = Vector3(0.0, rotation.y, 0.0)
 	_mark.scale = Vector3(radius, 1.0, radius)
 	_mark.global_position = Vector3(at.x, 0.07, at.z)
-	_mark.visible = true
+	_mark.visible = false
 
 func _fill(v: float) -> void:
 	_mark_mat.set_shader_parameter("fill", clampf(v, 0.0, 1.0))
@@ -707,17 +734,18 @@ func _update_slam(delta: float) -> void:
 			_recover()
 		return
 	var left := _windup_tick(delta)
-	# Tell: frost smokes off the fists as they rise, his fur frosts over, a low growl.
+	var us := clampf(t / maxf(SLAM_TOP, 0.01), 0.0, 1.0) if t < SLAM_HIT else 0.0
+	_pose_pitch = -0.22 * us
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = -0.04 * us
+	# Tell: frost smokes off the fists as they rise, his fur frosts over.
 	if t > SLAM_TOP * 0.45 and not _fist_frost[0].emitting:
 		_fists_frost(true)
-	if show_attack_destination_indicators:
-		var at := position + _forward() * 0.55 * _k()
-		_mark.global_rotation = Vector3(0.0, rotation.y, 0.0)
-		_mark.global_position = Vector3(at.x, 0.07, at.z)
-		_fill(1.0 - left / maxf(slam_windup / _speed(), 0.01))
 	if t >= SLAM_HIT:
 		_hit_done = true
 		_mark.visible = false
+		_reset_windup_pose()
 		_fists_frost(false)
 		_anim.speed_scale = 1.0
 		var at := _fists_on_deck()
@@ -780,7 +808,6 @@ func _next_throw(first: bool) -> void:
 	var tw := throw_windup * _tele_k("ICE BOULDERS") * (1.0 if first else 0.75)
 	_begin_blow("throw", THROW_AT, tw, 0.0 if first else THROW_AGAIN_FROM)
 	_telegraph_throw(tw)
-	_say("growl", -2.0)
 	_throw_goal = _aim_goal()
 	_held = MeshInstance3D.new()
 	_held.mesh = _rock_mesh()
@@ -815,6 +842,10 @@ func _update_throw(delta: float) -> void:
 	# The boulder packs together in his hands as he scoops the deck, rides up with them, then sits in the throwing hand.
 	var grow := clampf(inverse_lerp(THROW_SCOOP - 0.35, THROW_SCOOP + 0.4, t), 0.01, 1.0)
 	var one_hand := smoothstep(THROW_LIFT - 0.1, THROW_LIFT + 0.3, t)
+	_pose_pitch = lerpf(0.24 * grow, -0.16, one_hand)
+	_pose_yaw = -0.32 * one_hand
+	_pose_roll = 0.10 * one_hand
+	_pose_dip = 0.22 * (1.0 - one_hand) * grow
 	var mid := (_bone_pos(_hand_l) + _bone_pos(_hand_r)) * 0.5
 	var hold := mid.lerp(_bone_pos(_hand_r), one_hand)
 	_held.scale = Vector3.ONE * grow
@@ -824,6 +855,7 @@ func _update_throw(delta: float) -> void:
 		_frost_to = 1.0
 	if t >= THROW_AT:
 		_hit_done = true
+		_reset_windup_pose()
 		_anim.speed_scale = 1.0
 		_throw()
 
@@ -833,14 +865,6 @@ func _throw() -> void:
 	var goal := _throw_goal
 	var ring: MeshInstance3D = null
 	var mat: ShaderMaterial = null
-	if show_attack_destination_indicators:
-		mat = _mark_mat.duplicate() as ShaderMaterial
-		mat.set_shader_parameter("shape", 0)
-		mat.set_shader_parameter("half_angle", 4.0)
-		mat.set_shader_parameter("fill", 0.0)
-		ring = _flat_mesh(_mark.mesh, mat)
-		ring.global_position = goal + Vector3(0.0, 0.08, 0.0)
-		ring.scale = Vector3(boulder_blast, 1.0, boulder_blast)
 	# A trail of snow streams off the boulder in flight.
 	var trail := _particles(40, 0.6, Color(0.92, 0.97, 1.0, 0.5), 0.5, false)
 	trail.initial_velocity_max = 0.6
@@ -929,37 +953,32 @@ func _aim_charge() -> void:
 		if not bounds.has_point(Vector2(p.x, p.z)):
 			break
 		_charge_left += 0.25
-	if not show_attack_destination_indicators:
-		return
-	var length := _charge_left + charge_half_width
-	var mid := position + _charge_dir * length * 0.5
-	_mark_mat.set_shader_parameter("shape", 1)
-	_mark_mat.set_shader_parameter("lane_length", length)
-	_mark.global_rotation = Vector3(0.0, atan2(_charge_dir.x, _charge_dir.z), 0.0)
-	_mark.scale = Vector3(charge_half_width, 1.0, length * 0.5)
-	_mark.global_position = Vector3(mid.x, 0.07, mid.z)
-	_mark.visible = true
+	_mark.visible = false
 
 func _update_howl(delta: float) -> void:
 	_anim.speed_scale = _wind_speed
 	var t := _clip_t()
-	var left := _howl_time() / _speed() - _t
-	# Tell: he hunches and screams, breath steaming out, frost on his fur, the car shaking with it.
+	var total_h := maxf(_howl_time() / _speed(), 0.01)
+	var left := total_h - _t
+	var uh := clampf(_t / total_h, 0.0, 1.0)
+	_pose_pitch = lerpf(-0.24, 0.26, smoothstep(0.45, 1.0, uh))
+	_pose_yaw = 0.0
+	_pose_roll = 0.06 * sin(_t * 22.0) * uh
+	_pose_dip = lerpf(-0.04, 0.20, smoothstep(0.45, 1.0, uh))
+	# Tell: he throws his chest open and screams, then drops his head to charge.
 	if t >= HOWL_FROM and t <= HOWL_TO + 0.2:
 		if not _breath.emitting:
 			_breath.emitting = true
 		shake.emit(0.25)
 	if not _locked and left > track_lock_lead:
 		_track(delta, 1.2)
-		if show_attack_destination_indicators:
-			_aim_charge()
-			_fill(1.0 - left / maxf(_howl_time() / _speed(), 0.01))
 	elif not _locked:
 		_locked = true
 		_aim_charge()
 	if left <= 0.0:
 		_breath.emitting = false
 		_mark.visible = false
+		_reset_windup_pose()
 		_hit_done = false
 		rotation.y = atan2(_charge_dir.x, _charge_dir.z)
 		_enter(State.CHARGE)
@@ -993,13 +1012,15 @@ func _update_swipe(delta: float) -> void:
 			_recover()
 		return
 	var left := _windup_tick(delta)
-	if show_attack_destination_indicators:
-		_mark.global_rotation = Vector3(0.0, rotation.y, 0.0)
-		_mark.global_position = Vector3(position.x, 0.07, position.z)
-		_fill(1.0 - left / maxf(swipe_windup / _speed(), 0.01))
+	var usw := clampf(1.0 - left / maxf(swipe_windup * _tele_k("CLAW SWIPE") / _speed(), 0.01), 0.0, 1.0)
+	_pose_pitch = 0.08 * usw
+	_pose_yaw = 0.38 * _swipe_dir * usw
+	_pose_roll = -0.14 * _swipe_dir * usw
+	_pose_dip = 0.12 * usw
 	if t >= SWIPE_HIT:
 		_hit_done = true
 		_mark.visible = false
+		_reset_windup_pose()
 		_fists_frost(false)
 		_anim.speed_scale = 1.0
 		_impact("whoosh")

@@ -352,7 +352,7 @@ func _roll_weapon_of_tier(tier: int, used: Dictionary) -> Dictionary:
 		picks.append({"key": str((b as Dictionary).get("id", "")), "blade": b})
 	if shop_sells_all_weapons and include_archetype_weapons_in_drops:
 		for aid in WeaponDrops.archetype_ids():
-			if WeaponDrops.min_rarity_of(str(aid)) <= tier:
+			if WeaponDrops.min_rarity_of(str(aid)) <= tier and WeaponDrops.max_rarity_of(str(aid)) >= tier:
 				picks.append({"key": str(aid), "arch": str(aid)})
 	if picks.is_empty():
 		return {}
@@ -385,6 +385,7 @@ func _roll_weapon_of_tier(tier: int, used: Dictionary) -> Dictionary:
 	ItemRarity.roll_item(w)
 	CheatState.cheat_lucky = was_on
 	CheatState.lucky_chance = was_chance
+	WeaponDrops.refit_element(w) # no-op for the plain shop blades
 	return w
 
 func weapon_cost_for_tier(tier: int) -> int:
@@ -695,22 +696,15 @@ func roll_weapon_item(max_tier: int = -1) -> Dictionary:
 	if blades.is_empty() and arch.is_empty():
 		return {}
 	var pick := randi() % (blades.size() + arch.size())
-	# Weapons with a lowest rarity (WeaponDrops.min_rarity: chainsaw / whip Epic+, kusarigama Rare+) only count when the
-	# rarity roll reaches it; otherwise another weapon is picked (a few tries, then a shop blade).
-	for attempt in 12:
-		if pick < blades.size():
-			break
-		var el := archetype_drop_elements[randi() % archetype_drop_elements.size()] if not archetype_drop_elements.is_empty() else ""
-		var aid := str(arch[pick - blades.size()])
-		var aw := WeaponDrops.make_item(aid, el)
-		ItemRarity.roll_item(aw, max_tier)
-		if int(aw.get("rarity", 0)) >= WeaponDrops.min_rarity_of(aid):
-			return aw
-		pick = randi() % (blades.size() + arch.size())
+	# Archetype weapons: the rarity is rolled inside the weapon's own range (WeaponDrops.rarity_range_of) and the element
+	# is then picked from its allowed list (Dec 18 element rules).
 	if pick >= blades.size():
-		if blades.is_empty():
-			return {}
-		pick = randi() % blades.size()
+		var aid := str(arch[pick - blades.size()])
+		var aw := WeaponDrops.make_item(aid, "")
+		roll_allowed_rarity(aw, max_tier)
+		return aw
+	if blades.is_empty():
+		return {}
 	var w: Dictionary = (blades[pick] as Dictionary).duplicate(true)
 	w["type"] = "weapon"
 	w["id"] = "%s_%d_%d" % [w.get("id", "weapon"), Time.get_ticks_msec(), randi() % 1000]
@@ -746,7 +740,9 @@ func throwable_stack_full(id: String) -> bool:
 ## Rolls `item`'s rarity at the configured rates (optional `weights` Common..Legendary), never below the weapon's
 ## minimum rarity (WeaponDrops.min_rarity) and never above max_tier.
 func roll_allowed_rarity(item: Dictionary, max_tier: int = -1, weights: PackedInt32Array = PackedInt32Array()) -> Dictionary:
-	var lo := WeaponDrops.min_rarity_of(str(item.get("archetype", "")))
+	var rng := WeaponDrops.rarity_range_of(str(item.get("archetype", "")))
+	var lo := rng.x
+	var hi := rng.y
 	var saved := [ItemRarity.rarity_weight_common, ItemRarity.rarity_weight_uncommon, ItemRarity.rarity_weight_rare, ItemRarity.rarity_weight_epic, ItemRarity.rarity_weight_legend]
 	if weights.size() >= 5:
 		ItemRarity.rarity_weight_common = weights[0]
@@ -754,10 +750,12 @@ func roll_allowed_rarity(item: Dictionary, max_tier: int = -1, weights: PackedIn
 		ItemRarity.rarity_weight_rare = weights[2]
 		ItemRarity.rarity_weight_epic = weights[3]
 		ItemRarity.rarity_weight_legend = weights[4]
-	var cap := max_tier if max_tier < 0 or max_tier >= lo else lo
-	for i in 60:
+	var cap := hi if max_tier < 0 else mini(max_tier, hi)
+	cap = maxi(cap, lo)
+	for i in 200:
 		ItemRarity.roll_item(item, cap)
-		if int(item.get("rarity", 0)) >= lo:
+		var got := int(item.get("rarity", 0))
+		if got >= lo and got <= hi:
 			break
 	ItemRarity.rarity_weight_common = saved[0]
 	ItemRarity.rarity_weight_uncommon = saved[1]
@@ -766,6 +764,9 @@ func roll_allowed_rarity(item: Dictionary, max_tier: int = -1, weights: PackedIn
 	ItemRarity.rarity_weight_legend = saved[4]
 	if int(item.get("rarity", 0)) < lo:
 		item["rarity"] = lo
+	if int(item.get("rarity", 0)) > hi:
+		item["rarity"] = hi
+	WeaponDrops.refit_element(item) # element / status from the weapon's allowed list at this rarity
 	return item
 
 ## Tops up an existing matching stack (same throwable, rarity, element) instead of taking a new slot.

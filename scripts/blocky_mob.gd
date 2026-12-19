@@ -34,6 +34,8 @@ var move_speed: float = 2.3
 var aggro_range: float = 10.0
 var strike_range: float = 1.7
 var telegraph_time: float = 0.75
+## Orange/yellow slam floor circle under the golem's attack. Off = only the physical animation shows.
+@export var show_slam_floor_ring: bool = false
 var recover_time: float = 0.9
 var chip_reward_min: int = 1
 var chip_reward_max: int = 3
@@ -744,6 +746,7 @@ func _slam_center() -> Vector3:
 func _show_ring(on: bool) -> void:
 	if _ring_outer == null:
 		return
+	on = on and show_slam_floor_ring
 	_ring_outer.visible = on
 	_ring_inner.visible = on
 	if on:

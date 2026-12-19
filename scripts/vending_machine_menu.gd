@@ -42,8 +42,11 @@ var item_box_color: Color = Color(0.0, 0.0, 0.0)
 ## Forward-facing spring: number of turns going back into the shelf, how flat the rings look (0.2 = seen from the front and a little above),
 ## how much each turn shrinks with depth, and the wire thickness of the front turn (px).
 var coil_turns: float = 3.5
-var coil_flatness: float = 0.3
-var coil_depth_shrink: float = 0.17
+var coil_flatness: float = 1.0 # 1.0 = round rings, axis straight out at the viewer
+var coil_depth_shrink: float = 0.0 # 0 = every loop the same radius
+## Uniform gap between loops (px, each deeper loop sits this much higher) and the largest ring radius as a share of the slot height.
+var coil_spacing_px: float = 6.0
+var coil_max_radius_ratio: float = 0.3
 var coil_wire_px: float = 4.0
 ## Seconds a bought product takes to fall from its coil into the pickup flap.
 var drop_seconds: float = 0.55
@@ -252,7 +255,7 @@ func _paint_coil(c: Control, slot: Dictionary, part: int) -> void:
 		var a := float(i) / steps * turns * TAU
 		var z := a / TAU # depth in turns
 		var sc := 1.0 / (1.0 + coil_depth_shrink * z)
-		var ctr := c0 + Vector2(0.0, -z * ry * 1.25 * sc)
+		var ctr := c0 + Vector2(0.0, -z * coil_spacing_px)
 		var ang := a + phase
 		var p := ctr + Vector2(-cos(ang) * rx, sin(ang) * ry) * sc
 		var front := z < 0.5
@@ -439,7 +442,7 @@ func _build_slot(cell: Rect2, index: int, e: Dictionary, code: String) -> void:
 	var accent: Color = d["accent"]
 	var slot := {"index": index, "code": code, "entry": e, "accent": accent, "phase": 0.0, "desc": d}
 	# forward-facing spring on the shelf, the item box standing between its first and second turn
-	var rx := minf(cell.size.x * 0.45, 96.0)
+	var rx := minf(minf(cell.size.x * 0.45, 96.0), cell.size.y * coil_max_radius_ratio)
 	var ry := rx * clampf(coil_flatness, 0.05, 1.0)
 	var ring_c := Vector2(cell.position.x + cell.size.x * 0.5, cell.end.y - 31.0 - ry)
 	var box_h := maxf((ring_c.y + ry * 0.3) - (cell.position.y + 4.0), 24.0)

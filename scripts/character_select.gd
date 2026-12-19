@@ -10,6 +10,8 @@ extends Control
 
 signal character_confirmed(profile: Dictionary)
 signal back_requested
+## Emitted when a class card is clicked (before PLAY) so the hub can recolor the bench character.
+signal character_previewed(profile: Dictionary)
 
 const CharacterRoster := preload("res://scripts/character_roster.gd")
 
@@ -32,7 +34,31 @@ void fragment() {
 }
 """
 
+# Same white-key as above, then splits the portrait into two palette halves (left A / right B) for the neon classes
+const PALETTE_PORTRAIT_SHADER := """shader_type canvas_item;
+uniform float key_threshold = 0.93;
+uniform float key_softness = 0.28;
+uniform vec4 half_a : source_color;
+uniform vec4 half_b : source_color;
+uniform vec4 glow_a : source_color;
+uniform vec4 seam : source_color;
+uniform float glow_strength = 0.6;
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	float m = min(min(c.r, c.g), c.b);
+	float a = 1.0 - smoothstep(key_threshold - key_softness, key_threshold, m);
+	float lum = dot(c.rgb, vec3(0.33, 0.34, 0.33));
+	float side = smoothstep(0.495, 0.505, UV.x);
+	vec3 tint = mix(half_a.rgb, half_b.rgb, side);
+	vec3 col = tint * (0.35 + lum * 1.5) + mix(glow_a.rgb * glow_strength, vec3(0.0), side) * lum;
+	col += seam.rgb * (1.0 - smoothstep(0.0, 0.012, abs(UV.x - 0.5))) * 0.8;
+	COLOR = vec4(col, c.a * a) * COLOR;
+}
+""";
+
 @export var fade_duration: float = 0.35
+## Class card size (height is 40% shorter than the old 400 so all cards sit side by side on screen).
+@export var card_size: Vector2 = Vector2(190, 240)
 
 var selected_profile: Dictionary = {}
 var _card_styles: Dictionary = {}      # character id -> StyleBoxFlat (normal)
@@ -50,6 +76,8 @@ var _weapon_name_value: Label
 var _weapon_icon: TextureRect
 var _play_btn: Button
 var _back_btn: Button
+
+var _seed_edit: LineEdit
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -121,11 +149,10 @@ func _build_ui() -> void:
 	root.add_child(body)
 
 	# Roster cards (one per character in the data roster)
-	var roster := HFlowContainer.new()
-	roster.alignment = FlowContainer.ALIGNMENT_CENTER
+	var roster := HBoxContainer.new()
+	roster.alignment = BoxContainer.ALIGNMENT_CENTER
 	roster.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	roster.add_theme_constant_override("h_separation", 18)
-	roster.add_theme_constant_override("v_separation", 18)
+	roster.add_theme_constant_override("separation", 14)
 	body.add_child(roster)
 	for c in CharacterRoster.get_characters():
 		roster.add_child(_make_character_card(c))
@@ -145,6 +172,13 @@ func _build_ui() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(spacer)
 
+	_seed_edit = LineEdit.new()
+	_seed_edit.placeholder_text = "Seed (blank = random)"
+	_seed_edit.custom_minimum_size = Vector2(260, 50)
+	_seed_edit.max_length = 8
+	_seed_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bottom.add_child(_seed_edit)
+
 	_play_btn = _make_button("PLAY", true, Vector2(320, 58))
 	_play_btn.disabled = true
 	_play_btn.tooltip_text = "Select a character first"
@@ -153,7 +187,7 @@ func _build_ui() -> void:
 
 func _make_character_card(c: Dictionary) -> Button:
 	var card := Button.new()
-	card.custom_minimum_size = Vector2(250, 400)
+	card.custom_minimum_size = card_size
 	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	card.focus_mode = Control.FOCUS_NONE
 
@@ -194,6 +228,17 @@ func _make_character_card(c: Dictionary) -> Button:
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	portrait.material = _key_material
+	if c.has("palette"):
+		var pal: Dictionary = c["palette"]
+		var psh := Shader.new()
+		psh.code = PALETTE_PORTRAIT_SHADER
+		var pm := ShaderMaterial.new()
+		pm.shader = psh
+		pm.set_shader_parameter("half_a", pal.get("half_a", Color.WHITE))
+		pm.set_shader_parameter("half_b", pal.get("half_b", Color.BLACK))
+		pm.set_shader_parameter("glow_a", pal.get("glow_a", Color.BLACK))
+		pm.set_shader_parameter("seam", pal.get("seam", Color.WHITE))
+		portrait.material = pm
 	var tex := CharacterRoster.load_texture(str(c.get("portrait_path", "")))
 	if tex != null and c.has("portrait_region"):
 		var atlas := AtlasTexture.new()
@@ -220,7 +265,7 @@ func _make_character_card(c: Dictionary) -> Button:
 
 func _build_profile_panel() -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(470, 400)
+	panel.custom_minimum_size = Vector2(430, 400)
 	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var psb := StyleBoxFlat.new()
 	psb.bg_color = Color(0.035, 0.055, 0.105, 0.90)
@@ -390,6 +435,7 @@ func _on_card_pressed(c: Dictionary) -> void:
 	selected_profile = c
 	_highlight_card(str(c.get("id", "")))
 	_show_profile(c)
+	character_previewed.emit(c)
 	_play_btn.text = "PLAY AS %s" % str(c.get("name", "???")).to_upper()
 	_enable_play()
 
@@ -453,6 +499,9 @@ func _on_play_pressed() -> void:
 	if _locked or selected_profile.is_empty():
 		return
 	_locked = true
+	var rm_node := get_node_or_null("/root/RunManager")
+	if rm_node != null and _seed_edit != null:
+		rm_node.set("pending_seed_text", _seed_edit.text)
 	CharacterRoster.set_selected_character(selected_profile)
 	_play_btn.disabled = true
 	_back_btn.disabled = true

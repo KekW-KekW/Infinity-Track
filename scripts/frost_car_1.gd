@@ -859,7 +859,7 @@ func _process(delta: float) -> void:
 
 func _complete_car() -> void:
 	is_exiting = true
-	complete_label.visible = true
+	complete_label.visible = false  # AREA COMPLETE text removed
 	if player.has_method("set_controls_enabled"):
 		player.call("set_controls_enabled", false, false)
 	if _resolve_next_level_path() == "":

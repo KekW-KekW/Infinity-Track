@@ -41,7 +41,7 @@ const EFFECT_KEYS: Array[String] = ["damage_reduction", "damage_bonus", "oc_rege
 ## Value of each effect by tier (percent, or seconds for iframes).
 const EFFECT_VALUES := {
 	"damage_reduction": [3.0, 5.0, 8.0, 12.0, 15.0],
-	"damage_bonus": [5.0, 8.0, 12.0, 16.0, 20.0],
+	"damage_bonus": [2.0, 3.0, 5.0, 8.0, 12.0], # old Common (5) is now Rare
 	"oc_regen": [10.0, 15.0, 20.0, 30.0, 40.0],
 	"iframes": [0.05, 0.1, 0.15, 0.2, 0.3],
 }

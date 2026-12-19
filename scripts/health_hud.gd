@@ -154,6 +154,13 @@ var _chips_icon_a: ColorRect
 var _chips_icon_b: ColorRect
 var _last_chips: int = 0
 var _chips_tween: Tween
+@export var copy_seed_scale: float = 0.9
+@export var copy_seed_border_width: int = 3
+## Where the spell HUD (loaded orbs + the scroll-burn animation, spell_system.gd) sits, measured from the Car number label.
+@export var spell_hud_offset: Vector2 = Vector2(2.0, 46.0)
+var _seed_label: Label
+var _car_label: Label
+var _copy_btn: Button
 
 func _ready() -> void:
 	layer = 20
@@ -428,6 +435,36 @@ void fragment() {
 	weapon_hud.name = "WeaponHud"
 	weapon_hud.call("setup", _font)
 	add_child(weapon_hud)
+	# Offhand box right next to it (offhand_hud.gd; grenades, G swaps with the held weapon).
+	var offhand_hud: Control = load("res://scripts/offhand_hud.gd").new()
+	offhand_hud.name = "OffhandHud"
+	offhand_hud.call("setup", _font)
+	add_child(offhand_hud)
+
+	# Top-left: run seed (small, white) with the car number under it (bigger, outlined).
+	_seed_label = Label.new()
+	_seed_label.position = Vector2(16, 8)
+	_seed_label.add_theme_font_size_override("font_size", 14)
+	_seed_label.add_theme_color_override("font_color", Color.WHITE)
+	_seed_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_seed_label)
+	_car_label = Label.new()
+	_car_label.position = Vector2(16, 28)
+	if _font != null:
+		_car_label.add_theme_font_override("font", _font)
+	_car_label.add_theme_font_size_override("font_size", 30)
+	_car_label.add_theme_color_override("font_color", Color.WHITE)
+	_car_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_car_label.add_theme_constant_override("outline_size", 8)
+	_car_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_car_label)
+	# Top-left anchor right below the Car number: spell_system.gd puts the loaded orbs and the 3 s scroll-burn animation here.
+	var spell_anchor := Control.new()
+	spell_anchor.name = "SpellHudAnchor"
+	spell_anchor.position = _car_label.position + spell_hud_offset
+	spell_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spell_anchor.add_to_group("spell_hud_anchor")
+	add_child(spell_anchor)
 
 	# Death screen.
 	_death_dim = ColorRect.new()
@@ -455,6 +492,28 @@ void fragment() {
 	_style(_death_sub, 24, Color(0.9, 0.5, 0.5), Color(0.1, 0.0, 0.0))
 	_death_sub.modulate.a = 0.0
 	add_child(_death_sub)
+	_copy_btn = Button.new()
+	_copy_btn.text = " Copy Seed"
+	_copy_btn.icon = _make_clipboard_icon()
+	_copy_btn.flat = false
+	_copy_btn.add_theme_font_size_override("font_size", int(round(16.0 * copy_seed_scale)))
+	_copy_btn.add_theme_color_override("font_color", Color.WHITE)
+	_copy_btn.add_theme_color_override("font_hover_color", Color(1, 1, 0.7))
+	for _st in ["normal", "hover", "pressed", "focus"]:
+		var _sb := StyleBoxFlat.new()
+		_sb.bg_color = Color(0.12, 0.12, 0.14, 0.9) if _st != "hover" else Color(0.22, 0.22, 0.26, 0.95)
+		_sb.border_color = Color.BLACK
+		_sb.set_border_width_all(copy_seed_border_width)
+		_sb.set_corner_radius_all(4)
+		_copy_btn.add_theme_stylebox_override(_st, _sb)
+	_copy_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_copy_btn.offset_left = -90.0 * copy_seed_scale
+	_copy_btn.offset_right = 90.0 * copy_seed_scale
+	_copy_btn.offset_top = -60.0
+	_copy_btn.offset_bottom = -60.0 + 36.0 * copy_seed_scale
+	_copy_btn.visible = false
+	_copy_btn.pressed.connect(_on_copy_seed)
+	add_child(_copy_btn)
 
 func _bar_color(f: float) -> Color:
 	if f <= low_health_threshold:
@@ -480,7 +539,38 @@ func _refresh_shield() -> void:
 	_shield_fill.size.x = _bar_w * PlayerHealth.overshield_fraction()
 	_shield_label.text = "SHIELD %d/%d" % [int(ceil(cur)), int(m)]
 
+func _make_clipboard_icon() -> ImageTexture:
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	for x in range(2, 14):
+		for y in range(3, 15):
+			var edge := x == 2 or x == 13 or y == 3 or y == 14
+			if edge:
+				img.set_pixel(x, y, Color.WHITE)
+	for x in range(5, 11):
+		for y in range(1, 5):
+			img.set_pixel(x, y, Color.WHITE)
+	for y in [7, 9, 11]:
+		for x in range(5, 11):
+			img.set_pixel(x, y, Color.WHITE)
+	return ImageTexture.create_from_image(img)
+
+func _on_copy_seed() -> void:
+	var rm := get_node_or_null("/root/RunManager")
+	if rm != null:
+		DisplayServer.clipboard_set(str(rm.get("run_seed_text")))
+		_copy_btn.text = " Copied!"
+
+func _update_run_labels() -> void:
+	var rm := get_node_or_null("/root/RunManager")
+	var on: bool = rm != null and bool(rm.get("run_active"))
+	_seed_label.visible = on
+	_car_label.visible = on
+	if on:
+		_seed_label.text = "Seed: %s" % str(rm.get("run_seed_text"))
+		_car_label.text = "Car %d" % maxi(int(rm.get("cars_entered")), 1)
+
 func _process(delta: float) -> void:
+	_update_run_labels()
 	PlayerOvercharge.tick(delta)
 	_update_chips()
 	_update_overcharge_bar()
@@ -601,6 +691,7 @@ func _begin_death() -> void:
 	tw.tween_property(_death_dim, "color:a", 0.82, 1.4)
 	tw.parallel().tween_property(_death_label, "modulate:a", 1.0, 1.4)
 	tw.tween_property(_death_sub, "modulate:a", 1.0, 0.6)
+	tw.tween_callback(func() -> void: _copy_btn.visible = true)
 	tw.tween_callback(func() -> void: _can_skip = true)
 	tw.tween_interval(maxf(death_screen_delay, 0.5))
 	tw.tween_callback(_return_to_main_menu)

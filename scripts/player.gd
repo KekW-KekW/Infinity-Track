@@ -8,7 +8,9 @@ const PlayerHealth := preload("res://scripts/player_health.gd")
 const CheatState := preload("res://scripts/cheats.gd")
 const BladeGripFix := preload("res://scripts/blade_grip_fix.gd")
 const WeaponDropsScript := preload("res://scripts/weapon_drops.gd") # archetype weapon items (built in code)
+const ItemRarityScript := preload("res://scripts/item_rarity.gd")
 const HoldPosesScript := preload("res://scripts/weapon_hold_poses.gd")
+const SpellSystemScript := preload("res://scripts/spell_system.gd") # staves, scrolls, orbs (Staff & Scroll spells)
 
 const INVENTORY_META_KEY :="infinity_train_inventory_state"
 const CONTROL_SCHEME_META_KEY := "infinity_train_control_scheme" # "wasd" (default) or "click"
@@ -74,6 +76,8 @@ const DEFAULT_WEAPON_MODELS := {
 @export var roll_duration: float = 0.4
 ## OVER CHARGE spent per roll.
 @export var roll_stamina_cost: float = 7.5
+## Multiplier on the roll cost (2.5 = rolling costs 2.5x the base roll_stamina_cost).
+@export var roll_stamina_cost_multiplier: float = 2.5
 ## Damage immunity at the start of a roll (the "i-frame" window), in physics frames (60 per second), the same at any fps.
 @export var roll_i_frames: int = 13
 @export var roll_cooldown: float = 0.35
@@ -103,8 +107,16 @@ const DEFAULT_WEAPON_MODELS := {
 		weapon_hand_scale = value
 		_apply_weapon_mount_transform()
 @export var inventory_toggle_key: String = "I"
+## Key that swaps the held weapon with the offhand item (grenades for now).
+@export var offhand_swap_key: String = "G"
 ## Size of archetype weapons (weapon_drops.gd items) in the hand, on top of weapon_hand_scale.
 @export var archetype_weapon_scale: float = 1.4
+## Size of a held spell staff inside the hand mount (staff_models.gd builds it in metres; 2.5 x the 0.40 mount = life size).
+@export var staff_hand_scale: float = 2.5
+## Where the hand grips a spell staff, along the staff (metres before the scale; + = hold it lower down).
+@export var staff_grip_shift: float = 0.0
+## Spell orbs circle this far above Space Nomad's head bone (just over the crowned totem).
+@export var spell_orbit_height: float = 0.62
 
 @export_group("Laser Light Blade Direction")
 ## Degrees the slash arc tilts, and the blade's glowing edge turns, toward the side being slashed (left slash = left, right = right).
@@ -160,6 +172,9 @@ var equipped_weapon_id: String = ""
 var inventory_ui: CanvasLayer
 var inventory_open: bool = false
 var armor_stats: Dictionary = {} # summed stats of equipped armor, kept up to date by the inventory UI
+var spell_system: Node # spell_system.gd: scroll loading, orbs and casting while a staff is held
+var _spell_head_skeleton: Skeleton3D
+var _spell_head_bone: int = -1
 
 @onready var visual: Node3D = $Visual
 @onready var camera_pivot: Node3D = $CameraPivot
@@ -172,6 +187,7 @@ func _ready() -> void:
 	_setup_character_rim()
 	_setup_hand_weapon_mount()
 	_setup_inventory_ui()
+	_setup_spell_system()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_UNPAUSED:
@@ -306,6 +322,47 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 		if saved is Dictionary:
 			inv_state = (saved as Dictionary).duplicate(true)
 
+	_apply_class_palette(profile)
+	if inv_state.is_empty():
+		var sw: Dictionary = profile.get("starting_weapon", {})
+		if str(sw.get("staff", "")) != "":
+			# Wizard class: Fire Staff in hand + a stack of Fire scrolls in the offhand
+			var staff: Dictionary = SpellSystemScript.make_staff_item(str(sw["staff"]))
+			if not staff.is_empty():
+				inv_state = {
+					"character_id": str(profile.get("id", "")),
+					"character_name": str(profile.get("name", "")),
+					"equipped_weapon": staff,
+					"items": [],
+				}
+				var so: Dictionary = profile.get("starting_offhand", {})
+				var scroll: Dictionary = SpellSystemScript.make_scroll_item(str(so.get("scroll", "")))
+				if not scroll.is_empty():
+					# One stack holds scroll_stack_max (3); the rest of the starting scrolls go into the bag as full stacks
+					var left := maxi(int(so.get("count", 1)), 1)
+					var cap: int = SpellSystemScript.scroll_stack_max
+					scroll["count"] = mini(left, cap)
+					left -= int(scroll["count"])
+					inv_state["offhand"] = scroll
+					while left > 0:
+						var extra: Dictionary = SpellSystemScript.make_scroll_item(str(so.get("scroll", "")))
+						extra["count"] = mini(left, cap)
+						left -= int(extra["count"])
+						(inv_state["items"] as Array).append(extra)
+				Engine.set_meta(INVENTORY_META_KEY, inv_state.duplicate(true))
+		elif str(sw.get("archetype", "")) != "":
+			# Bow / Zweihander classes: a real archetype weapon item (Bow comes with its full 30 arrows)
+			var starter: Dictionary = WeaponDropsScript.make_item(str(sw["archetype"]), str(sw.get("element", "")))
+			if not starter.is_empty():
+				ItemRarityScript.roll_item(starter, int(sw.get("rarity", 0)))
+				starter["rarity"] = int(sw.get("rarity", 0))
+				inv_state = {
+					"character_id": str(profile.get("id", "")),
+					"character_name": str(profile.get("name", "")),
+					"equipped_weapon": starter,
+					"items": [],
+				}
+				Engine.set_meta(INVENTORY_META_KEY, inv_state.duplicate(true))
 	if inv_state.is_empty():
 		var sw: Dictionary = profile.get("starting_weapon", {})
 		var w_id := str(sw.get("id", "laser_light_blade"))
@@ -330,6 +387,93 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 	_set_weapon_visible(not is_sitting)
 	if inventory_ui != null and inventory_ui.has_method("refresh_from_state"):
 		inventory_ui.call("refresh_from_state", inv_state, inventory_toggle_key)
+
+## Classes with a "palette" in character_roster.gd (Bow, Zweihander) get the split neon body material. Space Nomad has none, so it is untouched.
+var _palette_class_id: String = ""
+func _apply_class_palette(profile: Dictionary) -> void:
+	var pal = profile.get("palette", null)
+	var cid := str(profile.get("id", ""))
+	if cid == _palette_class_id or (not (pal is Dictionary) and _palette_class_id == ""):
+		return
+	_palette_class_id = cid
+	_apply_class_hat(profile)
+	for n in visual.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var key := "pal_%d" % s
+			if not mi.has_meta(key): # remember Space Nomad's own material so it can be restored
+				mi.set_meta(key, mi.get_surface_override_material(s))
+			if pal is Dictionary:
+				var tex: Texture2D = null
+				var orig := mi.get_active_material(s)
+				if mi.has_meta("pal_tex_%d" % s):
+					tex = mi.get_meta("pal_tex_%d" % s)
+				elif orig is StandardMaterial3D:
+					tex = (orig as StandardMaterial3D).albedo_texture
+					mi.set_meta("pal_tex_%d" % s, tex)
+				mi.set_surface_override_material(s, CharacterRoster.make_split_material(pal, tex))
+			else:
+				mi.set_surface_override_material(s, mi.get_meta(key))
+
+## Pointed hat for classes with a "hat" entry (Wizard). Sits on the head bone; removed again when another class is picked.
+func _apply_class_hat(profile: Dictionary) -> void:
+	var old := visual.find_child("ClassHat", true, false)
+	if old != null:
+		old.get_parent().remove_child(old)
+		old.queue_free()
+	var hat = profile.get("hat", null)
+	if not (hat is Dictionary):
+		return
+	var skel := visual.find_child("Skeleton3D", true, false) as Skeleton3D
+	if skel == null:
+		return
+	var bone := -1
+	for b in skel.get_bone_count():
+		if skel.get_bone_name(b).to_lower().ends_with("head"):
+			bone = b
+			break
+	if bone < 0:
+		return
+	var att := BoneAttachment3D.new()
+	att.name = "ClassHat"
+	skel.add_child(att)
+	att.bone_idx = bone
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = hat.get("color", Color(0.05, 0.2, 0.8))
+	mat.emission_enabled = true
+	mat.emission = hat.get("glow", Color(0.1, 0.4, 1.0))
+	mat.emission_energy_multiplier = 0.9
+	mat.metallic = 0.3
+	mat.roughness = 0.45
+	var root := Node3D.new()
+	att.add_child(root)
+	# "offset" is in the rig's rest-pose model space (same frame the totem sockets use), converted into the head bone's space
+	var frame := Transform3D(Basis(Vector3.RIGHT, deg_to_rad(-float(hat.get("tilt_back_deg", 12.0)))), hat.get("offset", Vector3(0, 0.93, -0.008)))
+	root.transform = skel.get_bone_global_rest(bone).affine_inverse() * frame
+	var h := float(hat.get("height", 0.34))
+	var cone := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.004
+	cm.bottom_radius = float(hat.get("radius", 0.105))
+	cm.height = h
+	cone.mesh = cm
+	cone.material_override = mat
+	cone.position.y = h * 0.5
+	root.add_child(cone)
+	var brim := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = float(hat.get("brim_radius", 0.17))
+	bm.bottom_radius = bm.top_radius
+	bm.height = 0.012
+	brim.mesh = bm
+	brim.material_override = mat
+	root.add_child(brim)
+
+## Hub Character Select: show the clicked class's colors on the bench character (Space Nomad restores the original look).
+func preview_class_palette(profile: Dictionary) -> void:
+	_apply_class_palette(profile)
 
 func _ensure_loadout_equipped() -> void:
 	_initialize_loadout_from_selection(false)
@@ -356,6 +500,9 @@ func _equip_weapon_in_hand(weapon_data: Dictionary) -> void:
 		_archetype_holds.call("set_weapon", "", null)
 	if str(weapon_data.get("archetype", "")) != "":
 		_equip_archetype_in_hand(weapon_data, w_id)
+		return
+	if str(weapon_data.get("staff", "")) != "": # spell staves are built in code too (staff_models.gd)
+		_equip_staff_in_hand(weapon_data, w_id)
 		return
 
 	var model_path := str(weapon_data.get("model_path", DEFAULT_WEAPON_MODELS.get(w_id, "")))
@@ -412,6 +559,38 @@ func _equip_archetype_in_hand(weapon_data: Dictionary, w_id: String) -> void:
 		_archetype_holds.call("setup", self)
 	_archetype_holds.call("set_weapon", arch, model)
 
+## Spell staves (spell_system.gd items: "staff" key = Fire / Ice / Earth / Water / Electricity / Cosmic).
+func _equip_staff_in_hand(weapon_data: Dictionary, w_id: String) -> void:
+	var holder := Node3D.new()
+	holder.name = "EquippedWeapon_" + w_id
+	weapon_grip_mount.add_child(holder)
+	var model: Node3D = SpellSystemScript.build_staff_model(str(weapon_data.get("staff", "")))
+	model.scale = Vector3.ONE * maxf(staff_hand_scale, 0.05)
+	model.position = Vector3(0.0, staff_grip_shift * maxf(staff_hand_scale, 0.05), 0.0)
+	holder.add_child(model)
+	equipped_weapon_visual = holder
+	equipped_weapon_id = w_id
+
+func _setup_spell_system() -> void:
+	spell_system = SpellSystemScript.new()
+	spell_system.name = "SpellSystem"
+	add_child(spell_system)
+	spell_system.call("setup", self)
+
+## Point the loaded spell orbs circle around: above the head, clear of the crowned totem.
+func get_spell_orbit_anchor() -> Vector3:
+	if _spell_head_skeleton == null or not is_instance_valid(_spell_head_skeleton):
+		_spell_head_skeleton = visual.find_child("Skeleton3D", true, false) as Skeleton3D
+		_spell_head_bone = -1
+		if _spell_head_skeleton != null:
+			for b in _spell_head_skeleton.get_bone_count():
+				if _spell_head_skeleton.get_bone_name(b).to_lower().ends_with("head"):
+					_spell_head_bone = b
+					break
+	if _spell_head_skeleton != null and _spell_head_bone >= 0:
+		return _spell_head_skeleton.global_transform * _spell_head_skeleton.get_bone_global_pose(_spell_head_bone).origin + Vector3(0.0, spell_orbit_height, 0.0)
+	return global_position + Vector3(0.0, 1.6 + spell_orbit_height, 0.0)
+
 func _apply_laser_blade_glow(weapon_node: Node3D) -> void:
 	var blade_shader := Shader.new()
 	blade_shader.code = """shader_type spatial;
@@ -467,6 +646,12 @@ func _set_inventory_open(open: bool, update_mouse_mode: bool = true) -> void:
 		inventory_ui.call("set_open", open)
 	if update_mouse_mode and DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
+
+func _is_offhand_swap_event(event: InputEventKey) -> bool:
+	var code := OS.find_keycode_from_string(offhand_swap_key.strip_edges().to_upper())
+	if code == KEY_NONE:
+		code = KEY_G
+	return event.keycode == code or event.physical_keycode == code
 
 func _is_inventory_toggle_event(event: InputEventKey) -> bool:
 	var key_str := inventory_toggle_key.strip_edges().to_upper()
@@ -566,10 +751,16 @@ func _load_land_roll_clip() -> void:
 func _input(event: InputEvent) -> void:
 	if not controls_enabled or is_sitting:
 		return
+	if not inventory_open and spell_system != null and bool(spell_system.call("handle_input", event)):
+		get_viewport().set_input_as_handled() # staff held: right-click loads / charges, left-click shoots (no blade slash)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if _is_inventory_toggle_event(event):
 			_set_inventory_open(not inventory_open, DisplayServer.get_name() != "headless")
 			get_viewport().set_input_as_handled()
+		elif not inventory_open and _is_offhand_swap_event(event):
+			if inventory_ui != null and inventory_ui.has_method("swap_offhand") and bool(inventory_ui.call("swap_offhand")):
+				get_viewport().set_input_as_handled()
 		elif inventory_open and event.keycode == KEY_ESCAPE:
 			_set_inventory_open(false, DisplayServer.get_name() != "headless")
 			get_viewport().set_input_as_handled()
@@ -601,7 +792,44 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+@export_group("Aim Camera")
+## While an aim crosshair is up (bow, guns, staff) the camera slides a little over the right shoulder so the character is out of the way.
+@export var shoulder_cam_enabled: bool = true
+@export var shoulder_cam_side: float = 0.55
+@export var shoulder_cam_up: float = 0.12
+@export var shoulder_cam_speed: float = 8.0
+var _cross_nodes: Array = []
+var _cross_scan_msec: int = 0
+var _cam_base_pos: Vector3
+var _cam_base_set: bool = false
+
+func _aim_crosshair_up() -> bool:
+	var now := Time.get_ticks_msec()
+	if _cross_nodes.is_empty() or now - _cross_scan_msec > 1000:
+		_cross_scan_msec = now
+		_cross_nodes.clear()
+		for nm in ["AimCrosshair", "StaffCrosshair"]:
+			var layer := get_tree().root.find_child(nm, true, false)
+			if layer != null:
+				for c in layer.get_children():
+					if c is Control:
+						_cross_nodes.append(c)
+	for c in _cross_nodes:
+		if is_instance_valid(c) and (c as Control).is_visible_in_tree():
+			return true
+	return false
+
+func _update_shoulder_cam(delta: float) -> void:
+	if not _cam_base_set:
+		_cam_base_pos = player_camera.position
+		_cam_base_set = true
+	var want := _cam_base_pos
+	if shoulder_cam_enabled and not is_click_to_move() and _aim_crosshair_up():
+		want += Vector3(shoulder_cam_side, shoulder_cam_up, 0.0)
+	player_camera.position = player_camera.position.lerp(want, 1.0 - exp(-shoulder_cam_speed * delta))
+
 func _physics_process(delta: float) -> void:
+	_update_shoulder_cam(delta)
 	if is_sitting or not controls_enabled:
 		return
 
@@ -823,11 +1051,11 @@ func _try_start_roll() -> bool:
 		return false
 	var have := PlayerOvercharge.current_value()
 	var power := 1.0 # weaker/shorter recovery roll when low on OVER CHARGE
-	if PlayerOvercharge.exhausted or have < roll_stamina_cost:
+	if PlayerOvercharge.exhausted or have < roll_stamina_cost * roll_stamina_cost_multiplier:
 		if not allow_low_stamina_roll or have <= 0.0:
 			PlayerOvercharge.flash_denied()
 			return false
-		power = clampf(have / maxf(roll_stamina_cost, 0.01), 0.35, 1.0)
+		power = clampf(have / maxf(roll_stamina_cost * roll_stamina_cost_multiplier, 0.01), 0.35, 1.0)
 
 	var right := 1.0 if (Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)) else 0.0
 	var left := 1.0 if (Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)) else 0.0
@@ -845,7 +1073,7 @@ func _try_start_roll() -> bool:
 	has_click_target = false
 
 	# Draws from OVER CHARGE (also pauses its regen for overcharge_regen_delay). A low-stamina roll drains the rest to 0.
-	PlayerOvercharge.drain(roll_stamina_cost if power >= 1.0 else have)
+	PlayerOvercharge.drain(roll_stamina_cost * roll_stamina_cost_multiplier if power >= 1.0 else have)
 	var dur := roll_duration * power
 	_roll_dur = dur
 	_lean = 0.0

@@ -131,7 +131,7 @@ const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 ## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
 @export var windup_charge_duration_multiplier: float = 1.0
 ## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
-@export var telegraph_timing_multipliers: Dictionary = {"CLAW": 1.0, "BREATH": 1.0, "STOMP": 1.0, "CHARGE": 1.0, "LEGSHOT": 1.0}
+@export var telegraph_timing_multipliers: Dictionary = {"CLAW": 0.94, "BREATH": 1.0, "STOMP": 0.86, "CHARGE": 1.0, "LEGSHOT": 1.08}
 ## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
 @export var charged_windup_moves: Dictionary = {"BREATH": 1.3, "CHARGE": 1.25}
 ## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
@@ -159,29 +159,54 @@ func _make_fx(theme: String) -> void:
 const ATK_KEYS := ["CLAW", "BREATH", "STOMP", "CHARGE", "LEGSHOT"]
 var _fx_return_cued: bool = false
 
-## Called as each wind-up starts. Effects live in the engine's own space (_body) or on the shed floor.
+func _set_engine_tint(mouth_col: Color, eye_col: Color) -> void:
+	if _mouth_light != null:
+		_mouth_light.light_color = mouth_col
+	if _eye_light != null:
+		_eye_light.light_color = eye_col
+	if _eye_mat != null:
+		_eye_mat.albedo_color = eye_col
+		_eye_mat.emission = eye_col
+
+## Called as each wind-up starts. Distinct color, body/limb cue and sound per move; zero floor markers.
 func _telegraph_attack(atk: int) -> void:
 	if _fx == null:
 		return
 	var s := maxf(model_scale, 0.1)
 	var gy := global_position.y
 	match atk:
-		Atk.CLAW: # the boiler coughs, the shed floor under the claw shivers and sheds grit
-			_fx.charge(_body, MOUTH, _windup(), "steam", 0.6 / s)
-			_fx.ground_tremor(_target, claw_radius * 1.3, _windup(), "steam", gy)
-		Atk.STOMP: # the raised leg's pistons hiss; floor plates rattle round where it will come down
-			_fx.charge(_body, HIP[_leg] if _leg >= 0 and _leg < 6 else MOUTH, _windup(), "steam", 0.7 / s)
-			_fx.ground_tremor(_target, stomp_radius * 1.3, _windup(), "steam", gy)
-		Atk.BREATH: # CHARGED: the firebox roars, heat haze balloons at the jaw, hot air is drawn across the cone
-			_fx.charge(_body, MOUTH + Vector3(0.0, 0.0, 0.5), _windup(), "fire", 1.6 / s)
-			_fx.sweep_air(global_position, _forward(), 1.0, breath_range, breath_half_angle_deg * 2.0, _windup(), "fire", 1.2 * s)
-		Atk.CHARGE: # CHARGED: boiler pressure builds, rails spit sparks and steam rolls down the track
-			_fx.charge(_body, MOUTH, _windup(), "steam", 1.3 / s)
+		Atk.CLAW: # molten amber sparks jetting off the raised claw + heavy metallic girder scrape
+			var c_amber: Color = _fx.theme_light("amber")
+			_set_engine_tint(c_amber, c_amber)
+			var claw_node: Node3D = _hands[_arm] if _arm >= 0 and _arm < _hands.size() else _body
+			_fx.limb_arc_sparks(claw_node, Vector3.ZERO, Vector3(0.0, 1.0, -0.3), _windup(), "amber", 1.35 / s)
+			_fx.edge_glint(claw_node, Vector3(0.0, 0.0, 0.4), _windup(), "amber", 1.1 / s)
+			_fx.windup_sfx(global_position, "metallic_scrape", 0.78, -2.5)
+		Atk.STOMP: # crimson boiler pulse + hip piston charge + deep sub-bass piston rumble
+			var c_crim: Color = _fx.theme_light("crimson")
+			_set_engine_tint(c_crim, c_crim)
+			_fx.charge(_body, HIP[_leg] if _leg >= 0 and _leg < 6 else MOUTH, _windup(), "crimson", 0.9 / s)
+			_fx.body_aura_pulse(_body, 2.4, _windup(), "crimson", 3)
+			_fx.windup_sfx(global_position, "sub_rumble", 0.95, -2.0)
+		Atk.BREATH: # CHARGED: solar-gold furnace vortex inhaling air into the open jaw + roaring bellow inhale
+			var c_gold: Color = _fx.theme_light("solar_gold")
+			_set_engine_tint(c_gold, c_gold)
+			_fx.vortex_pull(_body, MOUTH + Vector3(0.0, 0.0, 0.5), _windup(), "solar_gold", 2.8 / s)
+			_fx.sweep_air(global_position, _forward(), 1.0, breath_range, breath_half_angle_deg * 2.0, _windup(), "solar_gold", 1.2 * s)
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.72, -2.0)
+		Atk.CHARGE: # CHARGED: white-blue blizzard pressure halo on smokebox + rail steam gale + valve hiss
+			var c_bliz: Color = _fx.theme_light("blizzard")
+			_set_engine_tint(c_bliz, c_bliz)
+			_fx.halo_flare(_body, MOUTH + Vector3(0.0, 0.25, 0.65), _windup(), "blizzard", 1.35 / s, 8.5)
 			_fx.lane_gust(Vector3(_charge_lane, gy, global_position.z), Vector3(0.0, 0.0, _charge_dir), 20.0, charge_lane_half_width, _windup(), "steam")
-		Atk.LEGSHOT: # the hip piston strains and bleeds steam; air is shoved toward Space Nomad
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 0.85, -2.5)
+		Atk.LEGSHOT: # electric plasma-cyan hip socket overload halo + rising capacitor whine
 			_fx_return_cued = false
-			_fx.charge(_body, HIP[_shot_leg], _leg_launch_time(), "steam", 0.9 / s)
-			_fx.lane_gust(_body.to_global(HIP[_shot_leg]), _shot_aim, 14.0, 1.0, _leg_launch_time(), "steam")
+			var c_cyan: Color = _fx.theme_light("plasma_cyan")
+			_set_engine_tint(c_cyan, c_cyan)
+			_fx.halo_flare(_body, HIP[_shot_leg], _leg_launch_time(), "plasma_cyan", 1.15 / s, 11.5)
+			_fx.lane_gust(_body.to_global(HIP[_shot_leg]), _shot_aim, 14.0, 1.0, _leg_launch_time(), "plasma_cyan")
+			_fx.windup_sfx(global_position, "whine_rise", 1.18, -2.5)
 ## Anticipation, overshoot and settle on top of the keyed IK moves (off = plain straight poses).
 var auto_bind_best_available_animations: bool = true
 ## Degrees per second it turns (and the claw / foot follow) toward Space Nomad while lining up an attack.
@@ -1240,6 +1265,7 @@ func _enter_pace() -> void:
 	_pace_time = randf_range(pace_time_min, pace_time_max) / _rage_speed()
 	_strafe = 1.0 if randf() < 0.5 else -1.0
 	_tele.visible = false
+	_set_engine_tint(Color(1.0, 0.45, 0.12), Color(1.0, 0.1, 0.04))
 	_jaw_target = 0.16
 	_followup_done = false
 	_set_hull(true)
@@ -1322,15 +1348,12 @@ func _begin_attack(atk: int, chained: bool) -> void:
 			_leg_hold[_shot_leg] = true
 			_step_t[_shot_leg] = -1.0
 			_shot_aim = _leg_aim(ppos)
-			_sfx("hiss")
 		Atk.CLAW:
 			_wind = 1.0 if not chained else 0.6
 			var lp := _rig.to_local(ppos)
 			_arm = (1 - _arm) if chained else (1 if lp.x > 0.0 else 0)
 			_grip_goal[_arm] = 0.0
 			_show_ring(claw_radius, PI)
-			if not chained:
-				_sfx("hiss")
 		Atk.STOMP:
 			_wind = 0.95 if not chained else 0.6
 			var best := -1
@@ -1347,7 +1370,6 @@ func _begin_attack(atk: int, chained: bool) -> void:
 		Atk.BREATH:
 			_wind = 1.25
 			_show_ring(breath_range, deg_to_rad(breath_half_angle_deg))
-			_sfx("hiss")
 		Atk.CHARGE:
 			_wind = 1.7
 			_pick_lane(ppos, true)
@@ -1381,7 +1403,7 @@ func _show_ring(radius: float, half_angle: float) -> void:
 	_tele_ring.set_shader_parameter("fill", 0.0)
 	_tele_ring.set_shader_parameter("fade", 1.0)
 	_tele.scale = Vector3(radius, 1.0, radius)
-	_tele.visible = show_attack_destination_indicators
+	_tele.visible = false
 
 func _show_lane() -> void:
 	var length := (bounds_z_max - bounds_z_min) + 2.0 * NOSE_Z * model_scale + 2.0
@@ -1392,7 +1414,7 @@ func _show_lane() -> void:
 	_tele_lane.set_shader_parameter("dir", -_charge_dir)
 	_tele.scale = Vector3(charge_lane_half_width, 1.0, length * 0.5)
 	_tele.global_transform = Transform3D(Basis.IDENTITY.scaled(_tele.scale), Vector3(_charge_lane, global_position.y + 0.05, (bounds_z_min + bounds_z_max) * 0.5))
-	_tele.visible = show_attack_destination_indicators
+	_tele.visible = false
 
 ## Claw and stomp targets follow the player for the first part of the wind-up, clamped to what the limb can reach.
 func _track_target(ppos: Vector3, _to_p: Vector3) -> void:
@@ -1441,10 +1463,14 @@ func _update_windup(delta: float, to_p: Vector3) -> void:
 			var above := _rig.to_local(_target)
 			var sh: Vector3 = SHOULDER[_arm]
 			var cock := smoothstep(0.7, 1.0, u) * 0.7 if anim else 0.0 # last heave upward before the drop
+			var arm_side := -1.0 if _arm == 0 else 1.0
 			_hand_goal[_arm] = Vector3(lerpf(sh.x, above.x, 0.7), 6.6 + cock + 0.4 * sin(_t * 30.0) * u, lerpf(sh.z, above.z, 0.6) - cock * 0.6)
 			_grip_goal[_arm] = 0.0
-			_jaw_target = 0.3
-			_slump_pitch = lerpf(_slump_pitch, -0.05 * cock, clampf(8.0 * delta, 0.0, 1.0))
+			_hand_goal[1 - _arm] = HAND_IDLE[1 - _arm] + Vector3(-arm_side * 0.6 * u, -0.4 * u, -0.8 * u)
+			_grip_goal[1 - _arm] = 0.9
+			_jaw_target = 0.32
+			_slump_pitch = lerpf(_slump_pitch, -0.06 * u, clampf(8.0 * delta, 0.0, 1.0))
+			_slump_roll = lerpf(_slump_roll, -arm_side * 0.08 * u, clampf(8.0 * delta, 0.0, 1.0))
 		Atk.STOMP:
 			if tracking:
 				_track(to_p, delta, rate * 0.5)
@@ -1452,16 +1478,25 @@ func _update_windup(delta: float, to_p: Vector3) -> void:
 			_tele.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(stomp_radius, 1.0, stomp_radius)), _target + Vector3(0.0, 0.05, 0.0))
 			_tele_ring.set_shader_parameter("fill", u)
 			var home := _rig.to_global(HOME[_leg])
+			var leg_side := -1.0 if _leg % 2 == 0 else 1.0
 			var lift := 3.6 + (smoothstep(0.75, 1.0, u) * 0.8 if anim else 0.0)
 			var raised := home.lerp(_target, 0.6) + Vector3(0.0, (lift + 0.25 * sin(_t * 32.0) * u) * model_scale * minf(u * 3.0, 1.0), 0.0)
 			_foot_w[_leg] = _foot_w[_leg].lerp(raised, clampf(10.0 * delta, 0.0, 1.0))
+			_jaw_target = 0.05 # clenched teeth while shifting weight over supporting legs
+			_slump_roll = lerpf(_slump_roll, -leg_side * 0.11 * u, clampf(8.0 * delta, 0.0, 1.0))
+			_slump_pitch = lerpf(_slump_pitch, 0.05 * u, clampf(8.0 * delta, 0.0, 1.0))
 		Atk.BREATH:
 			# The furnace swings onto Space Nomad until the lock; the stream itself then turns slowly (breath_turn_speed).
 			if tracking:
 				_track(to_p, delta, rate)
-			_jaw_target = lerpf(0.2, 0.8, u)
+			_jaw_target = lerpf(0.2, 0.92, u)
 			_fire_power = lerpf(_fire_power, 2.0 + 4.0 * u, clampf(6.0 * delta, 0.0, 1.0))
-			_slump_pitch = lerpf(_slump_pitch, (-0.07 * smoothstep(0.5, 1.0, u)) if anim else 0.0, clampf(6.0 * delta, 0.0, 1.0)) # rears back to draw breath
+			_slump_pitch = lerpf(_slump_pitch, (-0.11 * smoothstep(0.25, 1.0, u)) if anim else 0.0, clampf(6.0 * delta, 0.0, 1.0)) # rears back wide to draw breath
+			_slump_roll = lerpf(_slump_roll, 0.0, clampf(6.0 * delta, 0.0, 1.0))
+			for i in 2:
+				var b_side := -1.0 if i == 0 else 1.0
+				_hand_goal[i] = HAND_IDLE[i].lerp(Vector3(b_side * 4.4, 4.9, 3.8), u)
+				_grip_goal[i] = 0.0
 			_place_cone()
 			_tele_ring.set_shader_parameter("fill", u)
 		Atk.CHARGE:
@@ -1476,11 +1511,9 @@ func _update_windup(delta: float, to_p: Vector3) -> void:
 			_tuck = clampf((u - 0.45) / 0.35, 0.0, 1.0)
 			_ride = lerpf(0.45, 0.0, clampf((u - 0.55) / 0.35, 0.0, 1.0))
 			_jaw_target = 0.5
+			_slump_pitch = lerpf(_slump_pitch, 0.08 * u, clampf(6.0 * delta, 0.0, 1.0))
 			_fire_power = lerpf(_fire_power, 2.0 + 3.0 * u, clampf(6.0 * delta, 0.0, 1.0))
 			_tele_lane.set_shader_parameter("fill", u)
-			if show_attack_destination_indicators:
-				_show_lane()
-				_tele_lane.set_shader_parameter("fill", u)
 			for i in 2:
 				_hand_goal[i] = Vector3((-1.0 if i == 0 else 1.0) * 2.4, 3.4, 5.6)
 				_grip_goal[i] = 1.0
@@ -1520,7 +1553,7 @@ func _step_f(u: float, edge: float) -> float:
 	return 1.0 if u >= edge else 0.0
 
 func _leg_launch_time() -> float:
-	return maxf(leg_shot_cycle_duration, 0.6) * clampf(leg_shot_launch_ratio, 0.05, 0.6)
+	return maxf(leg_shot_cycle_duration, 0.6) * clampf(leg_shot_launch_ratio * _tele_k("LEGSHOT"), 0.05, 0.6)
 
 func _leg_stun_end() -> float:
 	var d := maxf(leg_shot_cycle_duration, 0.6)
@@ -1536,6 +1569,7 @@ func _start_act() -> void:
 	_t = 0.0
 	_hit_done = false
 	_impact_done = false
+	_set_engine_tint(Color(1.0, 0.45, 0.12), Color(1.0, 0.1, 0.04))
 	_set_glow(0.0)
 	match _atk:
 		Atk.BREATH:

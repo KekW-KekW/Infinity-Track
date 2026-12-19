@@ -59,6 +59,15 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 ## Bleed lost per second (0 = it stays until it bursts).
 @export var bleed_decay_per_second: float = 0.0
 
+@export_group("Bleed weapons (any weapon with the Bleed status)")
+## Bleed a Bleed weapon adds per hit (the battleaxe, kusarigama and harpoon keep their own numbers).
+@export var weapon_bleed_per_hit: float = 20.0
+## Bleed a Bleed gun adds per bullet (guns fire fast, so less per hit) ...
+@export var gun_bleed_per_hit: float = 12.0
+## ... but its burst takes this much more of the enemy's max HP than a normal weapon's bleed burst.
+@export var gun_bleed_burst_multiplier: float = 1.5
+@export var gun_ids: PackedStringArray = PackedStringArray(["pistol", "machine_gun", "shotgun", "sniper_rifle"])
+
 @export_group("Battleaxe")
 ## Bleed a Bleed battleaxe adds per hit at Rare (its lowest rarity); +bleed_buildup_per_rarity per rarity above.
 @export var battleaxe_bleed_per_hit: float = 33.0
@@ -580,6 +589,12 @@ func _step_stuns() -> void:
 			t.set_physics_process(true)
 
 # ---------------------------------------------------------------- bleed
+
+## One hit of a Bleed-status weapon (called from weapon_archetype_combat.gd). Guns build less per bullet but burst harder.
+func weapon_bleed_hit(t: Node3D, weapon_id: String, rarity: int) -> void:
+	var gun := gun_ids.has(weapon_id)
+	var amount := (gun_bleed_per_hit if gun else weapon_bleed_per_hit) + bleed_buildup_per_rarity * float(maxi(rarity - kusarigama_base_rarity, 0))
+	add_bleed(t, amount, bleed_burst(rarity) * (gun_bleed_burst_multiplier if gun else 1.0))
 
 func add_bleed(t: Node3D, amount: float, burst_fraction: float) -> void:
 	if t == null or not is_instance_valid(t) or t.get("alive") == false or amount <= 0.0:

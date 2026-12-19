@@ -107,7 +107,7 @@ const ICE := Color(0.65, 0.92, 1.0)
 ## Every weapon comes in the game's five rarities (item_rarity.gd: 0 Common, 1 Uncommon, 2 Rare, 3 Epic, 4 Legendary).
 ## Each list holds one value per rarity, Common first.
 ## Base damage x this. (Rolled item buffs such as BLADE DAMAGE stack on top, as they do for the game's blades.)
-@export var rarity_damage_scale: PackedFloat32Array = PackedFloat32Array([1.0, 1.1, 1.22, 1.36, 1.5])
+@export var rarity_damage_scale: PackedFloat32Array = PackedFloat32Array([0.75, 0.88, 1.0, 1.15, 1.3])
 ## Attack speed x this (cooldown and wind-up are divided by it).
 @export var rarity_speed_scale: PackedFloat32Array = PackedFloat32Array([1.0, 1.0, 1.04, 1.08, 1.12])
 ## Knockback distance x this (the weapon keeps its Low / Medium / Big tier).
@@ -956,11 +956,29 @@ func _deal(id: String, target: Node3D, damage: float, info: Dictionary) -> float
 			dealt = float(el.call("blade_hit", target, damage))
 		else:
 			target.call("take_hit", damage)
+	if damage > 0.0:
+		_bleed_status_hit(id, target)
 	weapon_hit.emit(id, target, dealt, info)
 	if auto_hit_marker_sfx and damage > 0.0 and _marker_frame != Engine.get_process_frames():
 		_marker_frame = Engine.get_process_frames()
 		BladeSfx.play_hit_marker(self)
 	return dealt
+
+## Weapons with their own Bleed code in weapon_archetype_combat.gd (the generic Bleed-status hit skips them).
+@export var own_bleed_weapon_ids: PackedStringArray = PackedStringArray(["battleaxe", "kusarigama", "harpoon"])
+
+## Dec 18: any other equipped weapon whose item has status "bleed" builds Bleed on every hit (WeaponSpecials.weapon_bleed_hit;
+## guns build less per bullet but burst harder).
+func _bleed_status_hit(id: String, target: Node3D) -> void:
+	if own_bleed_weapon_ids.has(id) or special_handler == null or not is_instance_valid(special_handler):
+		return
+	var sp: Variant = special_handler.get("specials")
+	if not (sp is Object) or not (sp as Object).has_method("weapon_bleed_hit") or not Engine.has_meta("infinity_train_inventory_state"):
+		return
+	var st: Variant = Engine.get_meta("infinity_train_inventory_state")
+	var eq: Variant = (st as Dictionary).get("equipped_weapon", {}) if st is Dictionary else {}
+	if eq is Dictionary and str((eq as Dictionary).get("archetype", "")) == id and str((eq as Dictionary).get("status", "")) == "bleed":
+		(sp as Object).call("weapon_bleed_hit", target, id, int((eq as Dictionary).get("rarity", 0)))
 
 ## A projectile of weapon `id` struck `target` after flying `travelled` metres along `dir`. `blast` groups shotgun pellets.
 func projectile_hit(id: String, target: Node3D, dir: Vector3, travelled: float, thrower: Node3D, blast: Dictionary = {}) -> void:
@@ -972,7 +990,7 @@ func projectile_hit(id: String, target: Node3D, dir: Vector3, travelled: float, 
 	var dmg := damage_of(id) * float(blast.get("damage_scale", 1.0))
 	var info := {"tier": str(d["tier"]), "ranged": true}
 	if bool(blast.get("headshot", false)):
-		dmg *= headshot_multiplier
+		dmg *= float(d.get("headshot_mult", headshot_multiplier)) # per gun (pistol 2x, MG 1.5x, shotgun 1.3x), else the sniper's
 		info["headshot"] = true
 		var el := get_node_or_null("/root/Elements")
 		if el != null and el.has_method("_float_text"):

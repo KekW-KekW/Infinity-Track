@@ -48,7 +48,7 @@ enum Phase { GREEN, RED, DONE }
 ## Data Chips awarded to Space Nomad for every runner shot.
 @export var credits_per_npc_death: int = 1
 ## Damage dealt to Space Nomad when shot for moving on red.
-@export var player_shot_damage: float = 9999.0
+@export var player_shot_damage: float = 50.0
 @export_range(0.0, 1.0, 0.01) var gunshot_volume: float = 0.9
 ## Run length vs. the original car (2.0 = twice as long from the start huts to the finish line and statue).
 @export_range(1.0, 4.0, 0.1) var squid_length_multiplier: float = 2.0

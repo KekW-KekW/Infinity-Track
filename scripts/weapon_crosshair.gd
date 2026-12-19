@@ -7,6 +7,9 @@ var _at: Vector2 = Vector2.ZERO
 var _draw_k: float = 0.0
 ## Sniper scope amount (0 = off, 1 = fully scoped): draws the dark scope rim and fine reticle lines.
 var scope_k: float = 0.0
+## Staff aim focus (spell_system.gd keeps the crosshair up while a staff is held): -1 = not a staff, 0 = staff held,
+## 1 = right-click held. Four ticks sit around the ring and close in as the aim focuses.
+var staff_aim_k: float = -1.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -48,3 +51,9 @@ func _draw() -> void:
 	draw_arc(_at, r, 0.0, TAU, 64, col, w, true)
 	draw_circle(_at, dot + 1.0, outline)
 	draw_circle(_at, dot, col)
+	if staff_aim_k >= 0.0:
+		var gap := lerpf(r + 12.0, r + 3.0, clampf(staff_aim_k, 0.0, 1.0))
+		var tick := lerpf(5.0, 8.0, clampf(staff_aim_k, 0.0, 1.0))
+		for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			draw_line(_at + d * gap, _at + d * (gap + tick), outline, w + 2.0, true)
+			draw_line(_at + d * gap, _at + d * (gap + tick), col, w, true)

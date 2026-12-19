@@ -294,6 +294,9 @@ func _strike_along(a: Vector3, b: Vector3) -> void:
 		var at := a + seg * float(f["u"])
 		if kind == "lob":
 			global_position = at
+			if bool(f.get("head", false)) and float(def.get("headshot_impact", 0.0)) > 0.0: # launcher headshot: extra impact hit first
+				var base_dmg: float = manager.call("damage_of", weapon_id)
+				manager.call("_deal", weapon_id, t, float(def["headshot_impact"]) * base_dmg / maxf(float(def.get("damage", 1.0)), 0.01), {"tier": str(def.get("tier", "")), "headshot": true})
 			_detonate(at)
 			return
 		var flat := Vector3(_vel.x, 0.0, _vel.z)

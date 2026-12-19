@@ -36,6 +36,15 @@ const THEMES := {
 	"demon": {"a": Color(2.6, 0.55, 0.15), "b": Color(0.6, 0.05, 0.05), "dust": Color(0.18, 0.15, 0.14), "light": Color(1.0, 0.3, 0.12), "rise": 1.5, "debris": "ash", "shimmer": true},
 	"steam": {"a": Color(3.0, 1.4, 0.4), "b": Color(1.4, 0.3, 0.05), "dust": Color(0.55, 0.53, 0.52), "light": Color(1.0, 0.55, 0.2), "rise": 2.4, "debris": "ember", "shimmer": true},
 	"sea": {"a": Color(1.8, 2.2, 2.4), "b": Color(2.4, 1.6, 0.4), "dust": Color(0.78, 0.86, 0.9), "light": Color(0.9, 0.85, 0.6), "rise": 0.7, "debris": "spray", "shimmer": false},
+	"plasma_cyan": {"a": Color(0.55, 2.5, 3.5), "b": Color(0.12, 0.95, 1.9), "dust": Color(0.55, 0.88, 1.0), "light": Color(0.2, 0.88, 1.0), "rise": 1.1, "debris": "crystal", "shimmer": false},
+	"solar_gold": {"a": Color(3.5, 2.45, 0.5), "b": Color(1.9, 0.95, 0.12), "dust": Color(0.52, 0.4, 0.18), "light": Color(1.0, 0.76, 0.2), "rise": 2.0, "debris": "ember", "shimmer": true},
+	"crimson": {"a": Color(3.3, 0.3, 0.38), "b": Color(1.45, 0.05, 0.12), "dust": Color(0.32, 0.1, 0.12), "light": Color(1.0, 0.16, 0.22), "rise": 1.6, "debris": "ember", "shimmer": true},
+	"ice_violet": {"a": Color(1.75, 1.1, 3.2), "b": Color(0.62, 0.28, 1.65), "dust": Color(0.76, 0.7, 0.98), "light": Color(0.62, 0.42, 1.0), "rise": 0.7, "debris": "crystal", "shimmer": true},
+	"blizzard": {"a": Color(2.7, 2.9, 3.2), "b": Color(1.2, 1.45, 1.85), "dust": Color(0.94, 0.97, 1.0), "light": Color(0.85, 0.94, 1.0), "rise": 1.4, "debris": "crystal", "shimmer": true},
+	"venom": {"a": Color(1.55, 3.1, 0.38), "b": Color(0.45, 1.35, 0.1), "dust": Color(0.32, 0.46, 0.2), "light": Color(0.52, 1.0, 0.22), "rise": 1.3, "debris": "ash", "shimmer": false},
+	"amber": {"a": Color(3.1, 1.75, 0.26), "b": Color(1.45, 0.55, 0.06), "dust": Color(0.44, 0.3, 0.16), "light": Color(1.0, 0.58, 0.14), "rise": 1.5, "debris": "ember", "shimmer": true},
+	"magenta": {"a": Color(3.1, 0.45, 2.55), "b": Color(1.4, 0.1, 1.15), "dust": Color(0.42, 0.16, 0.38), "light": Color(1.0, 0.22, 0.85), "rise": 1.2, "debris": "ember", "shimmer": false},
+	"abyss": {"a": Color(1.55, 0.32, 2.95), "b": Color(0.26, 0.03, 0.58), "dust": Color(0.1, 0.07, 0.14), "light": Color(0.52, 0.18, 0.98), "rise": 1.3, "debris": "ash", "shimmer": false},
 }
 
 var theme: String = "fire"
@@ -48,6 +57,9 @@ var _streak_tex: GradientTexture2D
 var _mats: Dictionary = {}
 static var _ripple_shader: Shader
 static var _shimmer_shader: Shader
+static var _sfx_cache: Dictionary = {}
+var _sfx_voices: Array[AudioStreamPlayer3D] = []
+var _sfx_idx: int = 0
 
 func setup(theme_name: String, enabled: bool, intensity: float, exact_markers: bool = false) -> void:
 	theme = theme_name if THEMES.has(theme_name) else "fire"
@@ -66,6 +78,9 @@ func _active() -> bool:
 
 func _pal(th: String) -> Dictionary:
 	return THEMES.get(th if th != "" else theme, THEMES["fire"])
+
+func theme_light(th: String) -> Color:
+	return (_pal(th).get("light", Color(1.0, 0.5, 0.2)) as Color)
 
 func _n(base: float) -> int:
 	return maxi(int(round(base * telegraph_effect_intensity)), 1)
@@ -391,6 +406,204 @@ func air_pressure(at: Vector3, radius: float, dur: float, th: String = "") -> vo
 	root.add_child(down)
 	_track(root, dur, "pressure", {"blow": blow, "down": down, "shake": true})
 
+## Sharp spinning lock-on flare + orbiting sparks on a visor, muzzle, weapon tip or chest core (no floor geometry).
+func halo_flare(anchor: Node3D, offset: Vector3, dur: float, th: String = "", size: float = 1.0, spin_speed: float = 7.5) -> Node3D:
+	if not _active() or anchor == null or not is_instance_valid(anchor):
+		return null
+	var p := _pal(th)
+	var root := Node3D.new()
+	anchor.add_child(root)
+	root.position = offset
+	_cull_extra()
+	var star_a := MeshInstance3D.new()
+	var qm_a := QuadMesh.new()
+	qm_a.size = Vector2(1.45 * size, 0.22 * size)
+	star_a.mesh = qm_a
+	star_a.material_override = _glow_mat(p.a, true)
+	star_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(star_a)
+	var star_b := MeshInstance3D.new()
+	var qm_b := QuadMesh.new()
+	qm_b.size = Vector2(0.22 * size, 1.45 * size)
+	star_b.mesh = qm_b
+	star_b.material_override = _glow_mat(p.b, true)
+	star_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(star_b)
+	var ring := _emitter(_n(22), 0.45, p.a, 0.12 * clampf(size, 0.5, 2.4), true)
+	ring.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	ring.emission_ring_axis = Vector3.FORWARD
+	ring.emission_ring_radius = 0.55 * size
+	ring.emission_ring_inner_radius = 0.42 * size
+	ring.emission_ring_height = 0.05
+	ring.orbit_velocity_min = 0.8
+	ring.orbit_velocity_max = 1.5
+	ring.gravity = Vector3.ZERO
+	root.add_child(ring)
+	var light := _light(p.light, 3.6 * size)
+	root.add_child(light)
+	_track(root, dur, "halo", {"sa": star_a, "sb": star_b, "light": light, "spin": spin_speed, "size": size})
+	return root
+
+## Wide inward-spiraling wind streaks + motes sucked into a mouth, chest or palm (roar/breath/vacuum/grab/nova tell).
+func vortex_pull(anchor: Node3D, offset: Vector3, dur: float, th: String = "", radius: float = 2.2) -> Node3D:
+	if not _active() or anchor == null or not is_instance_valid(anchor):
+		return null
+	var p := _pal(th)
+	var root := Node3D.new()
+	anchor.add_child(root)
+	root.position = offset
+	_cull_extra()
+	var pull := _streaks(p, _n(34), 0.55, Color(p.a.r * 0.75, p.a.g * 0.75, p.a.b * 0.75, 0.75))
+	pull.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE_SURFACE
+	pull.emission_sphere_radius = radius
+	pull.initial_velocity_min = 0.1
+	pull.initial_velocity_max = 0.4
+	pull.radial_accel_min = -14.0 * clampf(radius * 0.5, 0.6, 2.5)
+	pull.radial_accel_max = -9.0 * clampf(radius * 0.5, 0.6, 2.5)
+	pull.tangential_accel_min = 3.5
+	pull.tangential_accel_max = 6.5
+	pull.gravity = Vector3.ZERO
+	root.add_child(pull)
+	var core := _emitter(_n(18), 0.6, p.b, 0.45 * clampf(radius * 0.45, 0.5, 2.0), true)
+	core.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	core.emission_sphere_radius = 0.25 * radius
+	core.gravity = Vector3.ZERO
+	core.scale_amount_curve = _grow_curve()
+	root.add_child(core)
+	var light := _light(p.light, radius * 2.2)
+	root.add_child(light)
+	_track(root, dur, "vortex", {"pull": pull, "light": light})
+	return root
+
+## Directional crackling sparks & vapor jetting along a cocked limb, claw or blade in the plane of the upcoming strike.
+func limb_arc_sparks(anchor: Node3D, offset: Vector3, jet_dir: Vector3, dur: float, th: String = "", span: float = 1.1) -> Node3D:
+	if not _active() or anchor == null or not is_instance_valid(anchor):
+		return null
+	var p := _pal(th)
+	var root := Node3D.new()
+	anchor.add_child(root)
+	root.position = offset
+	_cull_extra()
+	var jd := jet_dir.normalized() if jet_dir.length_squared() > 0.001 else Vector3.UP
+	var sparks := _debris(p, _n(26), 0.5)
+	sparks.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	sparks.emission_box_extents = Vector3(0.16, span * 0.45, 0.16)
+	sparks.direction = jd
+	sparks.spread = 28.0
+	sparks.initial_velocity_min = 1.8
+	sparks.initial_velocity_max = 4.2
+	sparks.gravity = Vector3(0.0, -3.5 + p.rise, 0.0)
+	root.add_child(sparks)
+	var trail := _streaks(p, _n(20), 0.35, Color(p.a.r * 0.7, p.a.g * 0.7, p.a.b * 0.7, 0.7))
+	trail.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	trail.emission_box_extents = Vector3(0.14, span * 0.45, 0.14)
+	trail.direction = jd
+	trail.spread = 16.0
+	trail.initial_velocity_min = 2.5
+	trail.initial_velocity_max = 5.5
+	root.add_child(trail)
+	var light := _light(p.light, 2.8 * clampf(span, 0.6, 2.2))
+	root.add_child(light)
+	_track(root, dur, "limb", {"sparks": sparks, "light": light})
+	return root
+
+## Multi-beat silhouette pulse on the boss body (2 quick beats = fast combo, 3-4 accelerating beats = heavy slam/leap).
+func body_aura_pulse(anchor: Node3D, height: float, dur: float, th: String = "", beats: int = 3) -> Node3D:
+	if not _active() or anchor == null or not is_instance_valid(anchor):
+		return null
+	var p := _pal(th)
+	var root := Node3D.new()
+	anchor.add_child(root)
+	root.position = Vector3(0.0, height * 0.5, 0.0)
+	_cull_extra()
+	var aura := _emitter(_n(28), 0.65, Color(p.a.r, p.a.g, p.a.b, 0.55), clampf(height * 0.28, 0.35, 1.4), true)
+	aura.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	aura.emission_box_extents = Vector3(height * 0.22, height * 0.42, height * 0.22)
+	aura.direction = Vector3.UP
+	aura.spread = 35.0
+	aura.initial_velocity_min = 0.6
+	aura.initial_velocity_max = 1.8
+	aura.gravity = Vector3(0.0, 0.8 * p.rise, 0.0)
+	aura.scale_amount_curve = _grow_curve()
+	root.add_child(aura)
+	var light := _light(p.light, maxf(height * 2.2, 3.5))
+	root.add_child(light)
+	_track(root, dur, "pulse", {"aura": aura, "light": light, "beats": maxi(beats, 1)})
+	return root
+
+## Distinct procedural 3D wind-up audio tell (cached per preset, skipped in headless mode).
+## Presets: "whine_rise", "metallic_scrape", "hydraulic_hiss", "sub_rumble", "feral_snarl", "bellow_inhale", "frost_chime", "fuse_sizzle".
+func windup_sfx(at_world: Vector3, preset: String, pitch: float = 1.0, db: float = -5.0) -> void:
+	if not _active() or DisplayServer.get_name() == "headless":
+		return
+	if _sfx_voices.is_empty():
+		for k in 3:
+			var ap := AudioStreamPlayer3D.new()
+			ap.unit_size = 14.0
+			ap.max_db = 2.0
+			ap.bus = &"SFX" if AudioServer.get_bus_index("SFX") >= 0 else &"Master"
+			add_child(ap)
+			_sfx_voices.append(ap)
+	if not _sfx_cache.has(preset):
+		_sfx_cache[preset] = _synth_preset(preset)
+	var v := _sfx_voices[_sfx_idx % _sfx_voices.size()]
+	_sfx_idx += 1
+	v.global_position = at_world
+	v.stream = _sfx_cache[preset]
+	v.pitch_scale = clampf(pitch, 0.35, 2.6)
+	v.volume_db = db
+	v.play()
+
+static func _synth_preset(preset: String) -> AudioStreamWAV:
+	var rate := 22050
+	var dur := 0.65
+	var f0 := 180.0
+	var f1 := 480.0
+	var noise := 0.25
+	var fm_hz := 0.0
+	var fm_depth := 0.0
+	var harm2 := 0.25
+	var harm3 := 0.0
+	var curve_pow := 1.0
+	match preset:
+		"whine_rise":
+			dur = 0.72; f0 = 240.0; f1 = 1180.0; noise = 0.08; harm2 = 0.35; curve_pow = 1.8
+		"metallic_scrape":
+			dur = 0.52; f0 = 680.0; f1 = 1420.0; noise = 0.45; harm2 = 0.5; harm3 = 0.4; fm_hz = 46.0; fm_depth = 0.22
+		"hydraulic_hiss":
+			dur = 0.55; f0 = 520.0; f1 = 160.0; noise = 1.35; harm2 = 0.15; curve_pow = 0.6
+		"sub_rumble":
+			dur = 0.8; f0 = 58.0; f1 = 118.0; noise = 0.45; harm2 = 0.45; fm_hz = 13.0; fm_depth = 0.55
+		"feral_snarl":
+			dur = 0.5; f0 = 115.0; f1 = 175.0; noise = 0.55; harm2 = 0.4; harm3 = 0.25; fm_hz = 29.0; fm_depth = 0.65
+		"bellow_inhale":
+			dur = 0.85; f0 = 82.0; f1 = 235.0; noise = 0.75; harm2 = 0.35; harm3 = 0.2; fm_hz = 9.0; fm_depth = 0.35
+		"frost_chime":
+			dur = 0.6; f0 = 1050.0; f1 = 1760.0; noise = 0.18; harm2 = 0.45; harm3 = 0.5; fm_hz = 22.0; fm_depth = 0.18
+		"fuse_sizzle":
+			dur = 0.58; f0 = 820.0; f1 = 620.0; noise = 1.5; harm2 = 0.2; fm_hz = 64.0; fm_depth = 0.8
+	var n := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var ph := 0.0
+	var lp := 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = preset.hash()
+	for i in n:
+		var u := float(i) / float(n)
+		var f := lerpf(f0, f1, pow(u, curve_pow))
+		ph += TAU * f / float(rate)
+		var env := minf(u * 10.0, 1.0) * pow(1.0 - u, 0.55)
+		lp = lerpf(lp, rng.randf_range(-0.5, 0.5), 0.28)
+		var mod := 1.0 - fm_depth * 0.5 * (1.0 + sin(TAU * fm_hz * float(i) / float(rate))) if fm_hz > 0.0 else 1.0
+		var sig := (sin(ph) * 0.52 + sin(ph * 2.01) * harm2 + sin(ph * 3.47) * harm3) * mod + lp * noise
+		data.encode_s16(i * 2, int(clampf(tanh(sig * 1.25) * env, -1.0, 1.0) * 28000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	return w
+
 ## Cancels every live telegraph (boss died, a cutscene started).
 func stop_all() -> void:
 	for e: Dictionary in _live:
@@ -440,6 +653,25 @@ func _process(delta: float) -> void:
 			"debris", "pressure":
 				if e.get("shake", false):
 					shake = maxf(shake, ramp * 0.7)
+			"halo":
+				var sp: float = float(e.get("spin", 7.5))
+				var sz: float = (0.35 + 0.95 * ramp) * I
+				(e.sa as Node3D).rotation.z = e.t * sp
+				(e.sb as Node3D).rotation.z = e.t * sp
+				(e.sa as Node3D).scale = Vector3.ONE * maxf(sz, 0.02)
+				(e.sb as Node3D).scale = Vector3.ONE * maxf(sz, 0.02)
+				(e.light as OmniLight3D).light_energy = (0.5 + 2.8 * ramp) * I
+			"vortex":
+				(e.pull as CPUParticles3D).speed_scale = 0.7 + 1.5 * ramp
+				(e.light as OmniLight3D).light_energy = (0.4 + 3.0 * ramp) * I * (0.85 + 0.15 * sin(e.t * 22.0))
+			"limb":
+				(e.sparks as CPUParticles3D).speed_scale = 0.6 + 1.4 * ramp
+				(e.light as OmniLight3D).light_energy = (0.4 + 2.4 * ramp) * I
+			"pulse":
+				var b_cnt := float(e.get("beats", 3))
+				var beat := 0.5 + 0.5 * sin(u * u * b_cnt * TAU)
+				(e.aura as CPUParticles3D).speed_scale = 0.6 + 1.4 * beat
+				(e.light as OmniLight3D).light_energy = (0.35 + 3.1 * beat * (0.45 + 0.55 * ramp)) * I
 		if e.t >= e.dur and not e.get("ending", false):
 			_finish(e)
 		if e.get("ending", false) and e.t >= e.dur + e.get("tail", 1.2):

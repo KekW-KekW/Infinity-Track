@@ -212,6 +212,18 @@ func biodome_immovable(enemy: Node, weight: float = -2.0) -> bool:
 	var entry := enemy_entry(enemy)
 	return entry.size() >= 2 and str(entry[0]) == biodome_room_name and weight >= biodome_immovable_min_weight
 
+## Staff & Scroll spells (spell_system.gd): can a spell of weight `spell_weight` move this enemy?
+## inclusive = true: enemies at or below spell_weight move (Water push, weight 4).
+## inclusive = false: only enemies lighter than spell_weight move (Gravity Ball pull: weight 3 and heavier stay put).
+## An enemy with no assigned weight moves; the Biodome rule always holds.
+func spell_can_move(enemy: Node, spell_weight: float, inclusive: bool = true) -> bool:
+	var ew := enemy_weight(enemy)
+	if ew < 0.0:
+		return true
+	if biodome_immovable(enemy, ew):
+		return false
+	return ew <= spell_weight if inclusive else ew < spell_weight
+
 ## Feet `weapon_id` shoves `enemy`. Negative = the weight rules don't apply (use the old tier knockback).
 func knockback_feet(weapon_id: String, enemy: Node) -> float:
 	if not weight_knockback_enabled:

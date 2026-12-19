@@ -51,8 +51,7 @@ var nav: IkeaNav = null
 var clack_volume_db: float = -2.0
 
 var state: int = State.STALK
-## True once the player came into range or struck it; never resets.
-var aggroed: bool = false
+## `aggroed` (true once the player came into range or struck it; never resets) is inherited from car_enemy_base.gd.
 var _struck: bool = false
 var _grabbing: bool = false
 var _stride: float = 0.0

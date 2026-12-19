@@ -50,6 +50,8 @@ const DAIS_Z := -9.0
 ## Each opened mini locker pays a random whole number of Data Chips from min to max (inclusive).
 @export_range(1, 100, 1) var mini_locker_min_credits: int = 3
 @export_range(1, 100, 1) var mini_locker_max_credits: int = 8
+## Chance (0-1) that opening a mini locker also drops a health potion.
+@export_range(0.0, 1.0, 0.01) var mini_locker_potion_chance: float = 0.3
 ## How close (m, to the locker door) Space Nomad must be for [E] to open a mini locker.
 @export_range(0.6, 4.0, 0.05) var locker_interact_range: float = 1.7
 @export_group("Treasure")
@@ -59,6 +61,8 @@ const DAIS_Z := -9.0
 @export var treasure_payout_chips: int = 50
 ## Random-rarity equipment pieces (armor or weapon, 50/50) paid out WITH the chips, for a real chest and for a beaten Mimic.
 @export var treasure_equipment_pieces: int = 1
+## Chance (0-1) that opening a real (non-Mimic) chest also drops a random totem (relic) next to the player. 0 = never.
+@export_range(0.0, 1.0, 0.01) var chest_relic_chance: float = 0.30
 ## Distance at which E opens the chest.
 @export var chest_interact_range: float = 2.8
 ## Extra Data Chips a defeated Mimic bursts out (on top of the guaranteed reward and its normal kill chips).
@@ -576,6 +580,7 @@ func _build_lockers() -> void:
 		lk.set("locker_number", n)
 		lk.set("min_credits", mini_locker_min_credits)
 		lk.set("max_credits", mini_locker_max_credits)
+		lk.set("potion_chance", mini_locker_potion_chance)
 		lk.set("interact_range", locker_interact_range)
 		lk.set("mats", mats)
 		lk.set("font", project_font)
@@ -642,6 +647,8 @@ func _open_chest(idx: int) -> void:
 		tw.tween_property(root, "scale", root.scale * 1.15, 0.1)
 		tw.tween_property(root, "scale", root.scale, 0.15)
 	_grant_reward(pos + Vector3(0.0, 1.0, 0.0) + inward * 0.4, "")
+	if randf() < chest_relic_chance and get_node_or_null("/root/Relics") != null:
+		get_node("/root/Relics").call("drop_chest_relic", pos)
 	chests_resolved += 1
 	_update_counter()
 	_try_unlock()
@@ -818,7 +825,7 @@ func _update_counter() -> void:
 	var lk := "LOCKERS %d/%d" % [lockers_opened, lockers.size()]
 	if counter_label != null:
 		if not exit_locked:
-			counter_label.text = "EXIT UNLOCKED | %s" % lk
+			counter_label.text = ""
 			counter_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.5))
 		else:
 			counter_label.text = ("EXIT LOCKED // OPEN THE VAULT CACHE | THREATS %d | %s" if _helpers_on() else "EXIT LOCKED | THREATS %d | %s") % [_threats_left(), lk]
@@ -985,7 +992,7 @@ func _try_interact() -> void:
 
 func _complete_car() -> void:
 	is_exiting = true
-	complete_label.visible = true
+	complete_label.visible = false  # AREA COMPLETE text removed
 	if player.has_method("set_controls_enabled"):
 		player.call("set_controls_enabled", false, false)
 	if _resolve_next_level_path() == "":

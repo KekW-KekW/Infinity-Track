@@ -110,7 +110,7 @@ const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 ## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
 @export var windup_charge_duration_multiplier: float = 1.0
 ## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
-@export var telegraph_timing_multipliers: Dictionary = {"CLEAVE": 1.0, "SWEEP": 1.0, "SLAM": 1.0, "SPIKES": 1.0, "PILLARS": 1.0, "NOVA": 1.0, "LUNGE": 1.0}
+@export var telegraph_timing_multipliers: Dictionary = {"CLEAVE": 1.06, "SWEEP": 0.9, "SLAM": 1.0, "SPIKES": 0.85, "PILLARS": 1.15, "NOVA": 1.0, "LUNGE": 0.92}
 ## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
 @export var charged_windup_moves: Dictionary = {"SLAM": 1.5, "NOVA": 1.7}
 ## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
@@ -136,35 +136,71 @@ func _make_fx(theme: String) -> void:
 	_ground_guard.default_blend_time = animation_blend_min
 	add_child(_ground_guard)
 const ATK_KEYS := ["CLEAVE", "SWEEP", "SLAM", "SPIKES", "PILLARS", "NOVA", "LUNGE"]
+var _pose_pitch: float = 0.0
+var _pose_yaw: float = 0.0
+var _pose_roll: float = 0.0
+var _pose_dip: float = 0.0
+var _base_holder_y: float = 0.0
+var _sweep_dir: float = 1.0
 
-## Called as a wind-up starts: cold air and ice tell what is coming; no floor outline.
+func _set_frost_tint(col: Color) -> void:
+	if _glow != null:
+		_glow.light_color = col
+	if _eye_mat != null:
+		_eye_mat.albedo_color = Color(col.r * 2.2, col.g * 2.2, col.b * 2.4)
+	if _gather != null and _gather.mesh != null and _gather.mesh.material is StandardMaterial3D:
+		(_gather.mesh.material as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, 0.85)
+
+func _reset_windup_pose() -> void:
+	_pose_pitch = 0.0
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = 0.0
+
+## Called as a wind-up starts: distinct color, weapon/body cue, pose and sound per move; no floor outline.
 func _telegraph_attack(a: int) -> void:
 	if _fx == null:
 		return
 	var w := _windup + _glide
 	var f := _lock_dir
 	var blade: Node3D = _gather if _gather != null and is_instance_valid(_gather) else self
-	var gy := global_position.y
 	match a:
-		Atk.CLEAVE: # frost mist curls off the halberd head, cold air drops in front of him
-			_fx.edge_glint(blade, Vector3.ZERO, w, "frost", 1.4)
+		Atk.CLEAVE: # icy sky-blue overhead sparks streaming up the spear blade + heavy steel scrape
+			_set_frost_tint(_fx.theme_light("frost"))
+			_fx.limb_arc_sparks(blade, Vector3.ZERO, Vector3(0.0, 1.0, -0.3), w, "frost", 1.35)
 			_fx.sweep_air(global_position, f, 1.0, melee_aoe_radius, cleave_half_angle_deg * 2.0, w, "frost", 1.6)
-		Atk.SWEEP: # ice crystals whirl round the side the halberd will sweep
-			_fx.edge_glint(blade, Vector3.ZERO, w, "frost", 1.4)
-			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, melee_aoe_radius * 1.05, sweep_half_angle_deg * 2.0, w, "frost", 1.0)
-		Atk.SLAM: # CHARGED: the halberd drinks in frost, the floor near Space Nomad crusts over and splits
-			_fx.charge(blade, Vector3.ZERO, w, "frost", 1.3)
-			_fx.ground_tremor(_leap_to, slam_aoe_radius * 0.5, w, "frost", gy)
-		Atk.SPIKES: # shards crystallise round the blade, a freezing draught pushes out ahead
-			_fx.charge(blade, Vector3.ZERO, w, "frost", 0.8)
-			_fx.lane_gust(global_position, f, 14.0, 3.0, w, "frost")
-		Atk.PILLARS: # frost creeps forward through the floor ahead of him
-			_fx.ground_tremor(global_position + f * pillar_spacing * pillar_count * 0.45, pillar_spacing * pillar_count * 0.5, w, "frost", gy)
-		Atk.NOVA: # CHARGED: cold gathers on his chest, the floor all round him rimes over
-			_fx.charge(self, Vector3(0.0, model_scale * 0.6, 0.0), w, "frost", 2.0)
-			_fx.ground_tremor(global_position, nova_radius, w, "frost", gy)
-		Atk.LUNGE: # ice skids out under his feet toward Space Nomad
-			_fx.lane_gust(global_position, f, 10.0, 1.4, w, "frost")
+			_fx.windup_sfx(global_position, "metallic_scrape", 0.88, -3.0)
+		Atk.SWEEP: # electric plasma-cyan glint + lateral gale on the coiled flank + rising blade whine
+			_sweep_dir = 1.0 if randf() < 0.5 else -1.0
+			_set_frost_tint(_fx.theme_light("plasma_cyan"))
+			_fx.edge_glint(blade, Vector3.ZERO, w, "plasma_cyan", 1.5)
+			_fx.sweep_air(global_position, f, _sweep_dir, melee_aoe_radius * 1.05, sweep_half_angle_deg * 2.0, w, "plasma_cyan", 1.0)
+			_fx.windup_sfx(global_position, "whine_rise", 1.24, -3.5)
+		Atk.SLAM: # CHARGED: deep ice-violet pulsing body aura + overhead blade charge + glacial rumble
+			_set_frost_tint(_fx.theme_light("ice_violet"))
+			_fx.charge(blade, Vector3.ZERO, w, "ice_violet", 1.4)
+			_fx.body_aura_pulse(self, model_scale * 0.65, w, "ice_violet", 4)
+			_fx.windup_sfx(global_position, "sub_rumble", 0.82, -2.5)
+		Atk.SPIKES: # diamond-white blizzard star-halo on the spear tip + crystalline chime
+			_set_frost_tint(_fx.theme_light("blizzard"))
+			_fx.halo_flare(blade, Vector3.ZERO, w, "blizzard", 1.15, 10.5)
+			_fx.lane_gust(global_position, f, 14.0, 3.0, w, "blizzard")
+			_fx.windup_sfx(global_position, "frost_chime", 1.28, -3.0)
+		Atk.PILLARS: # abyssal sea-teal sparks grounding down the shaft + low tectonic crackle
+			_set_frost_tint(_fx.theme_light("sea"))
+			_fx.limb_arc_sparks(blade, Vector3.ZERO, Vector3(0.0, -1.0, 0.35), w, "sea", 1.3)
+			_fx.lane_gust(global_position, f, pillar_spacing * pillar_count * 0.9, 2.4, w, "sea")
+			_fx.windup_sfx(global_position, "sub_rumble", 1.16, -3.0)
+		Atk.NOVA: # CHARGED: aurora-magenta chest vortex drawing frost inward + cavernous inhale
+			_set_frost_tint(_fx.theme_light("magenta"))
+			_fx.vortex_pull(self, Vector3(0.0, model_scale * 0.6, 0.0), w, "magenta", 2.8)
+			_fx.body_aura_pulse(self, model_scale * 0.6, w, "magenta", 5)
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.84, -2.5)
+		Atk.LUNGE: # golden rune-flare on his chest + pressurized skate hiss
+			_set_frost_tint(_fx.theme_light("solar_gold"))
+			_fx.halo_flare(self, Vector3(0.0, model_scale * 0.52, 0.35), _windup, "solar_gold", 1.0, 9.0)
+			_fx.lane_gust(global_position, f, 10.0, 1.4, w, "solar_gold")
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 1.18, -3.0)
 
 ## Seconds of each wind-up at multiplier 1.
 var cleave_windup: float = 0.75
@@ -310,6 +346,7 @@ func _build_model() -> void:
 	var inst := (load(String(_lib.get_meta("model"))) as PackedScene).instantiate() as Node3D
 	_k = model_scale / maxf(float(_lib.get_meta("height", 1.8)), 0.01)
 	_holder = MixamoModel.fit(inst, model_scale)
+	_base_holder_y = _holder.position.y
 	add_child(_holder)
 	for old in inst.find_children("*", "AnimationPlayer", true, false):
 		old.free()
@@ -761,6 +798,12 @@ func _process(delta: float) -> void:
 			_anim.speed_scale = _resume_speed
 		return
 	_t += delta
+	if _holder != null:
+		var pk := clampf(delta * 9.5, 0.0, 1.0)
+		_holder.rotation.x = lerpf(_holder.rotation.x, _pose_pitch, pk)
+		_holder.rotation.y = lerpf(_holder.rotation.y, _pose_yaw, pk)
+		_holder.rotation.z = lerpf(_holder.rotation.z, _pose_roll, pk)
+		_holder.position.y = lerpf(_holder.position.y, _base_holder_y - _pose_dip, pk)
 	match state:
 		State.DORMANT:
 			pass
@@ -802,6 +845,8 @@ func _enter_pace() -> void:
 	_pace_time = randf_range(pace_time_min, maxf(pace_time_min, pace_time_max)) / _speed()
 	if _mark != null:
 		_mark.visible = false
+	_reset_windup_pose()
+	_set_frost_tint(Color(0.5, 0.85, 1.0))
 	_set_charge(0.0)
 	_gather.emitting = false
 	_play(&"idle", 1.0, 0.2)
@@ -906,20 +951,9 @@ func _begin_attack(a: int) -> void:
 	_leap_to = global_position
 	if a == Atk.SLAM:
 		_aim_leap()
-	_sfx("charge", -1.0, [1.0, 1.15, 0.8, 1.35, 0.9, 1.5, 1.25][a])
 	_gather.emitting = true
 	attack_started.emit(ATK_NAMES[a])
 	_telegraph_attack(a)
-	if show_attack_destination_indicators or show_exact_target_markers:
-		match a:
-			Atk.CLEAVE:
-				_show_mark(global_position, melee_aoe_radius, cleave_half_angle_deg)
-			Atk.SWEEP:
-				_show_mark(global_position, melee_aoe_radius * 1.05, sweep_half_angle_deg)
-			Atk.SLAM:
-				_show_mark(_leap_to, slam_aoe_radius * 0.42, 180.0)
-			Atk.NOVA:
-				_show_mark(global_position, nova_radius, 180.0)
 
 ## Plays `clip` so that it reaches clip time `reach` exactly `seconds` from now: never faster than 1.6x or slower than 0.55x;
 ## when it would have to be faster, it starts part-way in instead (long spell clips keep their weight).
@@ -972,8 +1006,42 @@ func _update_attack(delta: float) -> void:
 			_lock_dir = _facing()
 		var u := clampf(_t / maxf(_windup, 0.01), 0.0, 1.0)
 		_set_charge(u * u)
-		if _mark != null and _mark.visible:
-			_mark_mat.set_shader_parameter("fill", u)
+		match _atk:
+			Atk.CLEAVE: # tall backward arch, spear drawn high overhead
+				_pose_pitch = -0.18 * u
+				_pose_yaw = -0.16 * u
+				_pose_roll = 0.07 * u
+				_pose_dip = 0.0
+			Atk.SWEEP: # deep lateral torso coil to the sweeping flank
+				_pose_pitch = 0.06 * u
+				_pose_yaw = 0.36 * _sweep_dir * u
+				_pose_roll = -0.12 * _sweep_dir * u
+				_pose_dip = 0.09 * u
+			Atk.SLAM: # spring-loaded crouch early, then high overhead arch mid-leap
+				_pose_pitch = lerpf(0.18, -0.16, u)
+				_pose_yaw = 0.0
+				_pose_roll = 0.0
+				_pose_dip = 0.22 * (1.0 - u)
+			Atk.SPIKES: # forward fencing thrust lean, right shoulder cocked back
+				_pose_pitch = 0.20 * u
+				_pose_yaw = -0.24 * u
+				_pose_roll = 0.08 * u
+				_pose_dip = 0.06 * u
+			Atk.PILLARS: # heavy haft-driving crouch, tilted over the shaft
+				_pose_pitch = 0.24 * u
+				_pose_yaw = 0.14 * u
+				_pose_roll = -0.14 * u
+				_pose_dip = 0.18 * u
+			Atk.NOVA: # chest thrown open skyward, slight levitation lift
+				_pose_pitch = -0.26 * u
+				_pose_yaw = 0.0
+				_pose_roll = 0.06 * sin(_t * 18.0) * u
+				_pose_dip = -0.06 * u
+			Atk.LUNGE: # low speed-skater coil before push-off
+				_pose_pitch = 0.28 * u
+				_pose_yaw = 0.24 * u
+				_pose_roll = 0.14 * u
+				_pose_dip = 0.24 * u
 		if _atk == Atk.SLAM:
 			_move_leap(clip)
 		if _t >= _windup:
@@ -1019,6 +1087,10 @@ func _move_leap(clip: StringName) -> void:
 func _begin_glide() -> void:
 	state = State.GLIDE
 	_locked = true
+	_pose_pitch = 0.16
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = 0.10
 	_leap_from = global_position
 	var to_p := _flat_to_player()
 	var reach := clampf(to_p.length() + 1.5, 3.0, skate_distance)
@@ -1038,6 +1110,8 @@ func _do_strike() -> void:
 	_locked = true
 	if _mark != null:
 		_mark.visible = false
+	_reset_windup_pose()
+	_set_frost_tint(Color(0.5, 0.85, 1.0))
 	_set_charge(0.0)
 	_gather.emitting = false
 	_strike()
@@ -1127,21 +1201,6 @@ func _in_wedge(radius: float, half_deg: float, fwd: Vector3) -> bool:
 
 ## Ice spray along the arc the halberd just cut (a fading fan only with the indicators switch on).
 func _swing_fx(radius: float, half_deg: float) -> void:
-	if show_attack_destination_indicators:
-		var mat := _mark_mat.duplicate() as ShaderMaterial
-		mat.set_shader_parameter("fill", 1.0)
-		var fan := MeshInstance3D.new()
-		fan.mesh = _mark.mesh
-		fan.material_override = mat
-		fan.top_level = true
-		fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(fan)
-		fan.global_position = Vector3(global_position.x, 0.08, global_position.z)
-		fan.scale = Vector3(radius, 1.0, radius)
-		fan.global_rotation = Vector3(0.0, rotation.y, 0.0)
-		var tw := create_tween()
-		tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("fill", v), 1.0, 0.0, 0.45)
-		tw.tween_callback(fan.queue_free)
 	var steps := 5 if half_deg < 90.0 else 11
 	for i in steps:
 		var a := rotation.y + deg_to_rad(lerpf(-half_deg, half_deg, float(i) / float(steps - 1)))

@@ -43,6 +43,13 @@ var aim_time: float = 1.15
 var lock_time: float = 0.5
 var bolt_damage: float = 12.0
 var strafe_range: float = 1.4
+## Pre-shot arrowhead glint (replaces the old aim line): a 4-point star at the loaded bolt's tip, shown only during the lock-in right before the bolt leaves.
+var shine_size: float = 0.286 ## full width of the star in metres (mostly empty, so it reads small)
+var shine_brightness: float = 1.0 ## peak strength (0..1), additive so it stays soft
+var shine_distance: float = 0.02 ## small extra offset forward of the bolt tip along the aim direction
+var shine_color: Color = Color(1.0, 0.93, 0.78) ## tint of the star arms and halo
+var shine_light_energy: float = 0.35 ## peak energy of the small point light at the tip
+var shine_light_range: float = 1.6 ## reach of that point light in metres
 ## func(x, z) -> float (car space): floor height. func(pos: Vector3, radius: float) -> Vector3: nearest allowed spot.
 var ground: Callable
 var keep_in: Callable
@@ -64,7 +71,8 @@ var _stagger_cd: float = 0.0
 var _muzzle: Node3D
 var _loaded: Node3D
 var _beam: MeshInstance3D
-var _beam_mat: StandardMaterial3D
+var _beam_mat: ShaderMaterial
+var _beam_light: OmniLight3D
 var _lock_dir: Vector3 = Vector3.FORWARD
 var _strafe_to: Vector3 = Vector3.ZERO
 var _radius: float = 0.4
@@ -292,19 +300,52 @@ func _arm_crossbow(inst: Node3D) -> void:
 		_muzzle.position = Vector3(0, 0.035, 0.45)
 		mi.add_child(_muzzle)
 	_beam = MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.03, 0.03, 1.0)
+	var bm := QuadMesh.new()
+	bm.size = Vector2(1.0, 1.0)
 	_beam.mesh = bm
-	_beam_mat = StandardMaterial3D.new()
-	_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_beam_mat.no_depth_test = false
-	_beam_mat.albedo_color = Color(1.0, 0.3, 0.08, 0.0)
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec4 tint : source_color = vec4(1.0, 0.93, 0.78, 1.0);
+uniform float strength = 0.0;
+uniform float spin = 0.0;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(
+		vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0),
+		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0),
+		vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0),
+		vec4(0.0, 0.0, 0.0, 1.0));
+}
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float cs = cos(spin);
+	float sn = sin(spin);
+	p = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+	float r = length(p);
+	float s1 = pow(max(0.0, 1.0 - abs(p.x) * 18.0), 2.0) * pow(max(0.0, 1.0 - abs(p.y)), 3.0);
+	float s2 = pow(max(0.0, 1.0 - abs(p.y) * 18.0), 2.0) * pow(max(0.0, 1.0 - abs(p.x)), 3.0);
+	float star = s1 + s2;
+	float core = smoothstep(0.10, 0.0, r);
+	float glow = pow(max(0.0, 1.0 - r), 4.0) * 0.35;
+	float fade = smoothstep(1.0, 0.75, r);
+	ALBEDO = mix(tint.rgb, vec3(1.0), core);
+	ALPHA = clamp((star + core + glow) * fade * strength, 0.0, 1.0);
+}
+"""
+	_beam_mat = ShaderMaterial.new()
+	_beam_mat.shader = sh
+	_beam_mat.set_shader_parameter("strength", 0.0)
 	_beam.material_override = _beam_mat
 	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_beam.top_level = true
 	_beam.visible = false
+	_beam_light = OmniLight3D.new()
+	_beam_light.shadow_enabled = false
+	_beam_light.light_color = Color(1.0, 0.95, 0.85)
+	_beam_light.omni_range = shine_light_range
+	_beam_light.light_energy = 0.0
+	_beam.add_child(_beam_light)
 	add_child(_beam)
 
 # ---------------------------------------------------------------- animation
@@ -436,7 +477,7 @@ func _crossbow(delta: float, to_p: Vector3, dist: float) -> void:
 			var target := _player_pos() + Vector3(0, 0.95, 0)
 			var from := _muzzle_pos()
 			_lock_dir = (target - from).normalized()
-			_beam_show(from, target, 0.12 + 0.45 * clampf(_t / aim_time, 0.0, 1.0), false)
+			_beam_off() # no aim line any more
 			if not _targetable():
 				state = State.RELOAD
 				_t = 0.0
@@ -447,7 +488,7 @@ func _crossbow(delta: float, to_p: Vector3, dist: float) -> void:
 		State.LOCK:
 			# The lane is fixed now: the line flares and stops following you.
 			var from := _muzzle_pos()
-			_beam_show(from, from + _lock_dir * 40.0, 0.7 + 0.3 * sin(_t * 40.0), true)
+			_beam_show(from, from + _lock_dir * 40.0, clampf(_t / lock_time, 0.0, 1.0) * (0.8 + 0.2 * sin(_t * 30.0)), true)
 			_glow(clampf(_t / lock_time, 0.0, 1.0))
 			if _t >= lock_time:
 				_fire()
@@ -482,29 +523,32 @@ func _muzzle_pos() -> Vector3:
 		return _muzzle.global_position
 	return global_position + Vector3(0, model_height * 0.75, 0) + Vector3(sin(rotation.y), 0, cos(rotation.y)) * 0.5
 
-func _beam_show(from: Vector3, to: Vector3, a: float, locked: bool) -> void:
+func _beam_show(from: Vector3, to: Vector3, a: float, _locked: bool) -> void:
+	# Brief 4-point glint at the loaded bolt's tip (falls back to the muzzle), building as the shot nears.
 	if _beam == null:
 		return
 	var d := to - from
-	var l := d.length()
-	if l < 0.05:
+	if d.length() < 0.05:
 		return
-	# Stop at stone so the line shows where the bolt would land.
-	var space := get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(from, to)
-	q.collision_mask = 1
-	if player is CollisionObject3D:
-		q.exclude = [(player as CollisionObject3D).get_rid()]
-	var res := space.intersect_ray(q)
-	if not res.is_empty():
-		l = from.distance_to(res["position"])
+	var aa := clampf(a, 0.0, 1.0)
+	var tip := from
+	if _loaded != null and is_instance_valid(_loaded) and _loaded.is_inside_tree():
+		tip = _loaded.to_global(Vector3(0.0, 0.035, 0.43)) # quarrel head tip in the "crossbow_bolt" mesh
+	var sz := shine_size * (0.55 + 0.45 * aa)
 	_beam.visible = true
-	_beam.global_transform = Transform3D(Basis.looking_at(d / d.length(), Vector3.UP if absf(d.normalized().y) < 0.98 else Vector3.RIGHT).scaled(Vector3(1.0 if not locked else 2.6, 1.0 if not locked else 2.6, l)), from + d / d.length() * l * 0.5)
-	_beam_mat.albedo_color = Color(1.0, 0.32 if not locked else 0.55, 0.08, clampf(a, 0.0, 1.0))
+	_beam.global_transform = Transform3D(Basis().scaled(Vector3(sz, sz, sz)), tip + d.normalized() * shine_distance)
+	_beam_mat.set_shader_parameter("tint", shine_color)
+	_beam_mat.set_shader_parameter("strength", shine_brightness * aa)
+	_beam_mat.set_shader_parameter("spin", aa * 0.6)
+	if _beam_light != null:
+		_beam_light.omni_range = shine_light_range
+		_beam_light.light_energy = shine_light_energy * aa
 
 func _beam_off() -> void:
 	if _beam != null:
 		_beam.visible = false
+		if _beam_light != null:
+			_beam_light.light_energy = 0.0
 
 func _fire() -> void:
 	_beam_off()

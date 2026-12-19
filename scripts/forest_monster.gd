@@ -19,6 +19,7 @@ const MixamoModel := preload("res://scripts/mixamo_model.gd")
 const Mats := preload("res://scripts/biodome_materials.gd")
 const MeshKit := preload("res://scripts/biodome_mesh.gd")
 const Terrain := preload("res://scripts/biodome_terrain.gd")
+const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 const MODEL := "res://animations/mixamo/mutant/Mutant.fbx"
 const CLIPS := "res://assets/enemies/mutant/mutant_clips.res"
 const SKIN := "res://animations/mixamo/mutant/Mutant_0.png"
@@ -62,6 +63,66 @@ var slam_track_until: float = 0.2 ## clip seconds before landing when the leap s
 var root_homing: float = 70.0 ## degrees per second each root lane bends toward Space Nomad as it grows
 var spore_lead: float = 0.8 ## 0..1: how far ahead of Space Nomad's movement the spore volley aims
 var spore_homing: float = 3.0 ## m/s the spore landing spots drift after Space Nomad while in flight
+
+@export_group("Effect Telegraphs")
+@export var telegraph_effects_enabled: bool = true
+@export var show_exact_target_markers: bool = false
+@export_range(0.0, 2.0, 0.05) var telegraph_effect_intensity: float = 1.0
+@export var telegraph_timing_multipliers: Dictionary = {"SWIPE": 0.88, "SLAM": 1.25, "ROOTS": 1.1, "SPORES": 1.32}
+var _fx: Node3D
+var _pose_pitch: float = 0.0
+var _pose_yaw: float = 0.0
+var _pose_roll: float = 0.0
+var _pose_dip: float = 0.0
+
+func _tele_k(move: String) -> float:
+	return maxf(float(telegraph_timing_multipliers.get(move, 1.0)), 0.1)
+
+func _set_bio_color(col: Color) -> void:
+	if _bark != null:
+		_bark.set_shader_parameter("glow_col", col)
+	for m in _glow_mats:
+		m.albedo_color = col
+		if m.emission_enabled:
+			m.emission = col
+	if _core_light != null:
+		_core_light.light_color = col
+
+func _reset_windup_pose() -> void:
+	_pose_pitch = 0.0
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = 0.0
+
+func _windup_seconds(a: String) -> float:
+	var row: Dictionary = ATTACKS[a]
+	return (float(row.hit) - float(row.from)) / (maxf(attack_speed, 0.1) / _tele_k(a))
+
+func _telegraph_attack(a: String) -> void:
+	if _fx == null:
+		return
+	var dur := _windup_seconds(a)
+	var f := _forward()
+	match a:
+		"SWIPE": # emerald bio-green claw sparks + lateral forest gale + feral snarl
+			_set_bio_color(Color(0.25, 1.0, 0.42))
+			_fx.limb_arc_sparks(self, Vector3(-0.45 * _u, 0.55 * _h, 0.15 * _u), Vector3(-0.7, 0.4, -0.4), dur, "sea", 0.95 * _u)
+			_fx.sweep_air(global_position, f, 1.0, 1.95 * _u, 160.0, dur, "sea", 1.1 * _u)
+			_fx.windup_sfx(global_position, "feral_snarl", 0.88, -2.5)
+		"SLAM": # molten amber sap pulse + launch updraft + deep earth rumble
+			_set_bio_color(_fx.theme_light("amber"))
+			_fx.body_aura_pulse(self, _h * 0.55, dur, "amber", 4)
+			_fx.updraft(global_position, 1.1 * _u, minf(dur, 1.1), "amber")
+			_fx.windup_sfx(global_position, "sub_rumble", 0.80, -2.5)
+		"ROOTS": # crimson thorn-blood stomp halo + 3-lane ground gust + pressurized root hiss
+			_set_bio_color(_fx.theme_light("crimson"))
+			_fx.halo_flare(self, Vector3(0.2 * _u, 0.38 * _h, 0.2 * _u), dur, "crimson", 1.0 * _u, 9.0)
+			_fx.lane_gust(global_position, f, 9.5 * _u, 1.8 * _u, dur, "crimson")
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 0.72, -2.5)
+		"SPORES": # toxic chartreuse-venom vortex drawing spores into its antler crown + deep bellow inhale
+			_set_bio_color(_fx.theme_light("venom"))
+			_fx.vortex_pull(self, Vector3(0.0, _h * 0.78, 0.25 * _u), dur, "venom", 2.3 * _u)
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.76, -2.0)
 
 var state: int = State.DORMANT
 var attack_name: String = ""
@@ -113,6 +174,9 @@ func _ready() -> void:
 	if ResourceLoader.exists("res://scripts/enemy_body.gd"):
 		load("res://scripts/enemy_body.gd").register(self, {"pinned": true, "radius": 0.85 * _u, "height": _h})
 	_play("breathe", 0.35, 0.0)
+	_fx = BossEffectTelegraphs.new()
+	add_child(_fx)
+	_fx.setup("earth", telegraph_effects_enabled, telegraph_effect_intensity, false)
 	_ground()
 
 func _hide_small_health_bar(n: Node) -> void:
@@ -418,7 +482,7 @@ func _mark(size: Vector2, at: Vector3, yaw: float, half: float, strip: bool, wav
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.top_level = true
-	mi.visible = show_attack_markers or wave
+	mi.visible = wave
 	add_child(mi)
 	mi.global_transform = Transform3D(Basis(Vector3.UP, yaw), at + Vector3(0, 0.06, 0))
 	return mi
@@ -452,6 +516,12 @@ func _process(delta: float) -> void:
 		return
 	_t += delta
 	_cool -= delta
+	if _rig != null:
+		var pk := clampf(delta * 9.0, 0.0, 1.0)
+		_rig.rotation.x = lerpf(_rig.rotation.x, _pose_pitch, pk)
+		_rig.rotation.y = lerpf(_rig.rotation.y, _pose_yaw, pk)
+		_rig.rotation.z = lerpf(_rig.rotation.z, _pose_roll, pk)
+		_rig.position.y = lerpf(_rig.position.y, -_pose_dip, pk)
 	match state:
 		State.DORMANT:
 			if _to_player().length() < wake_range:
@@ -473,6 +543,9 @@ func _process(delta: float) -> void:
 func _enter(s: int) -> void:
 	state = s
 	_t = 0.0
+	if s in [State.CHASE, State.RECOVER]:
+		_reset_windup_pose()
+		_set_bio_color(GLOW)
 
 func wake() -> void:
 	if state != State.DORMANT or not alive:
@@ -525,7 +598,8 @@ func _start_attack(a: String) -> void:
 	_atk = ATTACKS[a]
 	_hit_done = false
 	_enter(State.ATTACK)
-	_play(_atk.clip, maxf(attack_speed, 0.1), 0.15, _atk.from)
+	_play(_atk.clip, maxf(attack_speed, 0.1) / _tele_k(a), 0.15, _atk.from)
+	_telegraph_attack(a)
 	var to := _to_player()
 	match a:
 		"SWIPE":
@@ -599,6 +673,30 @@ func _update_attack(delta: float) -> void:
 	var from: float = _atk.from
 	var hit: float = _atk.hit
 	var f := clampf((ct - from) / maxf(hit - from, 0.01), 0.0, 1.0)
+	_anim.speed_scale = (maxf(attack_speed, 0.1) / _tele_k(attack_name)) if not _hit_done else maxf(attack_speed, 0.1)
+	if not _hit_done:
+		match attack_name:
+			"SWIPE": # side-coiled claw rake
+				_pose_pitch = 0.10 * f
+				_pose_yaw = -0.36 * f
+				_pose_roll = 0.14 * f
+				_pose_dip = 0.10 * f
+			"SLAM": # deep leap squat while grounded, overhead arch in flight
+				var squat := clampf((ct - from) / maxf(0.62 - from, 0.01), 0.0, 1.0) if ct < 0.62 else 0.0
+				_pose_pitch = 0.22 * squat if ct < 0.62 else -0.14
+				_pose_yaw = 0.0
+				_pose_roll = 0.0
+				_pose_dip = 0.24 * squat
+			"ROOTS": # towering leg-stamp rear-back
+				_pose_pitch = -0.16 * f
+				_pose_yaw = 0.12 * f
+				_pose_roll = -0.18 * f
+				_pose_dip = 0.0
+			"SPORES": # chest-skyward antler bellow
+				_pose_pitch = -0.26 * f
+				_pose_yaw = 0.0
+				_pose_roll = 0.07 * sin(_t * 16.0) * f
+				_pose_dip = -0.05 * f
 	for m in _marks:
 		_set_fill(m, f)
 	for l: Dictionary in _lanes:
@@ -616,6 +714,8 @@ func _update_attack(delta: float) -> void:
 					_marks[0].global_position = position + Vector3(0, 0.06, 0)
 			if not _hit_done and ct >= hit:
 				_hit_done = true
+				_reset_windup_pose()
+				_set_bio_color(GLOW)
 				_clear_marks()
 				var to := _to_player()
 				var ang := absf(wrapf(atan2(to.x, to.z) - rotation.y, -PI, PI))
@@ -635,6 +735,8 @@ func _update_attack(delta: float) -> void:
 				_face(_leap_to - _leap_from, delta, 200.0)
 			if not _hit_done and ct >= hit:
 				_hit_done = true
+				_reset_windup_pose()
+				_set_bio_color(GLOW)
 				position = _leap_to
 				_clear_marks()
 				if _to_player().length() < 1.7 * _u + 0.3:
@@ -648,6 +750,8 @@ func _update_attack(delta: float) -> void:
 				_aim_lanes()
 			if not _hit_done and ct >= hit:
 				_hit_done = true
+				_reset_windup_pose()
+				_set_bio_color(GLOW)
 				for l: Dictionary in _lanes:
 					l.t = 0.0
 				_dust(position + _forward() * 0.8 * _u, 14, 0.9 * _u)
@@ -655,6 +759,8 @@ func _update_attack(delta: float) -> void:
 			_face(_to_player(), delta, track_turn_speed)
 			if not _hit_done and ct >= hit:
 				_hit_done = true
+				_reset_windup_pose()
+				_set_bio_color(GLOW)
 				_launch_spores()
 	if ct >= float(_atk.end) or (_anim.current_animation == "" and _hit_done):
 		_clear_marks()
@@ -859,6 +965,10 @@ func _die() -> void:
 	alive = false
 	state = State.DEAD
 	remove_from_group("blade_target")
+	_reset_windup_pose()
+	_set_bio_color(GLOW)
+	if _fx != null:
+		_fx.stop_all()
 	_clear_marks()
 	for l: Dictionary in _lanes:
 		if is_instance_valid(l.mark):

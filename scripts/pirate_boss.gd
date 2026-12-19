@@ -105,7 +105,7 @@ const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 ## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
 @export var windup_charge_duration_multiplier: float = 1.0
 ## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
-@export var telegraph_timing_multipliers: Dictionary = {"FLURRY": 1.0, "BROADSIDE": 1.0, "HARPOON": 1.0, "SLAM": 1.0, "CANISTER": 1.0}
+@export var telegraph_timing_multipliers: Dictionary = {"FLURRY": 0.88, "BROADSIDE": 1.0, "HARPOON": 0.95, "SLAM": 1.0, "CANISTER": 0.82}
 ## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
 @export var charged_windup_moves: Dictionary = {"BROADSIDE": 1.6, "SLAM": 1.45}
 ## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
@@ -134,31 +134,66 @@ func _make_fx(theme: String) -> void:
 	add_child(_ground_guard)
 
 const ATK_KEYS := ["FLURRY", "BROADSIDE", "HARPOON", "SLAM", "CANISTER"]
+var _captain_light: OmniLight3D
+var _pose_pitch: float = 0.0
+var _pose_yaw: float = 0.0
+var _pose_roll: float = 0.0
+var _pose_dip: float = 0.0
+var _flurry_dir: float = 1.0
 
-## Called once when a wind-up starts: what is coming and roughly where, told by the deck and the air.
+func _set_pirate_tint(col: Color) -> void:
+	if _eye_mat != null:
+		_eye_mat.emission = col
+	if _blade_mat != null:
+		_blade_mat.emission = col
+	if _captain_light != null:
+		_captain_light.light_color = col
+
+func _reset_windup_pose() -> void:
+	_pose_pitch = 0.0
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = 0.0
+
+## Called once when a wind-up starts: distinct neon color, weapon/body cue, pose and sound per move; zero floor markers.
 func _telegraph_attack() -> void:
 	if _fx == null:
 		return
 	var tt := _tele_time()
-	var hand := Vector3(-0.55, 1.5, 0.5) * (model_scale / 2.2)
+	var s := model_scale / 2.2
+	var hand_l := Vector3(-0.55, 1.5, 0.5) * s
+	var hand_r := Vector3(0.55, 1.5, 0.4) * s
 	var f := _lock_dir
 	match _atk:
-		Atk.FLURRY: # cutlass edge gathers a whistling air current, wind streaks curl across the front
-			_fx.edge_glint(self, hand + Vector3(0.0, 0.3, 0.3), tt, "sea", 1.2)
-			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, pirate_flurry_reach * 1.2, 120.0, tt, "sea", 1.3)
-		Atk.BROADSIDE: # CHARGED: cannon arm smokes and spits sparks, salt air is shoved down-range
+		Atk.FLURRY: # neon-magenta cutlass sparks + whistling lateral gale + sharp cutlass ring
+			_flurry_dir = 1.0 if randf() < 0.5 else -1.0
+			_set_pirate_tint(Color(1.0, 0.18, 0.9))
+			_fx.edge_glint(self, hand_r + Vector3(0.0, 0.25, 0.25) * s, tt, "magenta", 1.3)
+			_fx.limb_arc_sparks(self, hand_r, Vector3(0.6, 0.7, -0.3), tt, "magenta", 1.1)
+			_fx.sweep_air(global_position, f, _flurry_dir, pirate_flurry_reach * 1.2, 120.0, tt, "magenta", 1.3)
+			_fx.windup_sfx(global_position, "metallic_scrape", 1.26, -3.0)
+		Atk.BROADSIDE: # CHARGED: solar-gold cannon intake vortex + wide salt-air blast + deep furnace inhale
+			_set_pirate_tint(_fx.theme_light("solar_gold"))
 			var at: Node3D = _muzzle if _muzzle != null and is_instance_valid(_muzzle) else self
-			_fx.charge(at, Vector3.ZERO if at == _muzzle else hand, tt, "steam", 0.8)
-			_fx.lane_gust(global_position + Vector3(0.0, 0.2, 0.0), f, 18.0, 2.5, tt, "sea")
-		Atk.HARPOON: # hook arm cocks back: a glint on the barb and a tight gust down the lane
-			_fx.edge_glint(self, hand, tt, "sea", 0.8)
-			_fx.lane_gust(global_position + Vector3(0.0, 0.3, 0.0), f, harpoon_range * 0.8, 1.0, tt, "sea")
-		Atk.SLAM: # CHARGED: he crouches on the peg-leg, deck spray is sucked up round him, the planks shudder near Space Nomad
+			_fx.vortex_pull(at, Vector3.ZERO if at == _muzzle else hand_l, tt, "solar_gold", 1.9)
+			_fx.lane_gust(global_position + Vector3(0.0, 0.2, 0.0), f, 18.0, 2.5, tt, "solar_gold")
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.84, -2.5)
+		Atk.HARPOON: # electric plasma-cyan sniper lock-on star halo + tight lane current + capacitor whine
+			_set_pirate_tint(_fx.theme_light("plasma_cyan"))
+			var at_h: Node3D = _muzzle if _muzzle != null and is_instance_valid(_muzzle) else self
+			_fx.halo_flare(at_h, Vector3.ZERO if at_h == _muzzle else hand_l, tt, "plasma_cyan", 1.1, 12.0)
+			_fx.lane_gust(global_position + Vector3(0.0, 0.3, 0.0), f, harpoon_range * 0.8, 1.0, tt, "plasma_cyan")
+			_fx.windup_sfx(global_position, "whine_rise", 1.52, -3.0)
+		Atk.SLAM: # CHARGED: abyssal sea-teal body pulse + peg-leg spray updraft + deck-shaking rumble
+			_set_pirate_tint(_fx.theme_light("sea"))
 			_fx.updraft(global_position, 1.6, tt, "sea")
-			_fx.charge(self, Vector3(0.0, 0.5, 0.0), tt, "sea", 1.1)
-			_fx.ground_tremor(_lock_target, slam_impact_radius, tt + slam_leap_air_time, "sea", global_position.y)
-		Atk.CANISTER: # the canister's fuse fizzes in his hand
-			_fx.charge(self, Vector3(0.55, 1.6, 0.3) * (model_scale / 2.2), tt, "steam", 0.45)
+			_fx.body_aura_pulse(self, 1.5 * s, tt, "sea", 4)
+			_fx.windup_sfx(global_position, "sub_rumble", 0.90, -2.5)
+		Atk.CANISTER: # toxic venom-lime fuse halo on raised right hand + sizzling powder fuse
+			_set_pirate_tint(_fx.theme_light("venom"))
+			_fx.halo_flare(self, hand_r + Vector3(0.0, 0.35, 0.0) * s, tt, "venom", 0.9, 10.0)
+			_fx.charge(self, hand_r, tt, "venom", 0.55)
+			_fx.windup_sfx(global_position, "fuse_sizzle", 1.22, -2.5)
 
 var state: int = State.INTRO
 var _t: float = 0.0
@@ -380,6 +415,7 @@ func _dress_captain(inst: Node3D) -> void:
 	l.omni_range = 5.0
 	l.position = Vector3(0.0, 1.5, 0.7)
 	_rig.add_child(l)
+	_captain_light = l
 
 ## Barrels run along +Z from the elbow.
 static func _cannon_arm(k: Kit) -> void:
@@ -440,8 +476,10 @@ func _animate(delta: float) -> void:
 				Atk.FLURRY: # stance: blade drawn back, holds at the top of the wind-up
 					var c := _pick(["slash_wide", "combo", "slash_in"])
 					_play(c, _strike_of(c) * 0.62 / _tele_time())
-				Atk.BROADSIDE, Atk.HARPOON:
-					_play(_pick(["aim", "idle"]))
+				Atk.BROADSIDE:
+					_play(_pick(["aim", "idle"]), 0.75)
+				Atk.HARPOON:
+					_play(_pick(["aim", "idle"]), 1.35)
 				Atk.SLAM:
 					_play(&"leap", _strike_of(&"leap") * 0.42 / _tele_time())
 				Atk.CANISTER: # overhand lob wind-up
@@ -463,8 +501,10 @@ func _animate(delta: float) -> void:
 	var aiming := (_atk == Atk.BROADSIDE or _atk == Atk.HARPOON) and (state == State.TELEGRAPH or state == State.ACT or (state == State.RECOVER and _t < 0.5))
 	_aim = move_toward(_aim, 1.0 if aiming else 0.0, delta * 3.5)
 	if _aim > 0.0 and _skel != null:
-		var dir := Vector3(sin(rotation.y), -0.06, cos(rotation.y)).normalized()
-		_point_bone("LeftArm", dir.rotated(Vector3.UP, 0.18), _aim)
+		var pitch_y := -0.14 if _atk == Atk.BROADSIDE else 0.08
+		var yaw_arm := 0.30 if _atk == Atk.BROADSIDE else 0.06
+		var dir := Vector3(sin(rotation.y), pitch_y, cos(rotation.y)).normalized()
+		_point_bone("LeftArm", dir.rotated(Vector3.UP, yaw_arm), _aim)
 		_point_bone("LeftForeArm", dir, _aim)
 		_point_bone("LeftHand", dir, _aim)
 
@@ -652,6 +692,7 @@ func _build_placeholder() -> void:
 	l.omni_range = 5.0
 	l.position = Vector3(0.0, 1.6, 0.6)
 	_rig.add_child(l)
+	_captain_light = l
 
 # ---------------------------------------------------------------- helpers
 
@@ -755,6 +796,12 @@ func _process(delta: float) -> void:
 		return
 	_time += delta
 	_t += delta
+	if _rig != null and state in [State.PACE, State.TELEGRAPH, State.ACT, State.RECOVER]:
+		var pk := clampf(delta * 10.0, 0.0, 1.0)
+		_rig.rotation.x = lerpf(_rig.rotation.x, _pose_pitch, pk)
+		_rig.rotation.y = lerpf(_rig.rotation.y, _pose_yaw, pk)
+		_rig.rotation.z = lerpf(_rig.rotation.z, _pose_roll, pk)
+		_rig.position.y = lerpf(_rig.position.y, -_pose_dip, pk)
 	_think(delta)
 	_animate(delta)
 
@@ -843,12 +890,46 @@ func _update_telegraph(delta: float) -> void:
 	_lock_dir = _forward()
 	_tele_mat.albedo_color.a = 0.2 + 0.35 * absf(sin(_t * 14.0)) * (0.5 + k)
 	_update_tele_shapes()
+	match _atk:
+		Atk.FLURRY: # duelist side-stance, cutlass shoulder cocked back
+			_pose_pitch = 0.10 * k
+			_pose_yaw = -0.36 * k
+			_pose_roll = 0.10 * k
+			_pose_dip = 0.06 * k
+		Atk.BROADSIDE: # braced wide cannon stance, leaning back against the recoil
+			_pose_pitch = -0.16 * k
+			_pose_yaw = 0.28 * k
+			_pose_roll = -0.08 * k
+			_pose_dip = 0.10 * k
+		Atk.HARPOON: # upright sniper lock, monocle aligned down the harpoon barrel
+			_pose_pitch = 0.08 * k
+			_pose_yaw = 0.12 * k
+			_pose_roll = 0.04 * k
+			_pose_dip = 0.0
+		Atk.SLAM: # deep compressed peg-leg squat before leaping
+			_pose_pitch = 0.22 * k
+			_pose_yaw = 0.0
+			_pose_roll = -0.10 * k
+			_pose_dip = 0.24 * k
+		Atk.CANISTER: # tilted grenadier overhand lob wind-back
+			_pose_pitch = -0.18 * k
+			_pose_yaw = -0.28 * k
+			_pose_roll = -0.14 * k
+			_pose_dip = 0.08 * k
 	if _eye_mat != null:
 		_eye_mat.emission_energy_multiplier = 2.5 + 5.0 * absf(sin(_t * 22.0))
 	if _blade_mat != null and (_atk == Atk.FLURRY or _atk == Atk.HARPOON):
 		_blade_mat.emission_energy_multiplier = 2.4 + 7.0 * k # blade gleam
 	if _arm_r != null:
-		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, -2.3 if _atk != Atk.BROADSIDE else -1.3, clampf(10.0 * delta, 0.0, 1.0))
+		var r_goal := -2.3
+		match _atk:
+			Atk.BROADSIDE:
+				r_goal = -0.6
+			Atk.HARPOON:
+				r_goal = -1.1
+			Atk.CANISTER:
+				r_goal = -2.7
+		_arm_r.rotation.x = lerpf(_arm_r.rotation.x, r_goal, clampf(10.0 * delta, 0.0, 1.0))
 	if _t >= tt:
 		state = State.ACT
 		_t = 0.0
@@ -856,6 +937,10 @@ func _update_telegraph(delta: float) -> void:
 		_set = 0
 		_swing = 0
 		_swing_t = 0.0
+		_reset_windup_pose()
+		_set_pirate_tint(Color(1.0, 0.18, 0.9))
+		if _captain_light != null:
+			_captain_light.light_color = Color(1.0, 0.45, 1.0)
 		if _eye_mat != null:
 			_eye_mat.emission_energy_multiplier = 2.5
 		if _atk == Atk.FLURRY:
@@ -886,6 +971,10 @@ func _update_act(delta: float) -> void:
 
 func _end_attack() -> void:
 	_clear_tele()
+	_reset_windup_pose()
+	_set_pirate_tint(Color(1.0, 0.18, 0.9))
+	if _captain_light != null:
+		_captain_light.light_color = Color(1.0, 0.45, 1.0)
 	if _blade_mat != null:
 		_blade_mat.emission_energy_multiplier = 2.4
 	state = State.RECOVER
@@ -1302,27 +1391,6 @@ func _clear_tele() -> void:
 
 func _make_tele() -> void:
 	_clear_tele()
-	if not show_attack_destination_indicators and not show_exact_target_markers:
-		return
-	var scene_root := get_parent()
-	match _atk:
-		Atk.FLURRY, Atk.HARPOON:
-			_tele.append(_flat_mesh(scene_root, BoxMesh.new(), Vector3(1.6, 0.04, pirate_flurry_reach * 2.0 if _atk == Atk.FLURRY else harpoon_range)))
-		Atk.BROADSIDE:
-			for i in maxi(broadside_lanes, 1):
-				_tele.append(_flat_mesh(scene_root, BoxMesh.new(), Vector3(0.45, 0.04, 22.0)))
-		Atk.SLAM, Atk.CANISTER:
-			var cm := CylinderMesh.new()
-			cm.top_radius = slam_impact_radius if _atk == Atk.SLAM else hazard_radius
-			cm.bottom_radius = cm.top_radius
-			cm.height = 0.04
-			var mi := MeshInstance3D.new()
-			mi.mesh = cm
-			mi.material_override = _tele_mat
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			scene_root.add_child(mi)
-			_tele.append(mi)
-	_update_tele_shapes()
 
 func _flat_mesh(parent: Node, mesh: BoxMesh, size: Vector3) -> MeshInstance3D:
 	mesh.size = size

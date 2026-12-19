@@ -43,10 +43,11 @@ const RelicFx := preload("res://scripts/relics_poc/relic_fx.gd")
 @export var boss_rack_flash_seconds: float = 1.0
 @export var boss_rack_flash_fade_seconds: float = 0.25
 @export_group("Totem Cooldown HUD")
-## Totems blocked by a timer show top right, blacked out, with the seconds left (3s, 2s, 1s).
+## Totems blocked by a timer show bottom left, right above the SHIELD bar, blacked out, with the seconds left (3s, 2s, 1s).
 @export var cooldown_hud_enabled: bool = true
-## x = margin from the right screen edge, y = distance from the top.
-@export var cooldown_hud_offset: Vector2 = Vector2(28.0, 72.0)
+## x = margin from the left screen edge, y = distance from the bottom of the screen to the row's bottom edge
+## (the SHIELD bar's top is 146 up). The row runs left to right.
+@export var cooldown_hud_offset: Vector2 = Vector2(36.0, 156.0)
 @export var cooldown_hud_slot_size: float = 44.0
 @export var cooldown_hud_gap: float = 6.0
 @export var cooldown_hud_font_size: int = 18
@@ -54,6 +55,10 @@ const RelicFx := preload("res://scripts/relics_poc/relic_fx.gd")
 ## The rack hangs from the top-right corner, under the DATA CHIPS counter (the left side belongs to the item pop-ups):
 ## x = margin from the right screen edge, y = distance from the top.
 @export var boss_rack_offset: Vector2 = Vector2(28.0, 124.0)
+## The pickup flash of the boss totem panel sits right above the SHIELD bar (bottom left): x = margin from the left edge,
+## y = distance from the bottom of the screen to the panel's bottom edge (the SHIELD bar's top is 146 up; the totem
+## cooldown row sits at 156..200, so the panel starts above it).
+@export var boss_rack_flash_offset: Vector2 = Vector2(36.0, 206.0)
 @export var boss_slot_size: float = 30.0
 @export var boss_slot_gap: float = 3.0
 
@@ -672,7 +677,7 @@ func _update_cooldown_hud() -> void:
 			s.count_size = cooldown_hud_font_size
 			s.queue_redraw()
 		s.size = Vector2(cooldown_hud_slot_size, cooldown_hud_slot_size)
-		s.position = Vector2(view.x - cooldown_hud_offset.x - (i + 1) * cooldown_hud_slot_size - i * cooldown_hud_gap, cooldown_hud_offset.y)
+		s.position = Vector2(cooldown_hud_offset.x + i * (cooldown_hud_slot_size + cooldown_hud_gap), view.y - cooldown_hud_offset.y - cooldown_hud_slot_size)
 
 func _process(_delta: float) -> void:
 	_update_cooldown_hud()
@@ -740,8 +745,8 @@ func _try_dock() -> void:
 	_layout_dock()
 	_refresh()
 
-## A boss totem was just picked up: the boss totem panel leaves the inventory box, shows on the HUD (top right, under
-## DATA CHIPS) for boss_rack_flash_seconds, fades and goes back.
+## A boss totem was just picked up: the boss totem panel leaves the inventory box, shows on the HUD (bottom left, above the
+## SHIELD bar) for boss_rack_flash_seconds, fades and goes back.
 func _flash_rack() -> void:
 	if _dock == null or not is_instance_valid(_dock) or boss_rack_flash_seconds <= 0.0:
 		return
@@ -774,11 +779,11 @@ func _layout_rack_hud() -> void:
 	var head := 20.0
 	var step := boss_slot_size + boss_slot_gap
 	var sz := Vector2(pad * 2.0 + nb * step - boss_slot_gap, pad * 2.0 + head + boss_slot_size + 4.0 + 5.0 * step - boss_slot_gap)
-	_boss_rack.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_boss_rack.offset_left = -boss_rack_offset.x - sz.x
-	_boss_rack.offset_right = -boss_rack_offset.x
-	_boss_rack.offset_top = boss_rack_offset.y
-	_boss_rack.offset_bottom = boss_rack_offset.y + sz.y
+	_boss_rack.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_boss_rack.offset_left = boss_rack_flash_offset.x
+	_boss_rack.offset_right = boss_rack_flash_offset.x + sz.x
+	_boss_rack.offset_top = -boss_rack_flash_offset.y - sz.y
+	_boss_rack.offset_bottom = -boss_rack_flash_offset.y
 	for b in nb:
 		var x := pad + b * step
 		var em := _boss_rack.get_node_or_null("Emblem%d" % b) as Control

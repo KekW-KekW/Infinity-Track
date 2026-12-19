@@ -39,7 +39,7 @@ const VisualAttachments := preload("res://scripts/relics_poc/relic_visual_attach
 ## Totems a defeated boss drops (random ones of its set that are not owned yet).
 @export var boss_relics_per_kill: int = 1
 ## Chance that clearing every enemy of a car without a boss drops one regular totem not owned yet (0 = never).
-@export_range(0.0, 1.0, 0.01) var car_clear_relic_chance: float = 0.34
+@export_range(0.0, 1.0, 0.01) var car_clear_relic_chance: float = 0.29
 ## Bosses take totem damage, but totems cannot pull, shove, slow or stun them.
 @export var bosses_immune_to_relic_control: bool = true
 ## Scenes (file name contains one of these) where totems are cleared: the run is over or has not started.
@@ -380,6 +380,21 @@ func _on_car_cleared() -> void:
 	var ahead: Vector3 = player.call("get_facing_direction") if player.has_method("get_facing_direction") else Vector3.FORWARD
 	_drop(mgr, pool[randi() % pool.size()], player.global_position + ahead * 6.0, 0, 0)
 	RelicFx.float_text(_scene, player.global_position + Vector3(0.0, 2.3, 0.0), "CAR CLEARED // TOTEM DROPPED", RelicDefs.CYAN, 28)
+
+## Treasure chest hook: drops one random unowned regular totem next to the player (the chest car rolls the chance, chest_relic_chance).
+func drop_chest_relic(from: Vector3) -> void:
+	var mgr := _mgr()
+	if mgr == null or not relics_live_enabled:
+		return
+	var pool: Array[String] = []
+	for rid in RelicDefs.ids():
+		if not owned.has(rid):
+			pool.append(rid)
+	if pool.is_empty() or owned.size() >= int(mgr.get("max_relic_slots")):
+		return
+	var player := mgr.get("player") as Node3D
+	_drop(mgr, pool[randi() % pool.size()], from, 0, 0)
+	RelicFx.float_text(_scene, player.global_position + Vector3(0.0, 2.3, 0.0), "CHEST // TOTEM DROPPED", RelicDefs.CYAN, 28)
 
 ## Lands a totem pickup on the floor next to Space Nomad, on the side `from` is on (a boss can fall where nobody can walk).
 func _drop(mgr: Node, id: String, from: Vector3, index: int, _left: int) -> void:

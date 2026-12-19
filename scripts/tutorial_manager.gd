@@ -374,7 +374,7 @@ func _update_counter() -> void:
 	var done := locks_remaining <= 0 and drones_remaining <= 0 and stage >= 4
 	if counter_label != null:
 		if done:
-			counter_label.text = "EXIT UNLOCKED"
+			counter_label.text = ""
 			counter_label.add_theme_color_override("font_color", Color(0.3, 1.0, 0.9))
 		else:
 			counter_label.text = "EXIT LOCKED // LOCKS %d | DRONES %d" % [locks_remaining, drones_remaining]

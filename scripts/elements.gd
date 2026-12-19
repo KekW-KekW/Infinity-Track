@@ -133,6 +133,45 @@ const NO_BANNER_SCENES := [
 	"frost_boss": "Frozen",      # Lord of Snow
 }
 
+## Seeded element randomization (RunManager.start_new_run calls randomize_for_seed). Same seed = same elements.
+@export var randomize_elements_by_seed: bool = true
+## Elements a seed may assign (Frozen / Poison entries are never changed).
+@export var seed_element_pool: Array[String] = ["Fire", "Water", "Earth"]
+## Car scene -> the enemy script(s) that live in it; they get the car's rolled element so the banner matches.
+@export var car_enemy_links: Dictionary = {
+	"level_plane_1": ["tutorial_target"],
+	"jungle_car_1": ["jungle_enemy"],
+	"ocean_car_1": ["ocean_enemy"],
+	"reactor_car_1": ["reactor_boss"],
+	"mirror_car_1": ["mirror_enemy"],
+	"treasure_car_1": ["treasure_mimic"],
+	"conductor_car_1": ["conductor_boss"],
+	"knight_car_1": ["knight_boss"],
+}
+var _default_car_elements: Dictionary = {}
+var _default_enemy_elements: Dictionary = {}
+
+func randomize_for_seed(run_seed: int) -> void:
+	if _default_car_elements.is_empty():
+		_default_car_elements = car_elements.duplicate()
+		_default_enemy_elements = enemy_elements.duplicate()
+	car_elements = _default_car_elements.duplicate()
+	enemy_elements = _default_enemy_elements.duplicate()
+	if not randomize_elements_by_seed or seed_element_pool.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	var keys: Array = _default_car_elements.keys()
+	keys.sort()
+	for key in keys:
+		if str(_default_car_elements[key]) in [frozen_element, ELEMENT_POISON]:
+			continue
+		rng.seed = hash("%d:%s" % [run_seed, key])
+		var e: String = seed_element_pool[rng.randi() % seed_element_pool.size()]
+		car_elements[key] = e
+		for en in car_enemy_links.get(key, []):
+			if enemy_elements.has(en) and str(enemy_elements[en]) != frozen_element:
+				enemy_elements[en] = e
+
 var _font: Font
 var _layer: CanvasLayer
 var _box: VBoxContainer
@@ -258,6 +297,108 @@ func blade_hit(target: Node, base_damage: float) -> float:
 		_spawn_cue(target as Node3D, center, def)
 	blade_hit_landed.emit(target, dmg)
 	return dmg
+
+## Staff & Scroll spells (spell_system.gd): one spell bolt hitting `target`. Same advantage multiplier as the blade
+## (Water on Fire = 1.5x) and the same Shatter on a frozen target. A Water spell that hits a Frost enemy, or one that is
+## already Chilled, marks it and adds Chill stacks, so repeated hits Freeze it through chill_target(). Returns the damage dealt.
+func spell_hit(target: Node, base_damage: float, spell_element: String, chill_stacks: int = 1) -> float:
+	if target == null or not is_instance_valid(target) or not target.has_method("take_hit"):
+		return 0.0
+	var def := get_enemy_element(target)
+	var mult := get_multiplier(spell_element, def)
+	var dmg := base_damage * mult
+	var shatter := is_frozen(target)
+	if shatter:
+		dmg += shatter_bonus_damage
+	if CheatState.cheat_one_punch_man:
+		dmg = CheatState.one_punch_damage_value
+	var hit_pos := Vector3.ZERO
+	if target is Node3D:
+		hit_pos = (target as Node3D).global_position + Vector3(0.0, 0.9, 0.0)
+		if target.has_method("get_hit_center"):
+			hit_pos = target.call("get_hit_center")
+	var was_chilled := _status.has(target.get_instance_id())
+	if shatter:
+		_thaw(target) # unlock before take_hit so a lethal hit plays its normal death
+	target.call("take_hit", dmg)
+	if shatter:
+		_spawn_shatter(hit_pos, dmg)
+	elif spell_element == frozen_element and is_instance_valid(target):
+		chill_target(target, chill_stacks_per_hit) # Frost spell = a Frozen weapon hit: standard Chill / Freeze + frozen look
+	elif spell_element == ELEMENT_WATER and (def == frozen_element or was_chilled) and is_instance_valid(target):
+		if not was_chilled:
+			_float_text(hit_pos + Vector3(0.0, 1.2, 0.0), "MARKED", frozen_color)
+		chill_target(target, chill_stacks)
+	if show_advantage_cue and mult > 1.0:
+		_float_text(hit_pos + Vector3(0.0, 0.9, 0.0), "%s > %s  x%.1f" % [spell_element.to_upper(), def.to_upper(), mult], element_color(spell_element))
+	return dmg
+
+## Seconds the Lightning spell's shock holds an enemy still.
+@export var shock_stun_duration: float = 0.3
+var _shocked: Dictionary = {} # target instance id -> {node, until}
+
+## Lightning spell shock: holds an enemy still for `duration` seconds (default shock_stun_duration) under circling stun stars.
+## Frozen targets, bosses and freeze-immune enemies are not stunned.
+func shock_target(target: Node, duration: float = -1.0) -> void:
+	if target == null or not is_instance_valid(target) or target.get("alive") == false or is_frozen(target):
+		return
+	var scr := target.get_script() as Script
+	if target.get("freeze_immune") == true or (scr != null and scr.resource_path.get_file().contains("boss")):
+		return
+	var dur := shock_stun_duration if duration < 0.0 else duration
+	if dur <= 0.0:
+		return
+	var id := target.get_instance_id()
+	var until := Time.get_ticks_msec() + int(dur * 1000.0)
+	if _shocked.has(id):
+		_shocked[id]["until"] = maxi(int(_shocked[id]["until"]), until)
+		return
+	_shocked[id] = {"node": target, "until": until}
+	target.set_process(false)
+	target.set_physics_process(false)
+	if target is Node3D:
+		_shock_stars(target as Node3D, dur)
+
+func _tick_shock(now: int) -> void:
+	for id in _shocked.keys():
+		var n = _shocked[id]["node"]
+		if not is_instance_valid(n):
+			_shocked.erase(id)
+			continue
+		if now >= int(_shocked[id]["until"]) or n.get("alive") == false:
+			_shocked.erase(id)
+			if not is_frozen(n): # a target frozen meanwhile stays locked until it thaws
+				n.set_process(true)
+				n.set_physics_process(true)
+
+## The Hivemind car's circling yellow stun stars over a shocked enemy.
+func _shock_stars(target: Node3D, duration: float) -> void:
+	var hive: Script = load("res://scripts/hivemind_enemy.gd")
+	if hive == null:
+		return
+	if hive.get("_star_mesh") == null:
+		hive.call("_make_star")
+	var mesh := hive.get("_star_mesh") as Mesh
+	if mesh == null:
+		return
+	var ring := Node3D.new()
+	ring.name = "ShockStars"
+	ring.top_level = true
+	target.add_child(ring)
+	var top := target.global_position + Vector3(0.0, 1.9, 0.0)
+	if target.has_method("get_hit_center"):
+		top = (target.call("get_hit_center") as Vector3) + Vector3(0.0, 0.95, 0.0)
+	ring.global_position = top
+	for i in 3:
+		var star := MeshInstance3D.new()
+		star.mesh = mesh
+		star.material_override = hive.get("_star_mat") as Material
+		var a := TAU * float(i) / 3.0
+		star.position = Vector3(cos(a) * 0.35, 0.0, sin(a) * 0.35)
+		ring.add_child(star)
+	var tw := ring.create_tween()
+	tw.tween_property(ring, "rotation:y", TAU * maxf(duration, 0.1) * 1.5, maxf(duration, 0.1))
+	tw.tween_callback(ring.queue_free)
 
 func _spawn_cue(target: Node3D, center: Vector3, def: String) -> void:
 	if not is_instance_valid(target) or not target.is_inside_tree():
@@ -499,6 +640,7 @@ func _process(delta: float) -> void:
 	if now > _player_chill_until_msec:
 		player_chill_stacks = 0
 	_tick_poison(delta)
+	_tick_shock(now)
 	_sync_cd -= delta
 	if _sync_cd <= 0.0:
 		_sync_cd = 0.4

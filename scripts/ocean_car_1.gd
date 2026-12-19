@@ -982,7 +982,7 @@ func _update_counter() -> void:
 	var done := not exit_locked
 	if counter_label != null:
 		if done:
-			counter_label.text = "EXIT UNLOCKED"
+			counter_label.text = ""
 			counter_label.add_theme_color_override("font_color", Color(0.3, 1.0, 0.9))
 		else:
 			counter_label.text = "EXIT LOCKED // THREATS %d" % maxi(required_kills - kills, 0)
@@ -1177,7 +1177,7 @@ func _complete_car() -> void:
 	if hint_label != null:
 		hint_label.visible = false
 	if complete_label != null:
-		complete_label.visible = true
+		complete_label.visible = false  # AREA COMPLETE text removed
 	if player != null and player.has_method("set_controls_enabled"):
 		player.call("set_controls_enabled", false, false)
 	Engine.set_meta("infinity_train_return_to_hub", true)

@@ -139,9 +139,9 @@ const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 ## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
 @export var windup_charge_duration_multiplier: float = 1.0
 ## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
-@export var telegraph_timing_multipliers: Dictionary = {"RUSH": 1.0, "SLAM": 1.0, "RAGE_SLAMS": 1.0, "LASER_QUICK": 1.0, "LASER_HEAVY": 1.0, "METEOR": 1.0, "SAW": 1.0, "SLAG": 1.0, "VACUUM": 1.0, "CROSSBEAM": 1.0}
+@export var telegraph_timing_multipliers: Dictionary = {"RUSH": 0.85, "SLAM": 1.0, "RAGE_SLAMS": 1.06, "LASER_QUICK": 0.88, "LASER_HEAVY": 1.15, "METEOR": 1.12, "SAW": 0.94, "SLAG": 1.05, "VACUUM": 1.2, "CROSSBEAM": 1.15}
 ## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
-@export var charged_windup_moves: Dictionary = {"SLAM": 1.5, "LASER_HEAVY": 1.0}
+@export var charged_windup_moves: Dictionary = {"SLAM": 1.5, "LASER_HEAVY": 1.25}
 ## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
 @export var ground_guard_enabled: bool = true
 ## Most a cross-fade is stretched for a clip played faster than normal (1 = never stretched).
@@ -174,50 +174,79 @@ func _make_fx(theme: String) -> void:
 func _chest_local() -> Vector3:
 	return Vector3(0.0, 0.62 * model_scale, 0.2 * model_scale)
 
-## Called when a move's wind-up starts: scorched air, gathering embers, charge glow. Never a floor line or landing disc.
+## Called when a move's wind-up starts: distinct pose, color, body/weapon cue and audio tell per move. Never a floor line or landing disc.
 func _telegraph_move(m: String) -> void:
 	if _fx == null:
 		return
 	var f := _forward()
 	var to_p := _flat_to_player()
-	var p_at := player.global_position if _player_ok() else global_position + f * 6.0
+	var s := model_scale
 	match m:
-		"RUSH": # thrusters spit sparks, heat haze is shoved down the lane he will run
+		"RUSH": # flame-orange thruster flare + sparks jetting backward, low sprinter crouch
 			var w := _wind(charge_time)
-			_fx.charge(self, Vector3(0.0, 0.45 * model_scale, -0.25 * model_scale), w, "fire", 0.7)
+			_set_tint(_fx.theme_light("fire"))
+			_fx.limb_arc_sparks(self, Vector3(0.0, 0.55 * s, -0.22 * s), -f + Vector3(0.0, 0.25, 0.0), w, "fire", 1.15)
 			_fx.lane_gust(global_position, f, clampf(to_p.length() + bull_rush_overshoot, 6.0, 30.0), 1.6, w, "fire")
-		"SLAM": # CHARGED: cleaver arm raised, molten embers pour into the blade, the floor ahead scorches and cracks
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 0.92, -3.0)
+		"SLAM": # CHARGED: solar-gold cleaver arm raised high with upward arc sparks, torso twisted back
 			var w2 := _wind(charge_time)
-			_fx.charge(self, Vector3(-0.35 * model_scale, 0.95 * model_scale, 0.1 * model_scale), w2, "fire", 1.1)
-			_fx.ground_tremor(global_position + f * 1.5, slam_impact_radius * 1.3, w2 + 0.18, "fire", 0.0)
-		"RAGE_SLAMS": # crouch: heat bleeds off him, the floor near Space Nomad starts to smoulder
-			_fx.updraft(global_position, 1.2, _wind(0.35), "fire")
-			_fx.ground_tremor(p_at, slam_impact_radius * 1.4, _wind(0.35) + leap_air_time, "fire", 0.0)
-		"LASER_QUICK": # a snap glow in the chest
-			_fx.charge(self, _chest_local(), quick_laser_charge_time * _tele_k(m), "fire", 0.5)
-		"LASER_HEAVY": # CHARGED: long overcharge, chest core swallows embers, air shimmers and is drawn down-range
+			_set_tint(_fx.theme_light("solar_gold"))
+			_fx.charge(self, Vector3(-0.35 * s, 0.95 * s, 0.1 * s), w2, "solar_gold", 1.15)
+			_fx.limb_arc_sparks(self, Vector3(-0.35 * s, 0.95 * s, 0.1 * s), Vector3(-0.2, 1.0, -0.2), w2, "solar_gold", 1.25)
+			_fx.windup_sfx(global_position, "metallic_scrape", 0.82, -3.0)
+		"RAGE_SLAMS": # blood-crimson 3-beat pulsing body aura + feral snarl before each chained leap
+			var wr := _wind(0.35)
+			_set_tint(_fx.theme_light("crimson"))
+			_fx.body_aura_pulse(self, 1.3 * s, wr, "crimson", 3)
+			_fx.updraft(global_position, 1.2, wr, "crimson")
+			_fx.windup_sfx(global_position, "feral_snarl", 1.08, -3.0)
+		"LASER_QUICK": # electric plasma-cyan spinning star lock-on flare on chest + sharp whine
+			var wq := quick_laser_charge_time * _tele_k(m)
+			_set_tint(_fx.theme_light("plasma_cyan"))
+			_fx.halo_flare(self, _chest_local(), wq, "plasma_cyan", 0.85, 11.0)
+			_fx.windup_sfx(global_position, "whine_rise", 1.48, -3.5)
+		"LASER_HEAVY": # CHARGED: blinding white-gold chest vortex + slow halo + deep bellow inhale
 			var c := heavy_laser_charge_time * _tele_k(m)
-			_fx.charge(self, _chest_local(), c, "fire", 1.4)
-			_fx.lane_gust(global_position + Vector3(0.0, 0.5, 0.0), f, 20.0, 1.8, c, "fire")
-		"METEOR": # thrusters roar downward; later the floor near Space Nomad smoulders before he comes down
+			_set_tint(_fx.theme_light("solar_gold"))
+			_fx.vortex_pull(self, _chest_local(), c, "solar_gold", 2.4)
+			_fx.halo_flare(self, _chest_local(), c, "solar_gold", 1.35, 5.5)
+			_fx.lane_gust(global_position + Vector3(0.0, 0.5, 0.0), f, 20.0, 1.8, c, "solar_gold")
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.78, -2.5)
+		"METEOR": # molten amber thruster updraft + accelerating body pulse + sub-bass rumble
 			var w3 := _wind(0.6)
-			_fx.updraft(global_position, 1.5, w3 + 0.35, "fire")
-			_fx.ground_tremor(p_at, slam_impact_radius * 1.6, w3 + 0.35 + meteor_air_time, "fire", 0.0)
-		"SAW": # the saw edge spins up in a ring of sparks
-			_fx.edge_glint(self, Vector3(0.35 * model_scale, 0.62 * model_scale, 0.0), _wind(0.7), "fire", 0.8)
-		"SLAG": # slag sloshes in his chest; scorched air wobbles round him
-			_fx.charge(self, _chest_local(), _wind(0.6), "fire", 0.9)
-		"FEINT": # vents blast steam
+			_set_tint(_fx.theme_light("amber"))
+			_fx.updraft(global_position, 1.5, w3 + 0.35, "amber")
+			_fx.body_aura_pulse(self, 1.4 * s, w3, "amber", 4)
+			_fx.windup_sfx(global_position, "sub_rumble", 0.86, -2.5)
+		"SAW": # hot neon-magenta spinning saw sparks off his right flank + high metallic shriek
+			var ws := _wind(0.7)
+			_set_tint(_fx.theme_light("magenta"))
+			_fx.edge_glint(self, Vector3(0.35 * s, 0.62 * s, 0.0), ws, "magenta", 0.95)
+			_fx.limb_arc_sparks(self, Vector3(0.35 * s, 0.62 * s, 0.0), Vector3(0.8, 0.35, -0.3), ws, "magenta", 1.1)
+			_fx.windup_sfx(global_position, "metallic_scrape", 1.35, -3.0)
+		"SLAG": # toxic venom-orange/lime bubbling chest flare + fuse sizzle before lobbing slag fan
+			var wsl := _wind(0.6)
+			_set_tint(_fx.theme_light("venom"))
+			_fx.charge(self, _chest_local(), wsl, "venom", 0.95)
+			_fx.halo_flare(self, _chest_local(), wsl, "venom", 0.9, 6.5)
+			_fx.windup_sfx(global_position, "fuse_sizzle", 0.95, -3.0)
+		"FEINT": # pressurized white-steam vent burst + sharp valve hiss
+			_set_tint(_fx.theme_light("steam"))
 			_fx.updraft(global_position, 1.0, 0.25, "steam")
-		"VACUUM": # vents open: hot air is dragged in from all round
-			var w4 := _wind(0.5) + vacuum_time
-			_fx.charge(self, Vector3(0.0, 0.5 * model_scale, 0.0), w4, "fire", 2.2)
-			_fx.ground_tremor(global_position, vacuum_heat_radius, w4, "fire", 0.0)
-		"CROSSBEAM": # core over-brightens, the air on both flanks starts to stream inward
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 1.45, -3.0)
+		"VACUUM": # dark abyss-violet implosion vortex dragging air into his torso + cavernous inhale
+			var w4 := _wind(0.5)
+			_set_tint(_fx.theme_light("abyss"))
+			_fx.vortex_pull(self, Vector3(0.0, 0.55 * s, 0.0), w4 + vacuum_time * 0.5, "abyss", 3.1)
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.62, -2.5)
+		"CROSSBEAM": # twin ice-violet flank halos + twin inward sweep currents + dual-harmonic whine
 			var w5 := _wind(0.8)
-			_fx.charge(self, _chest_local(), w5, "fire", 1.2)
-			_fx.sweep_air(global_position, f, 1.0, 9.0, crossbeam_start_angle * 2.0, w5, "fire", 1.2)
-			_fx.sweep_air(global_position, f, -1.0, 9.0, crossbeam_start_angle * 2.0, w5, "fire", 1.2)
+			_set_tint(_fx.theme_light("ice_violet"))
+			_fx.halo_flare(self, _chest_local() + Vector3(-0.24 * s, 0.0, 0.0), w5, "ice_violet", 0.95, 9.5)
+			_fx.halo_flare(self, _chest_local() + Vector3(0.24 * s, 0.0, 0.0), w5, "ice_violet", 0.95, -9.5)
+			_fx.sweep_air(global_position, f, 1.0, 9.0, crossbeam_start_angle * 2.0, w5, "ice_violet", 1.2)
+			_fx.sweep_air(global_position, f, -1.0, 9.0, crossbeam_start_angle * 2.0, w5, "ice_violet", 1.2)
+			_fx.windup_sfx(global_position, "whine_rise", 0.92, -2.5)
 
 ## Read by the car when hit_player fires (2.0 for the overcharged beam, less for burning floor ticks).
 var hit_damage_multiplier: float = 1.0
@@ -252,6 +281,9 @@ var _emis_floor: float = 0.0
 var _hit_height: float = 2.0
 var _lean: float = 0.0
 var _hunch: float = 0.0
+var _roll_pose: float = 0.0
+var _yaw_pose: float = 0.0
+var _base_model_yaw: float = 0.0
 var _glow: OmniLight3D
 var _core: OmniLight3D
 var _flash_tween: Tween
@@ -311,6 +343,7 @@ func _ready() -> void:
 			_model.position = -Vector3(c.x, bb.position.y, c.z) * k
 		holder.rotation.y = deg_to_rad(model_yaw_deg)
 	_model = holder
+	_base_model_yaw = _model.rotation.y
 	_prep(_model, path == FALLBACK_MODEL) # tint only the fallback; custom models keep their own colours
 	_hit_height = 0.95 * model_scale
 	_anim = _model.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -652,6 +685,12 @@ func _rotate_flat(v: Vector3, toward: Vector3, max_rad: float) -> Vector3:
 	var d := clampf(wrapf(atan2(toward.x, toward.z) - a, -PI, PI), -max_rad, max_rad)
 	return Vector3(sin(a + d), 0.0, cos(a + d))
 
+func _set_tint(col: Color) -> void:
+	for m in _mats:
+		(m as StandardMaterial3D).emission = col
+	if _glow != null:
+		_glow.light_color = col
+
 func _set_emission(e: float) -> void:
 	var v := maxf(e, _emis_floor)
 	for m in _mats:
@@ -724,12 +763,12 @@ func _line_tele(mi: MeshInstance3D, from: Vector3, dir: Vector3, length: float, 
 		mi.material_override = _unshaded(col, 0.35)
 	(mi.material_override as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, (mi.material_override as StandardMaterial3D).albedo_color.a)
 	mi.global_transform = Transform3D(Basis(Vector3.UP, atan2(dir.x, dir.z)), Vector3(from.x, 0.05, from.z) + dir * length * 0.5)
-	mi.visible = show_attack_indicators
+	mi.visible = false
 
 func _disc_tele(at: Vector3, r: float, col: Color, alpha: float) -> void:
 	_disc.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(r, 1.0, r)), Vector3(at.x, 0.04, at.z))
 	(_disc.material_override as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, alpha)
-	_disc.visible = show_attack_indicators
+	_disc.visible = false
 
 func _beam_mesh(mi: MeshInstance3D, from: Vector3, dir: Vector3, radius: float, col: Color, alpha: float) -> void:
 	var cm := CylinderMesh.new()
@@ -759,6 +798,8 @@ func _in_beam(from: Vector3, dir: Vector3, half_w: float, min_along: float = 0.0
 func _lean_update(delta: float) -> void:
 	var k := clampf(delta * 10.0, 0.0, 1.0)
 	_model.rotation.x = lerpf(_model.rotation.x, _lean, k)
+	_model.rotation.y = lerpf(_model.rotation.y, _base_model_yaw + _yaw_pose, k)
+	_model.rotation.z = lerpf(_model.rotation.z, _roll_pose, k)
 	_model.position.y = lerpf(_model.position.y, -_hunch, k)
 
 # ---------------------------------------------------------------- main loop
@@ -818,7 +859,12 @@ func _enter_pace() -> void:
 	_pace_time = randf_range(0.5, 1.0) if _raged else randf_range(0.8, 1.5)
 	_strafe = 1.0 if randf() < 0.5 else -1.0
 	_clear_tele()
+	_set_tint(Color(1.0, 0.15, 0.15))
 	_set_emission(0.0)
+	_lean = 0.0
+	_hunch = 0.0
+	_roll_pose = 0.0
+	_yaw_pose = 0.0
 	_play("idle")
 
 func _enter_recover(scale_k: float = 1.0) -> void:
@@ -826,9 +872,12 @@ func _enter_recover(scale_k: float = 1.0) -> void:
 	_t = 0.0
 	_recover = recover_time * scale_k * (rage_recovery_multiplier if _raged else 1.0)
 	_clear_tele()
+	_set_tint(Color(1.0, 0.15, 0.15))
 	_set_emission(0.0)
 	_lean = 0.0
 	_hunch = 0.0
+	_roll_pose = 0.0
+	_yaw_pose = 0.0
 	_play("idle")
 
 func _clear_tele() -> void:
@@ -869,8 +918,13 @@ func _start_move(m: String) -> void:
 	_hit_done = false
 	_lean = 0.0
 	_hunch = 0.0
+	_roll_pose = 0.0
+	_yaw_pose = 0.0
 	attack_started.emit(MOVE_LABELS.get(m, m))
-	_sfx("heavy" if m == "LASER_HEAVY" else "charge")
+	if m == "LASER_HEAVY":
+		_sfx("heavy")
+	elif m == "FEINT":
+		_sfx("hiss")
 	match m:
 		"RUSH":
 			_chain_left = maxi(bull_rush_chain_count, 1)
@@ -924,12 +978,16 @@ func _rush_go() -> void:
 	_play("sprint", 1.6)
 	_lean = 0.35
 	_hunch = 0.0
+	_roll_pose = 0.0
+	_yaw_pose = 0.0
 
 func _move_rush(delta: float) -> void:
 	match _phase:
-		0: # wind-up: hunch, thrusters spark, lane tracks him
-			_hunch = 0.25
-			_lean = 0.25
+		0: # wind-up: deep forward sprinter crouch, shoulder dipped, thrusters spark
+			_hunch = 0.28
+			_lean = 0.30
+			_roll_pose = 0.12
+			_yaw_pose = -0.18
 			_set_emission(1.2 * clampf(_t / _wind(charge_time), 0.0, 1.0))
 			_play("sprint_enter" if _clips.has("sprint_enter") else "idle")
 			_rush_aim(delta, boss_tracking_turn_rate if _t < _wind(charge_time) - track_lock_lead else 0.0)
@@ -1001,12 +1059,16 @@ func _move_slam(delta: float) -> void:
 				_play("jog")
 			else:
 				_play("idle")
-			_lean = -0.15 * u
+			_lean = -0.22 * u
+			_yaw_pose = 0.34 * u
+			_roll_pose = -0.14 * u
 			_set_emission(1.3 * u)
 			_disc_tele(global_position + _forward() * 0.6, slam_impact_radius * maxf(u, 0.15), RED, 0.15 + 0.3 * u)
 			if _t >= w:
 				_play("slash_a", 1.4, true)
 				_lean = 0.3
+				_yaw_pose = 0.0
+				_roll_pose = 0.0
 				_next_phase()
 		1: # the swing lands
 			if _t >= 0.18 and not _hit_done:
@@ -1028,13 +1090,16 @@ func _move_rage_slams(delta: float) -> void:
 		0: # crouch, face, mark the landing
 			_play("jump_start", 1.3, _t <= delta)
 			_turn_to(_flat_to_player(), delta, boss_tracking_turn_rate * 1.5)
-			_hunch = 0.3
+			_hunch = 0.34
+			_lean = 0.18
+			_roll_pose = 0.10 * sin(_t * 26.0)
 			_from = global_position
 			_lock_target = _leap_target()
 			_disc_tele(_lock_target, slam_impact_radius, CRIMSON, 0.35)
 			_set_emission(1.5)
 			if _t >= _wind(0.35):
 				_hunch = 0.0
+				_roll_pose = 0.0
 				_sfx("fire")
 				_next_phase()
 		1: # airborne: the landing spot keeps following Space Nomad until just before touchdown
@@ -1082,14 +1147,19 @@ func _move_laser(delta: float, heavy: bool) -> void:
 			var from := _muzzle(_lock_dir)
 			_core.global_position = from
 			_core.light_energy = (1.5 + 5.0 * u) if heavy else (1.0 + 2.0 * u)
-			_core.light_color = Color(1.0, 0.45 + 0.4 * u, 0.2 + 0.6 * u)
+			_core.light_color = Color(1.0, 0.72 + 0.22 * u, 0.25 + 0.35 * u) if heavy else Color(0.2, 0.95, 1.0)
 			_heat_fx.position = to_local(from)
 			_heat_fx.emitting = true
 			_set_emission((0.6 + 2.0 * u) if heavy else 1.2 * u)
 			_line_tele(_tele, global_position, _lock_dir, BEAM_LEN, (0.4 + 2.4 * u) if heavy else (0.25 + 0.5 * u), CYAN if not heavy else HEAT)
 			if heavy:
-				_hunch = 0.12 * u
-				_lean = -0.12 * u
+				_hunch = 0.18 * u
+				_lean = -0.24 * u
+				_yaw_pose = 0.0
+			else:
+				_hunch = 0.05 * u
+				_lean = 0.14 * u
+				_yaw_pose = -0.14 * u
 			if _t >= charge:
 				_tele.visible = false
 				_heat_fx.emitting = false
@@ -1099,6 +1169,7 @@ func _move_laser(delta: float, heavy: bool) -> void:
 				_beam_mesh(_beam, _muzzle(_lock_dir), _lock_dir, 1.15 if heavy else 0.4, Color(2.6, 1.2, 0.5) if heavy else Color(0.8, 1.6, 2.4), 0.9)
 				_lean = 0.0
 				_hunch = 0.0
+				_yaw_pose = 0.0
 				_next_phase()
 		1:
 			var dur := laser_beam_duration if heavy else quick_laser_beam_time
@@ -1119,12 +1190,14 @@ func _move_meteor(delta: float) -> void:
 		0: # crouch, thrusters roar downward
 			_play("jump_start", 1.0, _t <= delta)
 			_turn_to(_flat_to_player(), delta, boss_tracking_turn_rate if _t < _wind(0.6) - track_lock_lead else 0.0)
-			_hunch = 0.3
+			_hunch = 0.36
+			_lean = 0.22
 			_sparks.direction = Vector3(0.0, -1.0, -0.2)
 			_sparks.emitting = true
 			_set_emission(1.4 * clampf(_t / _wind(0.6), 0.0, 1.0))
 			if _t >= _wind(0.6):
 				_hunch = 0.0
+				_lean = -0.18
 				_from = global_position
 				_sfx("fire")
 				_next_phase()
@@ -1205,11 +1278,15 @@ func _move_saw(delta: float) -> void:
 			_hand_saw.visible = true
 			_hand_saw.position = Vector3(0.35 * model_scale, 0.62 * model_scale, -0.1 * model_scale)
 			_hand_saw.rotation = Vector3(PI * 0.5, 0.0, _t * 30.0 * u)
-			_lean = -0.2 * u
+			_lean = -0.16 * u
+			_yaw_pose = -0.38 * u
+			_roll_pose = 0.16 * u
 			_set_emission(1.2 * u)
 			if _t >= w:
 				_play("slash_b", 1.5, true)
 				_lean = 0.25
+				_yaw_pose = 0.2
+				_roll_pose = 0.0
 				_next_phase()
 		1: # release toward where Space Nomad is heading
 			if _t >= 0.12 and not _hit_done:
@@ -1238,12 +1315,19 @@ func _move_slag(delta: float) -> void:
 			_turn_to(_flat_to_player(), delta, boss_tracking_turn_rate if _t < w - track_lock_lead else 0.0)
 			var from := _muzzle(_forward())
 			_core.global_position = from
+			_core.light_color = Color(0.62, 1.0, 0.22)
 			_core.light_energy = 1.0 + 3.0 * u
+			_lean = 0.22 * u
+			_hunch = 0.14 * u
+			_roll_pose = 0.08 * sin(_t * 22.0) * u
 			_heat_fx.position = to_local(from)
 			_heat_fx.emitting = true
 			_set_emission(1.2 * u)
 			if _t >= w:
 				_heat_fx.emitting = false
+				_lean = -0.1
+				_hunch = 0.0
+				_roll_pose = 0.0
 				_play("shoot", 1.0, true)
 				_sfx("fire")
 				_fire_slag()
@@ -1355,10 +1439,13 @@ func _move_vacuum(delta: float) -> void:
 			var u := clampf(_t / w, 0.0, 1.0)
 			_play("aim")
 			_turn_to(_flat_to_player(), delta, boss_tracking_turn_rate if _t < w - track_lock_lead else 0.0)
-			_lean = -0.2 * u
+			_lean = -0.28 * u
+			_hunch = -0.06 * u
 			_disc_tele(global_position, vacuum_heat_radius, HEAT, 0.15 + 0.25 * u)
 			_core.global_position = _muzzle(_forward())
-			_core.light_energy = 2.0 * u
+			_core.light_color = Color(0.58, 0.28, 1.0)
+			_core.light_energy = 2.2 * u
+			_set_emission(1.1 * u)
 			if _t >= w:
 				_heat_fx.position = to_local(_muzzle(_forward()))
 				_heat_fx.emitting = true
@@ -1401,15 +1488,24 @@ func _move_crossbeam(delta: float) -> void:
 		0:
 			_play("aim")
 			var w := _wind(0.8)
+			var u_cb := clampf(_t / w, 0.0, 1.0)
 			var dirs := _cross_dirs(crossbeam_start_angle)
 			var org := _muzzle(_cross_center)
 			_line_tele(_tele, org, dirs[0], BEAM_LEN, 0.5, CRIMSON)
 			_line_tele(_tele2, org, dirs[1], BEAM_LEN, 0.5, CRIMSON)
 			_core.global_position = org
-			_core.light_energy = 2.0 + 3.0 * clampf(_t / w, 0.0, 1.0)
+			_core.light_color = Color(0.75, 0.45, 1.0)
+			_core.light_energy = 2.0 + 3.0 * u_cb
+			_hunch = 0.16 * u_cb
+			_lean = -0.14 * u_cb
+			_roll_pose = 0.07 * sin(_t * 18.0) * u_cb
+			_set_emission(1.4 * u_cb)
 			if _t >= w:
 				_tele.visible = false
 				_tele2.visible = false
+				_hunch = 0.0
+				_lean = 0.08
+				_roll_pose = 0.0
 				_sfx("fire")
 				_play("shoot", 0.6, true)
 				_beam_mesh(_beam, org, dirs[0], 0.35, Color(2.6, 0.25, 0.2), 0.9)

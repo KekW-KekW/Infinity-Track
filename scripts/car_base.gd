@@ -34,6 +34,18 @@ const _HelperCheats := preload("res://scripts/cheats.gd")
 ## "do this" parts of the top counter. Off = hidden; only prompts a car marks as necessary (_set_key_prompt) still show.
 ## The ATTACK HINTS cheat also turns them back on.
 @export var show_helper_prompts: bool = false
+@export_group("Exit Banners")
+## AREA COMPLETE // NEXT CAR centre text on exit. Off by default.
+@export var show_area_complete_text: bool = false
+## EXIT LOCKED // ... only shows when the player walks up to the locked exit, then fades away.
+@export var exit_locked_text_hold: float = 1.2
+@export var exit_locked_text_fade: float = 0.6
+## EXIT UNLOCKED shows this long (the banner and the top counter), then fades away.
+@export var exit_unlocked_text_hold: float = 0.5
+@export var exit_unlocked_text_fade: float = 0.4
+## How close to the locked exit door the player has to be (front distance, side half-width) to count as trying to leave.
+@export var exit_attempt_distance: float = 1.6
+@export var exit_attempt_half_width: float = 2.6
 @export_group("Car")
 ## Dominant element shown in the room-entry banner ("None" = no element in the banner).
 @export_enum("None", "Fire", "Water", "Earth", "Frozen", "Poison") var car_element: String = "None"
@@ -442,7 +454,7 @@ func _try_unlock() -> void:
 
 func _complete_car() -> void:
 	is_exiting = true
-	complete_label.visible = true
+	complete_label.visible = show_area_complete_text
 	if player.has_method("set_controls_enabled"):
 		player.call("set_controls_enabled", false, false)
 	if _resolve_next_level_path() == "":
@@ -528,7 +540,7 @@ func _spawn_chip_burst(origin: Vector3, count: int) -> void:
 func _update_counter() -> void:
 	if counter_label != null:
 		if not exit_locked:
-			counter_label.text = "EXIT UNLOCKED"
+			counter_label.text = "" # the centre banner is the only EXIT UNLOCKED text
 			counter_label.add_theme_color_override("font_color", Color(0.3, 1.0, 0.9))
 		else:
 			counter_label.text = _counter_text()
@@ -581,6 +593,8 @@ func _build_hud() -> void:
 	complete_label = _make_label(-36.0, 36.0, 34, Color(0.9, 1.0, 0.95), accent, Control.PRESET_CENTER)
 	complete_label.text = "AREA COMPLETE // NEXT CAR"
 	complete_label.visible = false
+	counter_label.modulate.a = 0.0 # EXIT texts are shown only on demand (see _exit_text_tick)
+	get_tree().process_frame.connect(_exit_text_tick)
 
 ## Helper / objective prompt: hidden unless show_helper_prompts (or the ATTACK HINTS cheat) is on.
 func _set_prompt(text: String) -> void:
@@ -609,8 +623,42 @@ func _show_banner(text: String) -> void:
 		banner_tween.kill()
 	banner_label.modulate.a = 1.0
 	banner_tween = create_tween()
-	banner_tween.tween_interval(1.6)
-	banner_tween.tween_property(banner_label, "modulate:a", 0.0, 0.5)
+	var is_unlock := text == "EXIT UNLOCKED"
+	banner_tween.tween_interval(exit_unlocked_text_hold if is_unlock else 1.6)
+	banner_tween.tween_property(banner_label, "modulate:a", 0.0, exit_unlocked_text_fade if is_unlock else 0.5)
+
+var _exit_text_timer: float = 0.0
+var _exit_text_total: float = 1.0
+var _exit_was_locked: bool = true
+var _exit_was_near: bool = false
+
+## Drives the top counter's alpha: any "EXIT ..." text is hidden except right after trying to leave a locked exit
+## (EXIT LOCKED) or right after the exit opens (EXIT UNLOCKED). Other counter texts stay always visible.
+func _exit_text_tick() -> void:
+	if counter_label == null or not is_instance_valid(counter_label):
+		return
+	var dt := get_process_delta_time()
+	if not counter_label.text.begins_with("EXIT"):
+		counter_label.modulate.a = 1.0
+		return
+	if exit_locked:
+		_exit_was_locked = true
+		var near := false
+		var ref: Node3D = exit_blocker if is_instance_valid(exit_blocker) else exit_trigger
+		if ref != null and player != null and is_instance_valid(player) and ref.is_inside_tree():
+			var lp := ref.to_local(player.global_position)
+			near = absf(lp.z) < exit_attempt_distance + 0.3 and absf(lp.x) < exit_attempt_half_width
+		if near and not _exit_was_near:
+			_exit_text_timer = exit_locked_text_hold + exit_locked_text_fade
+			_exit_text_total = exit_locked_text_fade
+		_exit_was_near = near
+	elif _exit_was_locked:
+		_exit_was_locked = false
+		_exit_was_near = false
+		_exit_text_timer = exit_unlocked_text_hold + exit_unlocked_text_fade
+		_exit_text_total = exit_unlocked_text_fade
+	_exit_text_timer = maxf(_exit_text_timer - dt, 0.0)
+	counter_label.modulate.a = clampf(_exit_text_timer / maxf(_exit_text_total, 0.01), 0.0, 1.0)
 
 # ---------------------------------------------------------------- Laser Light Blade
 

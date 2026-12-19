@@ -12,8 +12,39 @@ static var _mgr: Node
 
 ## Dec 16 weapon overhaul rarity / element rules (shop_manager.gd roll_weapon_item and the GET ANYTHING cheat follow them).
 ## Lowest rarity a weapon can exist at (0 Common .. 4 Legendary). Weapons not listed: any rarity.
-static var min_rarity: Dictionary = {"chainsaw": 3, "whip": 3, "kusarigama": 2, "battleaxe": 2,
-	"shuriken": 2, "kunai": 2, "tomahawk": 2, "chakram": 2, "pilum": 2, "javelin": 2, "throwing_club": 2, "bolas": 2} # throwables: Rare+ except knife + dart
+static var min_rarity: Dictionary = {"kusarigama": 2, "grenade_launcher": 3,
+	"throwing_knife": 1, "dart": 1, "shuriken": 1, "kunai": 1, "tomahawk": 1, "chakram": 1, "pilum": 1, "javelin": 1}
+## Highest rarity a weapon can exist at. Weapons not listed: Legendary. These throwables are Uncommon only.
+static var max_rarity: Dictionary = {"throwing_knife": 1, "dart": 1, "shuriken": 1, "kunai": 1, "tomahawk": 1, "chakram": 1, "pilum": 1, "javelin": 1}
+## Element tokens: Fire / Water / Earth / Frozen (Cryo) / Poison are real elements; "Bleed" is not an element, it is the
+## Bleed status (item "status" = "bleed", element ""). Weapons listed here roll ONLY these (uniformly). Not listed = the old pool.
+const ALL_ELEMENTS: Array[String] = ["Fire", "Water", "Earth", "Frozen", "Poison", "Bleed"]
+static var allowed_elements: Dictionary = {
+	"glaive": ALL_ELEMENTS, "morning_star": ALL_ELEMENTS, "greatsword": ALL_ELEMENTS, "lance": ALL_ELEMENTS,
+	"harpoon": ALL_ELEMENTS, "boomerang": ALL_ELEMENTS, "bow": ALL_ELEMENTS,
+	"throwing_knife": ALL_ELEMENTS, "dart": ALL_ELEMENTS, "shuriken": ALL_ELEMENTS, "kunai": ALL_ELEMENTS,
+	"tomahawk": ALL_ELEMENTS, "chakram": ALL_ELEMENTS, "pilum": ALL_ELEMENTS, "javelin": ALL_ELEMENTS,
+	"cleaver": ["Fire", "Water", "Bleed", "Frozen", "Poison"],
+	"tonfa": ["Fire", "Earth", "Water", "Frozen", "Poison"],
+	"nunchaku": ["Fire", "Earth", "Frozen", "Poison"],
+	"claws": ["Bleed"], "chainsaw": ["Bleed"],
+	"katana": ["Fire", "Bleed", "Frozen", "Poison"], "rapier": ["Fire", "Bleed", "Frozen", "Poison"],
+	"scimitar": ["Fire", "Bleed", "Frozen", "Poison"], "machete": ["Fire", "Bleed", "Frozen", "Poison"],
+	"club": ["Earth", "Water", "Fire", "Frozen", "Poison"], # Club / Bat (the Bat's extra Bleed is not included)
+	"zweihander": ["Fire", "Earth", "Water", "Bleed", "Poison"], "fire_axe": ["Fire", "Earth", "Water", "Bleed", "Poison"],
+	"scythe": ["Frozen", "Poison", "Bleed"],
+	"trident": ["Water", "Frozen"],
+	"battleaxe": ["Bleed", "Frozen", "Poison"],
+	"sledgehammer": ["Frozen", "Poison"], "whip": ["Frozen", "Poison"],
+	"pistol": ["Bleed"], "machine_gun": ["Bleed"], "shotgun": ["Bleed"], "sniper_rifle": ["Bleed"],
+	"throwing_club": ["Frozen", "Bleed"], "bolas": ["Frozen", "Bleed"],
+}
+## Fixed element per item (never rolled): "" = no element, "Bleed" = base Bleed status, else that element.
+static var fixed_element: Dictionary = {"frag_grenade": "", "pipe_bomb": "", "dynamite": "", "flashbang": "", "smoke_grenade": "", "grenade_launcher": "",
+	"caltrops": "Bleed", "molotov": "Fire", "incendiary_grenade": "Fire"}
+## Elements that can roll at any rarity; every other element / Bleed can only roll Rare (2) and above.
+static var free_rarity_elements: Array[String] = ["Fire", "Water", "Earth"]
+static var other_element_min_rarity: int = 2
 ## The kusarigama only rolls these elements, and always one of kusarigama_statuses on top.
 static var kusarigama_elements: Array[String] = ["Fire", "Earth", "Water"]
 static var kusarigama_statuses: Array[String] = ["bleed", "poison"]
@@ -188,8 +219,59 @@ static func take_explosive(archetype: String, player: Node = null) -> Dictionary
 		(ui as Object).call("refresh_from_state", st, str(player.get("inventory_toggle_key")))
 	return used
 
+## Weapons rolled by their own older rules (kusarigama: Fire / Earth / Water + bleed or poison); the element rules skip them.
+static var legacy_roll_ids: Array[String] = ["kusarigama"]
+## Weapons whose Frozen / Poison token also sets a "chill" / "poison" status (their combat code reads item["status"]).
+static var status_weapons: Array[String] = ["harpoon", "battleaxe"]
+
+## Element tokens weapon `id` may roll (see allowed_elements / fixed_element). Unlisted weapons roll any token.
+static func tokens_of(id: String) -> Array:
+	if fixed_element.has(id):
+		return [] if str(fixed_element[id]) == "" else [str(fixed_element[id])]
+	return (allowed_elements[id] as Array) if allowed_elements.has(id) else ALL_ELEMENTS
+
+## Lowest / highest rarity weapon `id` can exist at, as Vector2i(lowest, highest): min_rarity / max_rarity, plus the rule that
+## a weapon whose every token is Bleed / Frozen / Poison can only be Rare+. Fixed-element items and Uncommon-only throwables skip it.
+static func rarity_range_of(id: String) -> Vector2i:
+	var lo := int(min_rarity.get(id, 0))
+	var hi := int(max_rarity.get(id, 4))
+	var toks := tokens_of(id)
+	if hi > 1 and not fixed_element.has(id) and not legacy_roll_ids.has(id) and not toks.is_empty() \
+			and toks.all(func(t) -> bool: return not free_rarity_elements.has(str(t))):
+		lo = maxi(lo, other_element_min_rarity)
+	return Vector2i(lo, maxi(hi, lo))
+
 static func min_rarity_of(id: String) -> int:
-	return int(min_rarity.get(id, 0))
+	return rarity_range_of(id).x
+
+static func max_rarity_of(id: String) -> int:
+	return rarity_range_of(id).y
+
+## Picks a token weapon `id` may roll at `rarity`: Fire / Water / Earth any time, Bleed / Frozen / Poison from
+## other_element_min_rarity (any time for fixed items and Uncommon-only throwables). "" = no element.
+static func pick_token(id: String, rarity: int) -> String:
+	var ok: Array = []
+	var gate_free := fixed_element.has(id) or int(max_rarity.get(id, 4)) <= 1
+	for t in tokens_of(id):
+		if gate_free or free_rarity_elements.has(str(t)) or rarity >= other_element_min_rarity:
+			ok.append(str(t))
+	return str(ok[randi() % ok.size()]) if not ok.is_empty() else ""
+
+## Re-rolls the element / status of an archetype item IN PLACE from its allowed tokens at its already-rolled rarity. Keeps rarity,
+## stats, ammo etc. Call after the rarity is rolled. The kusarigama keeps its own rules.
+static func refit_element(item: Dictionary) -> Dictionary:
+	var id := str(item.get("archetype", ""))
+	if id == "" or legacy_roll_ids.has(id) or not bool(manager().call("has_weapon", id)):
+		return item
+	var fresh := make_item(id, "", pick_token(id, int(item.get("rarity", 0))))
+	if fresh.is_empty():
+		return item
+	for k in item:
+		if not fresh.has(k):
+			fresh[k] = item[k]
+	item.clear()
+	item.merge(fresh)
+	return item
 
 static func manager() -> Node:
 	if _mgr == null:
@@ -200,13 +282,20 @@ static func archetype_ids() -> Array[String]:
 	return manager().call("all_ids")
 
 ## A fresh, unrolled item ("rarity" / "stats" come from ItemRarity.roll_item). element "" = the weapon's own colours.
-static func make_item(id: String, element: String = "") -> Dictionary:
+static func make_item(id: String, element: String = "", token: String = "-") -> Dictionary:
 	var m := manager()
 	var d: Dictionary = m.call("get_archetype", id)
 	if d.is_empty():
 		return {}
 	var status := ""
-	match id:
+	if token != "-":
+		# Dec 18 element rules: the token ("" none, Fire / Water / Earth / Frozen / Poison, Bleed) fixes element + status.
+		element = "" if token == "Bleed" else token
+		if token == "Bleed":
+			status = "bleed"
+		elif status_weapons.has(id) and token != "":
+			status = "chill" if token == "Frozen" else ("poison" if token == "Poison" else "")
+	match id if token == "-" else "":
 		"kusarigama":
 			if not kusarigama_elements.has(element) and not kusarigama_elements.is_empty():
 				element = kusarigama_elements[randi() % kusarigama_elements.size()]

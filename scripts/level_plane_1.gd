@@ -182,7 +182,7 @@ func _on_exit_body_entered(body: Node3D) -> void:
 	if hint_label != null:
 		hint_label.visible = false
 	if complete_label != null:
-		complete_label.visible = true
+		complete_label.visible = false  # AREA COMPLETE text removed
 	if player != null and player.has_method("set_controls_enabled"):
 		player.call("set_controls_enabled", false, false)
 

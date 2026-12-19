@@ -137,7 +137,7 @@ const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 ## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
 @export var windup_charge_duration_multiplier: float = 1.0
 ## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
-@export var telegraph_timing_multipliers: Dictionary = {"CLEAVE": 1.0, "SWEEP": 1.0, "LUNGE": 1.0, "DASH": 1.0, "HOOK": 1.0, "KNEE": 1.0, "BACKFIST": 1.0, "POUND": 1.0, "TACKLE": 1.0}
+@export var telegraph_timing_multipliers: Dictionary = {"CLEAVE": 1.0, "SWEEP": 0.94, "LUNGE": 0.9, "DASH": 0.84, "HOOK": 1.04, "KNEE": 0.82, "BACKFIST": 1.1, "POUND": 1.0, "TACKLE": 1.15}
 ## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
 @export var charged_windup_moves: Dictionary = {"CLEAVE": 1.4, "POUND": 1.5}
 ## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
@@ -175,6 +175,26 @@ const ATK_KEYS := ["CLEAVE", "SWEEP", "LUNGE", "DASH", "HOOK", "KNEE", "BACKFIST
 var _opening_dash_pending: bool = false
 var _charged_dash: bool = false
 var _dash_hold_at: float = 0.0
+var _pose_pitch: float = 0.0
+var _pose_yaw: float = 0.0
+var _pose_roll: float = 0.0
+var _pose_dip: float = 0.0
+var _base_holder_y: float = 0.0
+var _sweep_dir: float = 1.0
+
+func _set_knight_tint(col: Color) -> void:
+	if _glow != null:
+		_glow.light_color = col
+	if _eye_light != null:
+		_eye_light.light_color = col
+	if _eye_mat != null:
+		_eye_mat.albedo_color = col * 1.35
+
+func _reset_windup_pose() -> void:
+	_pose_pitch = 0.0
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = 0.0
 
 func _sword_mid() -> Vector3:
 	return Vector3(0.0, _sword_len * 0.55, 0.0)
@@ -182,7 +202,7 @@ func _sword_mid() -> Vector3:
 func _fist_anchor() -> Node3D:
 	return _content(_hand) if _hand != null else self
 
-## Called as each wind-up starts: stone dust, shadow currents and blade/gauntlet tension; never a floor outline.
+## Called as each wind-up starts: distinct color, weapon/gauntlet cue, pose and sound per move; never a floor outline.
 func _telegraph_attack(a: int) -> void:
 	if _fx == null:
 		return
@@ -190,44 +210,71 @@ func _telegraph_attack(a: int) -> void:
 	var f := _lock_dir
 	var sw: Node3D = _sword if _sword != null and _armed else null
 	match a:
-		Atk.CLEAVE: # CHARGED: greatsword raised, shadow pours up the blade, flagstones ahead shiver and crack
+		Atk.CLEAVE: # CHARGED: abyss-violet sparks pour up the raised greatsword + heavy steel scrape
+			_set_knight_tint(_fx.theme_light("abyss"))
 			if sw != null:
-				_fx.charge(sw, _sword_mid(), w, "shadow", 0.9)
-			_fx.ground_tremor(global_position + f * melee_radius * 0.6, melee_radius * 0.75, w, "earth", _floor_y)
-		Atk.SWEEP: # dark air currents curl along the blade and swirl round the side it will sweep
+				_fx.charge(sw, _sword_mid(), w, "abyss", 0.95)
+				_fx.limb_arc_sparks(sw, _sword_mid(), Vector3(0.0, 1.0, -0.2), w, "abyss", 1.35)
+			_fx.windup_sfx(global_position, "metallic_scrape", 0.76, -2.5)
+		Atk.SWEEP: # neon-magenta blade glint + lateral gale on the coiled flank + rising edge whine
+			_sweep_dir = 1.0 if randf() < 0.5 else -1.0
+			_set_knight_tint(_fx.theme_light("magenta"))
 			if sw != null:
-				_fx.edge_glint(sw, _sword_mid(), w, "shadow", _sword_len)
-			_fx.sweep_air(global_position, f, 1.0 if randf() < 0.5 else -1.0, melee_radius, sweep_half_angle_deg * 2.0, w, "shadow", 1.2)
-		Atk.LUNGE, Atk.DASH: # the blade's edge glints with shadow, dust is shoved down the lane he will charge
+				_fx.edge_glint(sw, _sword_mid(), w, "magenta", _sword_len)
+			_fx.sweep_air(global_position, f, _sweep_dir, melee_radius, sweep_half_angle_deg * 2.0, w, "magenta", 1.2)
+			_fx.windup_sfx(global_position, "whine_rise", 1.16, -3.0)
+		Atk.LUNGE: # blood-crimson point-lock star halo on the blade + high steel ring
+			_set_knight_tint(_fx.theme_light("crimson"))
+			if sw != null:
+				_fx.halo_flare(sw, _sword_mid(), w, "crimson", 1.05, 10.5)
+			_fx.lane_gust(global_position, f, _move_distance(a, _flat_to_player().length()), 1.2, w, "crimson")
+			_fx.windup_sfx(global_position, "metallic_scrape", 1.28, -3.0)
+		Atk.DASH: # electric plasma-cyan iai blade sparks (or golden vortex on phase-2 opener)
 			if _charged_dash:
 				_telegraph_charged_dash()
 				return
+			_set_knight_tint(_fx.theme_light("plasma_cyan"))
 			if sw != null:
-				_fx.edge_glint(sw, _sword_mid(), w, "shadow", _sword_len)
-			_fx.lane_gust(global_position, f, _move_distance(a, _flat_to_player().length()), 1.2, w, "earth")
-		Atk.HOOK: # the gauntlet knots with dark energy
-			_fx.charge(_fist_anchor(), Vector3.ZERO, w, "shadow", 0.45)
-		Atk.KNEE: # stone grit kicks up as he coils to rush
+				_fx.limb_arc_sparks(sw, _sword_mid(), Vector3(0.0, 1.0, 0.0), w, "plasma_cyan", 1.25)
+			_fx.lane_gust(global_position, f, _move_distance(a, _flat_to_player().length()), 1.2, w, "plasma_cyan")
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 1.22, -3.0)
+		Atk.HOOK: # molten amber sparks knotting round his right gauntlet + low guttural snarl
+			_set_knight_tint(_fx.theme_light("amber"))
+			_fx.limb_arc_sparks(_fist_anchor(), Vector3.ZERO, Vector3(-0.4, 0.7, -0.5), w, "amber", 0.95)
+			_fx.charge(_fist_anchor(), Vector3.ZERO, w, "amber", 0.5)
+			_fx.windup_sfx(global_position, "feral_snarl", 0.96, -3.0)
+		Atk.KNEE: # sandstone-ochre star flare at knee height + sharp pneumatic rush hiss
+			_set_knight_tint(_fx.theme_light("earth"))
+			_fx.halo_flare(self, Vector3(0.0, 0.34 * model_scale, 0.25 * model_scale), w, "earth", 0.85, 11.0)
 			_fx.lane_gust(global_position, f, 6.0, 0.9, w, "earth")
-		Atk.BACKFIST: # air whips round the side the backfist will spin through
-			_fx.sweep_air(global_position, f, 1.0, melee_radius * 0.8, 160.0, w, "shadow", 1.4)
-		Atk.POUND: # CHARGED: both fists rise heavy with earth, the hall floor tremors and sheds stone dust all round him
-			_fx.charge(_fist_anchor(), Vector3.ZERO, w, "earth", 0.8)
-			_fx.ground_tremor(global_position, tremor_radius * 0.8, w, "earth", _floor_y)
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 1.42, -3.0)
+		Atk.BACKFIST: # amethyst ice-violet spinning gauntlet halo + lateral whip current + crystalline chime
+			_set_knight_tint(_fx.theme_light("ice_violet"))
+			_fx.halo_flare(_fist_anchor(), Vector3.ZERO, w, "ice_violet", 0.9, 12.5)
+			_fx.sweep_air(global_position, f, 1.0, melee_radius * 0.8, 160.0, w, "ice_violet", 1.4)
+			_fx.windup_sfx(global_position, "frost_chime", 0.92, -3.0)
+		Atk.POUND: # CHARGED: emerald-venom vortex + pulsing body aura + falling ceiling grit + sub-bass rumble
+			_set_knight_tint(_fx.theme_light("venom"))
+			_fx.vortex_pull(self, Vector3(0.0, 0.65 * model_scale, 0.15 * model_scale), w, "venom", 2.2)
+			_fx.body_aura_pulse(self, model_scale * 0.6, w, "venom", 4)
 			_fx.falling_debris(global_position, tremor_radius * 0.6, 7.0, w, "earth")
-		Atk.TACKLE: # he drops his shoulder: dust boils off his feet and is driven ahead of him
-			_fx.updraft(global_position, 0.9, w, "earth")
-			_fx.lane_gust(global_position, f, _move_distance(a, _flat_to_player().length()), 1.4, w, "earth")
+			_fx.windup_sfx(global_position, "sub_rumble", 0.78, -2.5)
+		Atk.TACKLE: # blazing ember-fire body pulse + forward lane gale + heavy bellow inhale
+			_set_knight_tint(_fx.theme_light("fire"))
+			_fx.body_aura_pulse(self, model_scale * 0.55, w, "fire", 3)
+			_fx.lane_gust(global_position, f, _move_distance(a, _flat_to_player().length()), 1.4, w, "fire")
+			_fx.windup_sfx(global_position, "bellow_inhale", 1.06, -3.0)
 
-## The phase-2 opener: a long, readable charge before the Sword Dash releases.
+## The phase-2 opener: a long, readable solar-gold charge before the Sword Dash releases.
 func _telegraph_charged_dash() -> void:
 	var w := _windup
+	_set_knight_tint(_fx.theme_light("solar_gold"))
 	if _sword != null:
-		_fx.charge(_sword, _sword_mid(), w, "shadow", 1.4)
-		_fx.edge_glint(_sword, _sword_mid(), w, "earth", _sword_len)
-	_fx.charge(self, Vector3(0.0, 0.25, 0.0), w, "earth", 1.6) # dark earth swirls up round his boots
-	_fx.ground_tremor(global_position, 3.2, w, "earth", _floor_y)
-	_fx.lane_gust(global_position, _lock_dir, sword_dash_distance, 1.6, w, "shadow")
+		_fx.charge(_sword, _sword_mid(), w, "solar_gold", 1.4)
+		_fx.halo_flare(_sword, _sword_mid(), w, "solar_gold", 1.35, 7.5)
+	_fx.vortex_pull(self, Vector3(0.0, 0.55 * model_scale, 0.0), w, "solar_gold", 2.6)
+	_fx.lane_gust(global_position, _lock_dir, sword_dash_distance, 1.6, w, "solar_gold")
+	_fx.windup_sfx(global_position, "bellow_inhale", 0.78, -2.0)
 
 ## Charged dash pacing: the clip plays into the draw-back, holds there trembling while the charge builds, then
 ## finishes the push-off at full speed so the lunge lands exactly when the wind-up ends.
@@ -444,6 +491,7 @@ func _build_model() -> void:
 		var inst := (load(model_path) as PackedScene).instantiate() as Node3D
 		_k = model_scale / maxf(float(_lib.get_meta("height", 1.8)), 0.01)
 		_holder = MixamoModel.fit(inst, model_scale)
+		_base_holder_y = _holder.position.y
 		add_child(_holder)
 		for old in inst.find_children("*", "AnimationPlayer", true, false):
 			old.free()
@@ -1368,6 +1416,12 @@ func _process(delta: float) -> void:
 			_update_hair(delta)
 			return
 		_t += delta
+		if _holder != null and state in [State.PACE, State.WINDUP, State.MOVE, State.STRIKE, State.RECOVER]:
+			var pk := clampf(delta * 10.0, 0.0, 1.0)
+			_holder.rotation.x = lerpf(_holder.rotation.x, _pose_pitch, pk)
+			_holder.rotation.y = lerpf(_holder.rotation.y, _pose_yaw, pk)
+			_holder.rotation.z = lerpf(_holder.rotation.z, _pose_roll, pk)
+			_holder.position.y = lerpf(_holder.position.y, _base_holder_y - _pose_dip, pk)
 		match state:
 			State.DORMANT:
 				pass
@@ -1406,6 +1460,8 @@ func _enter_pace() -> void:
 	_pace_time = randf_range(pace_time_min, pace_time_max) / _speed()
 	if _mark != null:
 		_mark.visible = false
+	_reset_windup_pose()
+	_set_knight_tint(Color(0.62, 0.3, 1.0))
 	_set_charge(0.0)
 	_play(_idle_clip(), 1.0, 0.3)
 
@@ -1515,21 +1571,10 @@ func _begin_attack(a: int) -> void:
 		_dash_hold_at = _pre * knight_phase2_dash_hold_fraction
 		_anim.seek(0.0, true)
 		_anim.speed_scale = 1.0
-	_sfx("charge", -1.0, [1.0, 1.15, 0.9, 1.3, 1.4, 1.55, 1.45, 0.8, 1.2][a])
 	attack_started.emit(ATK_NAMES[a])
 	_telegraph_attack(a)
 	if a == Atk.BACKFIST:
 		_glint_t = _windup # the dark glint gathers on his gauntlet as he winds up
-	if show_attack_destination_indicators or show_exact_target_markers:
-		match a:
-			Atk.CLEAVE:
-				_show_wedge(global_position, melee_radius * 1.25, cleave_half_angle_deg)
-			Atk.SWEEP:
-				_show_wedge(global_position, melee_radius, sweep_half_angle_deg)
-			Atk.LUNGE, Atk.DASH, Atk.TACKLE:
-				_show_lane(global_position, _move_distance(a, to_p.length()))
-			Atk.POUND:
-				_show_wedge(global_position, tremor_radius, 180.0)
 
 ## How far a travelling move carries him (metres), given how far away Space Nomad is.
 func _move_distance(a: int, dist: float) -> float:
@@ -1563,15 +1608,15 @@ func _show_wedge(at: Vector3, radius: float, half_deg: float) -> void:
 	_mark_mat.set_shader_parameter("half_angle", deg_to_rad(half_deg) if half_deg < 179.0 else 4.0)
 	_mark_mat.set_shader_parameter("fill", 0.0)
 	_mark.global_transform = Transform3D(Basis(Vector3.UP, rotation.y).scaled(Vector3(radius, 1.0, radius)), Vector3(at.x, _floor_y + 0.07, at.z))
-	_mark.visible = true
+	_mark.visible = false
 
-## A lane from his feet along the move (only with show_attack_destination_indicators on).
+## A lane from his feet along the move (disabled: zero floor markers).
 func _show_lane(from: Vector3, length: float) -> void:
 	_mark_mat.set_shader_parameter("shape", 1)
 	_mark_mat.set_shader_parameter("fill", 0.0)
 	var mid := from + _facing() * length * 0.5
 	_mark.global_transform = Transform3D(Basis(Vector3.UP, rotation.y).scaled(Vector3(lunge_half_width, 1.0, length * 0.5)), Vector3(mid.x, _floor_y + 0.07, mid.z))
-	_mark.visible = true
+	_mark.visible = false
 
 func _update_attack(delta: float) -> void:
 	if state == State.WINDUP:
@@ -1589,8 +1634,52 @@ func _update_attack(delta: float) -> void:
 			_lock_dir = _facing()
 		var u := clampf(_t / maxf(_windup, 0.01), 0.0, 1.0)
 		_set_charge(u * u)
-		if _mark != null and _mark.visible:
-			_mark_mat.set_shader_parameter("fill", u)
+		match _atk:
+			Atk.CLEAVE: # tall overhead backward arch
+				_pose_pitch = -0.20 * u
+				_pose_yaw = -0.18 * u
+				_pose_roll = 0.08 * u
+				_pose_dip = 0.0
+			Atk.SWEEP: # deep lateral torso coil
+				_pose_pitch = 0.07 * u
+				_pose_yaw = 0.38 * _sweep_dir * u
+				_pose_roll = -0.12 * _sweep_dir * u
+				_pose_dip = 0.09 * u
+			Atk.LUNGE: # fencing forward point-lock
+				_pose_pitch = 0.22 * u
+				_pose_yaw = -0.24 * u
+				_pose_roll = 0.08 * u
+				_pose_dip = 0.14 * u
+			Atk.DASH: # low coiled iai draw-back
+				_pose_pitch = 0.26 * u
+				_pose_yaw = 0.34 * u
+				_pose_roll = 0.14 * u
+				_pose_dip = 0.22 * u
+			Atk.HOOK: # boxer right-hook shoulder wind-back
+				_pose_pitch = 0.10 * u
+				_pose_yaw = -0.36 * u
+				_pose_roll = 0.12 * u
+				_pose_dip = 0.10 * u
+			Atk.KNEE: # sprinter knee-drive coil
+				_pose_pitch = 0.24 * u
+				_pose_yaw = 0.10 * u
+				_pose_roll = -0.10 * u
+				_pose_dip = 0.18 * u
+			Atk.BACKFIST: # reverse-turned torso look-back
+				_pose_pitch = -0.08 * u
+				_pose_yaw = 0.44 * u
+				_pose_roll = -0.10 * u
+				_pose_dip = 0.06 * u
+			Atk.POUND: # towering double-fist rear-back
+				_pose_pitch = -0.22 * u
+				_pose_yaw = 0.0
+				_pose_roll = 0.0
+				_pose_dip = -0.04 * u
+			Atk.TACKLE: # dropped-shoulder bull-charge crouch
+				_pose_pitch = 0.30 * u
+				_pose_yaw = -0.20 * u
+				_pose_roll = 0.18 * u
+				_pose_dip = 0.24 * u
 		if _t >= _windup:
 			if _is_travel_move(_atk):
 				_begin_move()
@@ -1634,6 +1723,7 @@ func _update_attack(delta: float) -> void:
 
 func _begin_move() -> void:
 	_charged_dash = false
+	_reset_windup_pose()
 	state = State.MOVE
 	_locked = true
 	_leap_from = position
@@ -1655,6 +1745,8 @@ func _do_strike() -> void:
 	_locked = true
 	if _mark != null:
 		_mark.visible = false
+	_reset_windup_pose()
+	_set_knight_tint(Color(0.62, 0.3, 1.0))
 	_set_charge(0.0)
 	_strike()
 	_resume_speed = 1.1
@@ -1769,21 +1861,6 @@ func _hand_point() -> Vector3:
 
 ## Shadow sprays along the arc the blow just cut (plus a fading fan on the floor only with the indicators switch on).
 func _swing_fx(radius: float, half_deg: float) -> void:
-	if show_attack_destination_indicators:
-		var mat := _mark_mat.duplicate() as ShaderMaterial
-		mat.set_shader_parameter("shape", 0)
-		mat.set_shader_parameter("half_angle", deg_to_rad(half_deg) if half_deg < 179.0 else 4.0)
-		mat.set_shader_parameter("fill", 1.0)
-		var fan := MeshInstance3D.new()
-		fan.mesh = _mark.mesh
-		fan.material_override = mat
-		fan.top_level = true
-		fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(fan)
-		fan.global_transform = Transform3D(Basis(Vector3.UP, rotation.y).scaled(Vector3(radius, 1.0, radius)), Vector3(global_position.x, _floor_y + 0.08, global_position.z))
-		var tw := create_tween()
-		tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("fill", v), 1.0, 0.0, 0.45)
-		tw.tween_callback(fan.queue_free)
 	var steps := 4 if half_deg < 90.0 else 8
 	for i in steps:
 		var a := rotation.y + deg_to_rad(lerpf(-half_deg, half_deg, float(i) / float(steps - 1)))

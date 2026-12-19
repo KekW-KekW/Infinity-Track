@@ -26,6 +26,8 @@ const LAYOUT_SEED := 90417
 const RESPAWN_DELAY := 0.55
 
 @export_group("Lava Car")
+## Metres the entrance/exit rock lip is raised over the steel floor slab (stops the floor z-fighting through the rock).
+@export_range(0.0, 0.2, 0.005) var rock_floor_offset: float = 0.03
 ## Overall room size (1 = standard car, 26 m wide, ~90 m long). Bigger = wider cavern and a longer run; platform sizes and jump
 ## gaps stay the same so every jump stays makeable.
 @export_range(0.75, 1.6, 0.05) var lava_car_scale: float = 1.0
@@ -349,7 +351,7 @@ func _build_ledge(rect: Rect2, is_start: bool, rock: Material) -> void:
 	# bulkhead face under the slab down into the lava
 	Kit.box(world_root, Transform3D(Basis.IDENTITY, Vector3(0.0, (LAVA_FLOOR_Y - 0.8) * 0.5, lip_z)), Vector3(_hw * 2.0, -LAVA_FLOOR_Y + 0.8, 0.3), floor_mat)
 	var ol := Kit.rock_outline(_hw - 0.4, 1.5, 2.8, 40, _rng, 0.07)
-	Kit.rock(world_root, Vector3(0.0, 0.0, lip_z), ol, -LAVA_FLOOR_Y + 1.2, _rng, rock, true, 1.12)
+	Kit.rock(world_root, Vector3(0.0, rock_floor_offset, lip_z), ol, -LAVA_FLOOR_Y + 1.2, _rng, rock, true, 1.12)
 	for i in 10:
 		Kit.rubble(world_root, Vector3(_rng.randf_range(-_hw + 1.0, _hw - 1.0), 0.0, lip_z + _rng.randf_range(-0.5, 0.6) * (1.0 if is_start else -1.0)), _rng.randf_range(0.1, 0.22), _rng, rock)
 	# grated catwalk strip + railing along the back wall side

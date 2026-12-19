@@ -17,6 +17,7 @@ const HUB_SCENE := "res://scenes/hub.tscn"
 const DoorCutscene := preload("res://scripts/door_cutscene.gd")
 const ItemPickup := preload("res://scripts/item_pickup.gd")
 const RUN_START_SCENE := "res://scenes/level_plane_1.tscn"
+const RouteMap := preload("res://scripts/route_map.gd")
 
 ## Pool of car scenes the generator draws from. Add any registered car scene here.
 @export var car_pool: Array[String] = [
@@ -78,6 +79,9 @@ signal run_won
 @export var randomize_boss_placement: bool = false
 ## Print the generated sequence to the output log.
 @export var debug_log: bool = true
+## True = every car EXIT leads to the route map (scripts/route_map.gd), where the player picks the next node (Enemy / Elite /
+## Mystery / Treasure / Shop / Boss) and the chosen car loads. False = the fixed car/car/car/boss/shop order below.
+@export var use_route_map: bool = true
 
 @export_group("Car Cycle")
 ## True = after the tutorial car, runs repeat CAR, CAR, CAR, BOSS, SHOP: regular_cars_before_boss random regular cars
@@ -157,6 +161,21 @@ var asylum_completed: bool = false
 var _age_layer: CanvasLayer
 var _age_label: Label
 var _rng := RandomNumberGenerator.new()
+## Seed typed on the Character Select screen (blank = random). Consumed by the next start_new_run().
+var pending_seed_text: String = ""
+## Active run seed (shown in the HUD). Same seed = identical run.
+var run_seed_text: String = ""
+var run_seed: int = 0
+
+## Numeric text uses its value (123 -> 123); other text is hashed. Blank gives a random 6-digit seed.
+func _resolve_seed(text: String) -> void:
+	text = text.strip_edges()
+	if text.is_empty():
+		var r := RandomNumberGenerator.new()
+		r.randomize()
+		text = str(r.randi_range(10000000, 99999999))
+	run_seed_text = text
+	run_seed = int(text) if text.is_valid_int() else hash(text)
 
 func _ready() -> void:
 	get_tree().root.child_entered_tree.connect(_on_root_child_entered)
@@ -187,6 +206,8 @@ func _process_scene_change() -> void:
 		# A car launched on its own (no run yet): start a run so its exit leads to a random car instead of an empty scene.
 		start_new_run()
 		_apply_next(scene, 0)
+	elif path == RouteMap.SCENE:
+		pass # the route map is not a car of the run: no position change, no age
 	elif run_active:
 		_pos += 1
 		if _pos >= sequence.size() or sequence[_pos] != path:
@@ -194,7 +215,7 @@ func _process_scene_change() -> void:
 			if found < 0:
 				return # Not part of this run (e.g. a debug scene): leave its routing alone.
 			_pos = found
-		_apply_next(scene, _pos + 1)
+		_apply_next(scene, _pos + 1, teleported and not _reloading) # TP cheat rooms exit along the old order, not to the route map
 		if _reloading:
 			_reloading = false # TP Room "reload current room": same car again, so no extra year.
 		else:
@@ -215,7 +236,11 @@ func _play_door_cutscene(from_tutorial: bool = false) -> void:
 	cutscene.from_tutorial = from_tutorial
 	get_tree().root.add_child(cutscene)
 
-func _apply_next(scene: Node, idx: int) -> void:
+func _apply_next(scene: Node, idx: int, skip_map: bool = false) -> void:
+	if use_route_map and run_active and not skip_map:
+		if "next_level_scene" in scene:
+			scene.set("next_level_scene", RouteMap.SCENE)
+		return
 	# The run never ends on its own: when the queue runs out, generate more cars (death is the only way out).
 	while idx >= sequence.size():
 		var more := generate_sequence(sequence.size())
@@ -251,8 +276,19 @@ func teleport_to_car(path: String) -> bool:
 	get_tree().change_scene_to_file(path)
 	return true
 
+## Route map (scripts/route_map.gd): the player picked a node, `path` is the car it loads. It is slotted in as the next car of
+## the run (like the TP Room cheat, but with the normal door cutscene) and that car's EXIT leads back to the map.
+func enter_route_car(path: String) -> bool:
+	if not run_active or not ResourceLoader.exists(path):
+		return false
+	sequence.insert(clampi(_pos + 1, 0, sequence.size()), path)
+	get_tree().paused = false
+	get_tree().change_scene_to_file(path)
+	return true
+
 func _end_run() -> void:
 	run_active = false
+	RouteMap.reset()
 	_reset_progression()
 	sequence.clear()
 	_pos = -1
@@ -315,7 +351,13 @@ func _refresh_age_label() -> void:
 func start_new_run() -> void:
 	if CheatState.reset_cheats_on_new_run:
 		CheatState.reset_cheats()
-	_rng.randomize()
+	_resolve_seed(pending_seed_text)
+	pending_seed_text = ""
+	_rng.seed = run_seed
+	seed(run_seed) # global randi()/randf() calls follow the seed too
+	var _el := get_node_or_null("/root/Elements")
+	if _el != null and _el.has_method("randomize_for_seed"):
+		_el.randomize_for_seed(run_seed)
 	_boss_window_slot.clear()
 	_cycle_start = 0
 	_boss_cycle_start = 0
@@ -323,6 +365,7 @@ func start_new_run() -> void:
 	cars_entered = 0
 	asylum_completed = false
 	_reset_progression()
+	RouteMap.reset()
 	sequence = []
 	sequence = generate_sequence()
 	run_active = true
@@ -330,7 +373,7 @@ func start_new_run() -> void:
 	_refresh_age_label()
 	_pos = -1
 	if debug_log:
-		print("[RunManager] seed=%d sequence=%s" % [_rng.seed, str(sequence)])
+		print("[RunManager] seed=%s sequence=%s" % [run_seed_text, str(sequence)])
 
 ## `offset` = number of cars already in the run (keeps boss/shop slots on the global car numbering).
 ## Each car (boss included) appears at most once per run; only the shop car repeats. When the pool is used up:

@@ -18,6 +18,8 @@ var locker_number: int = 1
 var min_credits: int = 3
 var max_credits: int = 8
 var interact_range: float = 1.7
+## Chance (0-1) that opening the locker also drops a health potion (HP Stim-Pack). Set by treasure_car_1.gd.
+var potion_chance: float = 0.3
 var mats: VaultMaterials
 var font: Font
 var is_open: bool = false
@@ -237,8 +239,20 @@ func open() -> int:
 	lt.tween_interval(0.1)
 	lt.tween_property(_inner_light, "light_energy", 0.9, 0.3)
 	_float_readout(amount)
+	_maybe_drop_potion()
 	opened_locker.emit(self, amount)
 	return amount
+
+func _maybe_drop_potion() -> void:
+	if randf() >= potion_chance:
+		return
+	var potion := Node3D.new()
+	potion.set_script(load("res://scripts/potion_pickup.gd"))
+	potion.set("magnet_radius", DataChips.chip_magnet_radius)
+	get_parent().add_child(potion)
+	var out := global_transform.basis.z.normalized()
+	potion.global_position = global_transform * Vector3(0, -H * 0.5 + 0.1, D + 0.5)
+	potion.set("burst_velocity", out * randf_range(0.8, 1.4) + Vector3(0, randf_range(2.6, 3.2), 0))
 
 func _float_readout(amount: int) -> void:
 	var l := Label3D.new()

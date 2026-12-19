@@ -754,7 +754,13 @@ func _open_character_select() -> void:
 	character_select_ui = scene.instantiate() as Control
 	character_select_ui.connect("character_confirmed", _on_character_confirmed)
 	character_select_ui.connect("back_requested", _on_character_select_back)
+	character_select_ui.connect("character_previewed", _on_character_previewed)
 	intro_ui_root.add_child(character_select_ui)
+
+## Clicking a class on Character Select recolors the bench character right away.
+func _on_character_previewed(profile: Dictionary) -> void:
+	if player != null and player.has_method("preview_class_palette"):
+		player.call("preview_class_palette", profile)
 
 func _on_character_select_back() -> void:
 	character_select_ui = null

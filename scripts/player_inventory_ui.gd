@@ -21,6 +21,7 @@ const CharacterRoster := preload("res://scripts/character_roster.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
 const WeaponDrops := preload("res://scripts/weapon_drops.gd")
+const SpellSystem := preload("res://scripts/spell_system.gd") # spell staves + offhand scrolls (stack of 3)
 
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
@@ -107,6 +108,7 @@ var _tt_cmp: RichTextLabel
 
 var _grid_slots: Array = []
 var _armor_slot_nodes: Dictionary = {}
+var _offhand_slot_node: InvSlot
 var _hover_slot: Control = null
 var _selected: Dictionary = {}
 var _drag_active: bool = false
@@ -124,6 +126,8 @@ const ARMOR_CENTERS := {
 	"foot": Vector2(511, 527),
 }
 const DOLL_RECT := Rect2(172, 105, 285, 480)
+## Offhand slot (Dec 18): sits left of the doll, below the neck slot. Holds grenades / explosives only (the G key swaps it with the held weapon).
+@export var offhand_slot_center: Vector2 = Vector2(95, 440)
 # Where each callout line lands on the doll (fraction of DOLL_RECT) and which side of the slot it leaves from.
 const CALLOUT_DOTS := {
 	"head": Vector2(0.52, 0.13),
@@ -199,6 +203,22 @@ func refresh_from_state(inv_state: Dictionary, toggle_key_label: String = "I") -
 	_normalize_state()
 	_commit()
 
+## G key (player.gd): swaps the held weapon with the offhand item. Returns false when the offhand is empty.
+func swap_offhand() -> bool:
+	if Engine.has_meta(INVENTORY_META_KEY):
+		_state = (Engine.get_meta(INVENTORY_META_KEY) as Dictionary).duplicate(true)
+		_normalize_state()
+	var off: Dictionary = _state.get("offhand", {}) if _state.get("offhand", {}) is Dictionary else {}
+	if off.is_empty():
+		return false
+	if SpellSystem.is_scroll(off): # scrolls stay in the offhand: the staff burns them, they are never held
+		return false
+	var held: Dictionary = _state.get("equipped_weapon", {}) if _state.get("equipped_weapon", {}) is Dictionary else {}
+	_state["equipped_weapon"] = off.duplicate(true)
+	_state["offhand"] = held.duplicate(true)
+	_commit()
+	return true
+
 # ---------------------------------------------------------------- state
 
 func _normalize_state() -> void:
@@ -231,6 +251,7 @@ func _normalize_state() -> void:
 
 	_state["character_name"] = str(_state.get("character_name", "Space Nomad"))
 	WeaponDrops.merge_stacks(_state["grid"], str((_state.get("equipped_weapon", {}) as Dictionary).get("id", ""))) # explosives / throwables stack up to their caps
+	_merge_scroll_stacks()
 	_sync_equipped_count()
 
 	# Starting / equipped weapon must exist as a grid item.
@@ -240,6 +261,13 @@ func _normalize_state() -> void:
 		var w: Dictionary = eq.duplicate(true)
 		w["type"] = "weapon"
 		_add_to_grid(w)
+
+	# Offhand: a copy of a grid item (like the equipped weapon); cleared when its grid item is gone.
+	var off: Dictionary = _state.get("offhand", {}) if _state.get("offhand", {}) is Dictionary else {}
+	if not off.is_empty() and (str(off.get("id", "")) == "" or not _has_item(str(off.get("id", "")))):
+		off = {}
+	_state["offhand"] = off
+	_sync_equipped_count()
 
 	# Legacy flat "items" list -> grid (one-time).
 	var legacy: Variant = _state.get("items", [])
@@ -302,6 +330,9 @@ func _first_empty_grid() -> int:
 	return -1
 
 func _get_item(kind: String, key: Variant) -> Dictionary:
+	if kind == "offhand":
+		var o: Variant = _state.get("offhand", {})
+		return o as Dictionary if o is Dictionary else {}
 	if kind == "armor":
 		var armor: Dictionary = _state.get("armor", {})
 		var a: Dictionary = armor.get(key, {})
@@ -320,6 +351,8 @@ func _set_item(kind: String, key: Variant, item: Dictionary) -> void:
 		(_state["grid"] as Array)[int(key)] = item
 
 func _can_place(item: Dictionary, kind: String, key: Variant) -> bool:
+	if kind == "offhand":
+		return item.is_empty() or WeaponDrops.is_explosive(item) or SpellSystem.is_scroll(item)
 	if item.is_empty() or kind != "armor":
 		return true
 	return str(item.get("type", "")) == "armor" and str(item.get("slot", "")) == str(key)
@@ -331,6 +364,22 @@ func _try_move(src_kind: String, src_key: Variant, dst_kind: String, dst_key: Va
 	var b := _get_item(dst_kind, dst_key)
 	if a.is_empty():
 		return false
+	if src_kind == "offhand": # dragging the offhand item out just empties the slot (the item stays in storage)
+		_state["offhand"] = {}
+		_flash_status("%s UNEQUIPPED FROM OFFHAND" % str(a.get("name", "ITEM")).to_upper())
+		_commit()
+		return true
+	if dst_kind == "offhand":
+		if not WeaponDrops.is_explosive(a) and not SpellSystem.is_scroll(a):
+			_flash_status("OFFHAND HOLDS GRENADES, EXPLOSIVES AND SCROLLS ONLY")
+			return false
+		if str(a.get("id", "")) == str((_state.get("equipped_weapon", {}) as Dictionary).get("id", "")):
+			_flash_status("ALREADY HELD IN YOUR MAIN HAND")
+			return false
+		_state["offhand"] = a.duplicate(true)
+		_flash_status("%s IN OFFHAND" % str(a.get("name", "ITEM")).to_upper())
+		_commit()
+		return true
 	if _try_load_launcher(a, b) or _try_stack(a, src_kind, src_key, b):
 		return true
 	if not _can_place(a, dst_kind, dst_key) or not _can_place(b, src_kind, src_key):
@@ -362,6 +411,8 @@ func _try_load_launcher(a: Dictionary, b: Dictionary) -> bool:
 
 ## An explosive dropped onto the same explosive tops that stack up (to the stack cap).
 func _try_stack(a: Dictionary, src_kind: String, src_key: Variant, b: Dictionary) -> bool:
+	if SpellSystem.can_stack_scrolls(a, b):
+		return _stack_scrolls(a, src_kind, src_key, b)
 	if not WeaponDrops.can_stack(a, b) or WeaponDrops.count_of(b) >= WeaponDrops.stack_max_of(b) or _is_weapon_equipped(a):
 		return false
 	var move := mini(WeaponDrops.count_of(a), WeaponDrops.stack_max_of(b) - WeaponDrops.count_of(b))
@@ -374,8 +425,51 @@ func _try_stack(a: Dictionary, src_kind: String, src_key: Variant, b: Dictionary
 	_commit()
 	return true
 
+## A scroll dropped onto the same scroll tops that stack up (SpellSystem.scroll_stack_max = 3).
+func _stack_scrolls(a: Dictionary, src_kind: String, src_key: Variant, b: Dictionary) -> bool:
+	var room := SpellSystem.scroll_stack_max - SpellSystem.scroll_count(b)
+	if room <= 0:
+		return false
+	var move := mini(SpellSystem.scroll_count(a), room)
+	b["count"] = SpellSystem.scroll_count(b) + move
+	if SpellSystem.scroll_count(a) - move <= 0:
+		_set_item(src_kind, src_key, {})
+	else:
+		a["count"] = SpellSystem.scroll_count(a) - move
+	_commit()
+	return true
+
+## Scroll stacks in the grid merge up to the cap. The stack that sits in the offhand is never emptied into another.
+func _merge_scroll_stacks() -> void:
+	var grid: Array = _state["grid"]
+	var off: Variant = _state.get("offhand", {})
+	var keep_id := str((off as Dictionary).get("id", "")) if off is Dictionary else ""
+	for i in grid.size():
+		var a: Variant = grid[i]
+		if not (a is Dictionary) or not SpellSystem.is_scroll(a):
+			continue
+		for j in range(i + 1, grid.size()):
+			var b: Variant = grid[j]
+			if not (b is Dictionary) or not SpellSystem.can_stack_scrolls(b, a) or str((b as Dictionary).get("id", "")) == keep_id:
+				continue
+			var move := mini(SpellSystem.scroll_count(b), SpellSystem.scroll_stack_max - SpellSystem.scroll_count(a))
+			if move <= 0:
+				break
+			(a as Dictionary)["count"] = SpellSystem.scroll_count(a) + move
+			if SpellSystem.scroll_count(b) - move <= 0:
+				grid[j] = {}
+			else:
+				(b as Dictionary)["count"] = SpellSystem.scroll_count(b) - move
+
 ## The equipped weapon is a copy of its grid item: keep its stack count in step.
 func _sync_equipped_count() -> void:
+	for key in ["offhand"]:
+		var o: Variant = _state.get(key, {})
+		if o is Dictionary and str((o as Dictionary).get("id", "")) != "":
+			for it: Variant in (_state.get("grid", []) as Array):
+				if it is Dictionary and str((it as Dictionary).get("id", "")) == str((o as Dictionary)["id"]) and (it as Dictionary).has("count"):
+					(o as Dictionary)["count"] = (it as Dictionary)["count"]
+					break
 	var eq: Variant = _state.get("equipped_weapon", {})
 	if not (eq is Dictionary) or str((eq as Dictionary).get("id", "")) == "":
 		return
@@ -400,6 +494,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_scrap_slot(_hover_slot as InvSlot)
 
 func _scrap_slot(slot: InvSlot) -> void:
+	if slot.kind == "offhand":
+		return
 	var item := _get_item(slot.kind, slot.key)
 	if item.is_empty():
 		return
@@ -454,6 +550,9 @@ func _quick_action(kind: String, key: Variant) -> void:
 	var item := _get_item(kind, key)
 	if item.is_empty():
 		return
+	if kind == "offhand":
+		_try_move("offhand", key, "grid", 0)
+		return
 	if kind == "armor":
 		var free_idx := _first_empty_grid()
 		if free_idx < 0:
@@ -476,6 +575,8 @@ func _quick_action(kind: String, key: Variant) -> void:
 				_try_move("grid", key, "armor", slot)
 			else:
 				_flash_status("UNKNOWN ARMOR SLOT")
+		"scroll":
+			_try_move("grid", key, "offhand", "offhand")
 		_:
 			_flash_status("NOTHING TO EQUIP")
 
@@ -513,6 +614,10 @@ func _recalc_armor_stats() -> void:
 	_state["armor_stats"] = totals
 
 func _commit() -> void:
+	var off: Dictionary = _state.get("offhand", {}) if _state.get("offhand", {}) is Dictionary else {}
+	if not off.is_empty() and not _has_item(str(off.get("id", ""))):
+		_state["offhand"] = {}
+	_sync_equipped_count()
 	_recalc_armor_stats()
 	Engine.set_meta(INVENTORY_META_KEY, _state.duplicate(true))
 	_refresh_view()
@@ -563,6 +668,8 @@ func _slot_can_drop(slot: InvSlot, data: Variant) -> bool:
 		return false
 	var a := _get_item(str(d["kind"]), d["key"])
 	var b := _get_item(slot.kind, slot.key)
+	if str(d["kind"]) == "offhand":
+		return not a.is_empty() and slot.kind != "armor"
 	return not a.is_empty() and _can_place(a, slot.kind, slot.key) and _can_place(b, str(d["kind"]), d["key"])
 
 func _slot_drop(slot: InvSlot, data: Variant) -> void:
@@ -704,6 +811,12 @@ void fragment() {
 		slot.size = ARMOR_SLOT_SIZE
 		_panel.add_child(slot)
 		_armor_slot_nodes[s] = slot
+
+	_offhand_slot_node = _make_slot("offhand", "offhand", true)
+	_offhand_slot_node.position = offhand_slot_center - ARMOR_SLOT_SIZE * 0.5
+	_offhand_slot_node.size = ARMOR_SLOT_SIZE
+	_style_label(_offhand_slot_node.name_lbl, 13, CYAN)
+	_panel.add_child(_offhand_slot_node)
 
 	_grid_holder = Control.new()
 	_grid_holder.name = "GridHolder"
@@ -1009,13 +1122,13 @@ func _show_tooltip(slot: InvSlot) -> void:
 		return
 	var item := _get_item(slot.kind, slot.key)
 	if item.is_empty():
-		if slot.kind != "armor":
+		if slot.kind != "armor" and slot.kind != "offhand":
 			_hide_tooltip()
 			return
 		_tt_name.add_theme_color_override("font_color", CYAN)
 		_tt_name.text = "%s SLOT" % str(slot.key).to_upper()
-		_tt_type.text = "ARMOR // %s" % str(slot.key).to_upper()
-		_tt_desc.text = "Empty. Accepts %s armor only." % str(slot.key)
+		_tt_type.text = "ARMOR // %s" % str(slot.key).to_upper() if slot.kind == "armor" else "OFFHAND // GRENADES"
+		_tt_desc.text = "Empty. Accepts %s armor only." % str(slot.key) if slot.kind == "armor" else "Empty. Accepts grenades and explosives only. Press [G] in the field to swap it with the weapon in your hand."
 		_tt_equipped.text = ""
 	else:
 		_tt_name.text = CheatState.display_name(str(item.get("name", "Item"))).to_upper()
@@ -1034,7 +1147,7 @@ func _show_tooltip(slot: InvSlot) -> void:
 			for k in (stats as Dictionary):
 				desc += "\n" + ItemRarity.describe_stat(str(k), float((stats as Dictionary)[k]))
 		_tt_desc.text = desc
-		_tt_equipped.text = "● EQUIPPED" if (slot.kind == "armor" or _is_weapon_equipped(item)) else ""
+		_tt_equipped.text = "● OFFHAND  [G] SWAP" if slot.kind == "offhand" else ("● EQUIPPED" if (slot.kind == "armor" or _is_weapon_equipped(item)) else "")
 		var scrap := ItemRarity.scrap_value(item)
 		if scrap >= 0 and not _is_weapon_equipped(item):
 			_tt_equipped.text += ("\n" if _tt_equipped.text != "" else "") + "[X] SCRAP: +%d CHIP%s" % [scrap, "" if scrap == 1 else "S"]
@@ -1166,13 +1279,15 @@ func _refresh_view() -> void:
 		_refresh_slot(slot as InvSlot)
 	for s in ARMOR_SLOTS:
 		_refresh_slot(_armor_slot_nodes[s] as InvSlot)
+	if _offhand_slot_node != null:
+		_refresh_slot(_offhand_slot_node)
 	_restyle_all()
 	if _hover_slot != null and _tooltip != null and _tooltip.visible:
 		_show_tooltip(_hover_slot as InvSlot)
 
 func _refresh_slot(slot: InvSlot) -> void:
 	var item := _get_item(slot.kind, slot.key)
-	var armor_slot := slot.kind == "armor"
+	var armor_slot := slot.kind == "armor" or slot.kind == "offhand"
 	if item.is_empty():
 		slot.icon.texture = null
 		slot.icon.visible = false
@@ -1193,7 +1308,7 @@ func _refresh_slot(slot: InvSlot) -> void:
 ## Stack count ("x4") on explosives and the loaded grenade's small icon on top of a grenade launcher.
 func _refresh_slot_extras(slot: InvSlot, item: Dictionary) -> void:
 	var cnt := slot.get_node_or_null("StackCount") as Label
-	var n := WeaponDrops.count_of(item) if WeaponDrops.is_stackable(item) else 0
+	var n := WeaponDrops.count_of(item) if WeaponDrops.is_stackable(item) else (SpellSystem.scroll_count(item) if SpellSystem.is_scroll(item) else 0)
 	if n > 1 and cnt == null:
 		cnt = Label.new()
 		cnt.name = "StackCount"
@@ -1248,6 +1363,8 @@ func _restyle_all() -> void:
 	for s in ARMOR_SLOTS:
 		if _armor_slot_nodes.has(s):
 			_restyle_slot(_armor_slot_nodes[s] as InvSlot)
+	if _offhand_slot_node != null:
+		_restyle_slot(_offhand_slot_node)
 
 func _restyle_slot(slot: InvSlot) -> void:
 	var item := _get_item(slot.kind, slot.key)

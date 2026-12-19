@@ -86,9 +86,9 @@ func _update_counter() -> void:
 	super._update_counter()
 	if counter_label != null:
 		if cats_provoked:
-			counter_label.text = "CATS ENRAGED // %d LEFT // EXIT OPEN" % _mobs_left()
+			counter_label.text = "CATS ENRAGED // %d LEFT" % _mobs_left()
 		else:
-			counter_label.text = "EXIT OPEN // CATS CALM"
+			counter_label.text = ""
 
 ## Every 3D label in this car uses the plain sign font (JetBrains Mono), not the frosty one; the 2D banner keeps the project font.
 func _add_label3d(parent: Node, text: String, pos: Vector3, col: Color, size: int, pixel: float) -> Label3D:

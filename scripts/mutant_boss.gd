@@ -142,7 +142,7 @@ const BossEffectTelegraphs := preload("res://scripts/boss_effect_telegraphs.gd")
 ## Stretches ONLY the deliberately charged moves below (1 = as tuned, 1.5 = half again as long to read).
 @export var windup_charge_duration_multiplier: float = 1.0
 ## Per-move wind-up / telegraph timing (x that move's wind-up; 1 = unchanged, <1 snappier, >1 slower).
-@export var telegraph_timing_multipliers: Dictionary = {"jab": 1.0, "heavy": 1.0, "swipe": 1.0, "smash": 1.0, "skyfall": 1.0, "skyfall_on": 1.0, "stomp": 1.0, "GRAB": 1.0}
+@export var telegraph_timing_multipliers: Dictionary = {"jab": 0.86, "heavy": 1.0, "swipe": 1.02, "smash": 1.14, "skyfall": 1.08, "skyfall_on": 0.9, "stomp": 1.0, "GRAB": 1.12}
 ## The deliberately charged moves and how much longer their wind-up is than before (x windup_charge_duration_multiplier).
 @export var charged_windup_moves: Dictionary = {"heavy": 1.6, "stomp": 1.4}
 ## Keeps feet / knees / fists out of the floor during every clip (scripts/boss_ground_guard.gd).
@@ -171,7 +171,24 @@ func _make_fx(theme: String) -> void:
 func _gy(at: Vector3) -> float:
 	return nav.ground(at) if nav != null else global_position.y
 
-## Called as each swing winds up: dust, grit and limb tension. dur = seconds until the blow lands.
+var _pose_pitch: float = 0.0
+var _pose_yaw: float = 0.0
+var _pose_roll: float = 0.0
+var _pose_dip: float = 0.0
+
+func _set_crystal_tint(col: Color) -> void:
+	for m in _mats:
+		m.emission = Color(col.r * 1.4, col.g * 1.4, col.b * 1.4)
+	if _glow != null:
+		_glow.light_color = col
+
+func _reset_windup_pose() -> void:
+	_pose_pitch = 0.0
+	_pose_yaw = 0.0
+	_pose_roll = 0.0
+	_pose_dip = 0.0
+
+## Called as each swing winds up: distinct crystal glow, body/limb cue and sound per swing. dur = seconds until the blow lands.
 func _telegraph_swing(key: String, dur: float) -> void:
 	if _fx == null:
 		return
@@ -180,23 +197,40 @@ func _telegraph_swing(key: String, dur: float) -> void:
 	var reach := float(_swing.reach) * k
 	var arm := Vector3(-0.25 * k, 0.95 * k, 0.15 * k)
 	match key:
-		"jab": # a quick tense of the fist
-			_fx.charge(self, arm, dur, "earth", 0.35 * k)
-		"heavy": # CHARGED: he draws the arm right back, muscles knot, grit is pulled off the road toward the fist
-			_fx.charge(self, arm + Vector3(0.0, 0.0, -0.35 * k), dur, "earth", 0.6 * k)
-			_fx.lane_gust(global_position, f, reach * 3.0, 0.6 * k, dur, "earth")
-		"swipe": # claws drawn back: dust swirls round the side they'll rake
-			_fx.sweep_air(global_position, f, 1.0, reach, float(_swing.half) * 2.0, dur, "earth", 0.8 * k)
-		"smash": # both fists up: the road in front cracks and spits stone grit
-			_fx.charge(self, Vector3(0.0, 1.15 * k, 0.1 * k), dur, "earth", 0.55 * k)
-			var at := global_position + f * reach * 0.7
-			_fx.ground_tremor(at, reach * 0.9, dur, "earth", _gy(at))
-		"skyfall", "skyfall_on": # crouch: rubble kicks up round his feet, the road near Space Nomad starts to judder
-			_fx.updraft(global_position, 0.6 * k, minf(dur, 0.8), "earth")
-			_fx.ground_tremor(_aim, reach * 1.6, dur, "earth", _gy(_aim))
-		"stomp": # CHARGED: knee high, the road all round him trembles and sheds dust
-			_fx.charge(self, Vector3(0.15 * k, 0.45 * k, 0.1 * k), dur, "earth", 0.6 * k)
-			_fx.ground_tremor(global_position, minf(stomp_shockwave_radius * 0.55, 6.5), dur, "earth", _gy(global_position))
+		"jab": # electric plasma-cyan fist snap-flare + sharp hiss
+			_set_crystal_tint(_fx.theme_light("plasma_cyan"))
+			_fx.halo_flare(self, arm, dur, "plasma_cyan", 0.75 * k, 12.0)
+			_fx.windup_sfx(global_position, "hydraulic_hiss", 1.35, -3.0)
+		"heavy": # CHARGED: molten amber haymaker sparks + forward draught + deep bellow inhale
+			_set_crystal_tint(_fx.theme_light("amber"))
+			_fx.limb_arc_sparks(self, arm + Vector3(0.0, 0.0, -0.35 * k), Vector3(-0.5, 0.4, -0.8), dur, "amber", 0.9 * k)
+			_fx.lane_gust(global_position, f, reach * 3.0, 0.6 * k, dur, "amber")
+			_fx.windup_sfx(global_position, "bellow_inhale", 0.82, -2.5)
+		"swipe": # toxic venom-emerald claw glint + lateral sweep air + feral snarl
+			_set_crystal_tint(_fx.theme_light("venom"))
+			_fx.edge_glint(self, Vector3(0.32 * k, 0.9 * k, 0.1 * k), dur, "venom", 0.95 * k)
+			_fx.sweep_air(global_position, f, 1.0, reach, float(_swing.half) * 2.0, dur, "venom", 0.8 * k)
+			_fx.windup_sfx(global_position, "feral_snarl", 1.18, -3.0)
+		"smash": # blazing volcanic-fire overhead halo + sub-bass rumble
+			_set_crystal_tint(_fx.theme_light("fire"))
+			_fx.halo_flare(self, Vector3(0.0, 1.25 * k, 0.1 * k), dur, "fire", 1.05 * k, 8.0)
+			_fx.charge(self, Vector3(0.0, 1.15 * k, 0.1 * k), dur, "fire", 0.65 * k)
+			_fx.windup_sfx(global_position, "sub_rumble", 0.96, -2.5)
+		"skyfall": # ultraviolet body pulse + launch updraft + rising jump whine
+			_set_crystal_tint(_fx.theme_light("ice_violet"))
+			_fx.body_aura_pulse(self, 0.9 * k, minf(dur, 0.9), "ice_violet", 3)
+			_fx.updraft(global_position, 0.65 * k, minf(dur, 0.8), "ice_violet")
+			_fx.windup_sfx(global_position, "whine_rise", 0.88, -2.5)
+		"skyfall_on": # blood-crimson chained-pounce aura + aggressive snarl
+			_set_crystal_tint(_fx.theme_light("crimson"))
+			_fx.body_aura_pulse(self, 0.9 * k, minf(dur, 0.75), "crimson", 3)
+			_fx.updraft(global_position, 0.65 * k, minf(dur, 0.7), "crimson")
+			_fx.windup_sfx(global_position, "feral_snarl", 0.84, -2.5)
+		"stomp": # CHARGED: sandstone-ochre body tremor pulse + raised knee charge + tectonic rumble
+			_set_crystal_tint(_fx.theme_light("earth"))
+			_fx.charge(self, Vector3(0.18 * k, 0.5 * k, 0.1 * k), dur, "earth", 0.7 * k)
+			_fx.body_aura_pulse(self, 0.85 * k, dur, "earth", 4)
+			_fx.windup_sfx(global_position, "sub_rumble", 0.72, -2.0)
 ## Metres the stomp's shockwave ring runs out to.
 var stomp_shockwave_radius: float = 11.5
 ## Metres per second he lunges forward while the grab closes.
@@ -430,6 +464,12 @@ func _process(delta: float) -> void:
 	_t += delta
 	_cool -= delta
 	_grab_cool -= delta
+	if _rig != null and state != State.SLAM and state != State.HOLD:
+		var pk := clampf(delta * 10.0, 0.0, 1.0)
+		_rig.rotation.x = lerpf(_rig.rotation.x, _pose_pitch, pk)
+		_rig.rotation.y = lerpf(_rig.rotation.y, _pose_yaw, pk)
+		_rig.rotation.z = lerpf(_rig.rotation.z, _pose_roll, pk)
+		_rig.position.y = lerpf(_rig.position.y, -_pose_dip, pk)
 	_update_down(delta)
 	match state:
 		State.SLEEP:
@@ -469,6 +509,10 @@ func _enter(s: int) -> void:
 	state = s
 	_t = 0.0
 	_blocked_t = 0.0
+	if s in [State.CHASE, State.RECOVER, State.HOLD, State.SLAM]:
+		_reset_windup_pose()
+		if s in [State.CHASE, State.RECOVER]:
+			_set_crystal_tint(Color(0.25, 0.85, 1.0))
 
 func _update_sleep() -> void:
 	if _player_ok() and _flat_to_player().length() < wake_range:
@@ -621,11 +665,10 @@ func _next_swing() -> void:
 	_mark_mat.set_shader_parameter("fill", 0.0)
 	var show_r := r if _swing.mark != "wave" else 1.1 * _k()
 	_mark.scale = Vector3(show_r, 1.0, show_r)
-	_mark.visible = show_attack_destination_indicators
+	_mark.visible = false
 	_place_mark()
 	var st := float(_swing.get("start", 0.0))
 	_telegraph_swing(_swing_key, _time_to_hit(st, st, float(_swing.fast), float(_swing.hit), float(_swing.wind) * _tele_k(_swing_key), _rate()))
-	_sfx("growl")
 
 func _place_mark() -> void:
 	var at := _aim if _swing.mark == "circle" else position
@@ -645,7 +688,43 @@ func _update_attack(delta: float) -> void:
 	if not _hit_done:
 		var left := _time_to_hit(t, start, fast, hit, wind, rate)
 		var tracking := left > track_lock_lead
-		_mark_mat.set_shader_parameter("fill", clampf(_t / (_t + left), 0.0, 1.0))
+		var u_w := clampf((t - start) / maxf(fast - start, 0.01), 0.0, 1.0) if t < fast else 0.0
+		match _swing_key:
+			"jab":
+				_pose_pitch = 0.12 * u_w
+				_pose_yaw = -0.26 * u_w
+				_pose_roll = 0.08 * u_w
+				_pose_dip = 0.05 * u_w
+			"heavy":
+				_pose_pitch = -0.14 * u_w
+				_pose_yaw = -0.42 * u_w
+				_pose_roll = 0.16 * u_w
+				_pose_dip = 0.14 * u_w
+			"swipe":
+				_pose_pitch = 0.08 * u_w
+				_pose_yaw = 0.38 * u_w
+				_pose_roll = -0.14 * u_w
+				_pose_dip = 0.10 * u_w
+			"smash":
+				_pose_pitch = -0.24 * u_w
+				_pose_yaw = 0.0
+				_pose_roll = 0.0
+				_pose_dip = -0.05 * u_w
+			"skyfall":
+				_pose_pitch = 0.24 * u_w
+				_pose_yaw = 0.0
+				_pose_roll = 0.0
+				_pose_dip = 0.24 * u_w
+			"skyfall_on":
+				_pose_pitch = 0.28 * u_w
+				_pose_yaw = 0.12 * u_w
+				_pose_roll = -0.10 * u_w
+				_pose_dip = 0.20 * u_w
+			"stomp":
+				_pose_pitch = -0.10 * u_w
+				_pose_yaw = 0.14 * u_w
+				_pose_roll = -0.20 * u_w
+				_pose_dip = 0.0
 		if _swing.mark == "circle":
 			if tracking and player != null and is_instance_valid(player):
 				_aim = player.global_position
@@ -687,6 +766,8 @@ func _update_attack(delta: float) -> void:
 func _strike() -> void:
 	_hit_done = true
 	_mark.visible = false
+	_reset_windup_pose()
+	_set_crystal_tint(Color(0.25, 0.85, 1.0))
 	_set_power(1.7 if enraged else 1.25)
 	var r := float(_swing.reach) * _k()
 	var fwd := _forward()
@@ -784,14 +865,15 @@ func _start_grab() -> void:
 	_mark_mat.set_shader_parameter("half_angle", deg_to_rad(GRAB_HALF))
 	_mark_mat.set_shader_parameter("fill", 0.0)
 	_mark.scale = Vector3(grab_range, 1.0, grab_range)
-	_mark.visible = show_attack_destination_indicators
+	_mark.visible = false
 	_swing = {"mark": "wedge"}
 	_place_mark()
-	if _fx != null: # both arms spread wide: knotted limbs, dust dragged toward him
+	if _fx != null: # neon-magenta chest vortex pulling air into his open arms + deep predator inhale
 		var gw := _time_to_hit(float(_grab.from), float(_grab.from), float(_grab.wide), float(_grab.hit), GRAB_WIND * _tele_k("GRAB"), _rate())
-		_fx.charge(self, Vector3(0.0, 1.0 * _k(), 0.2 * _k()), gw, "earth", 0.8 * _k())
-		_fx.sweep_air(global_position, _forward(), 1.0, grab_range, GRAB_HALF * 2.0, gw, "earth", 0.9 * _k())
-	_sfx("roar")
+		_set_crystal_tint(_fx.theme_light("magenta"))
+		_fx.vortex_pull(self, Vector3(0.0, 1.0 * _k(), 0.25 * _k()), gw, "magenta", 2.2 * _k())
+		_fx.sweep_air(global_position, _forward(), 1.0, grab_range, GRAB_HALF * 2.0, gw, "magenta", 0.9 * _k())
+		_fx.windup_sfx(global_position, "bellow_inhale", 0.66, -2.0)
 	attack_started.emit(attack_name)
 
 ## Arms out while he leans in, then he lunges and the hands snap shut. He keeps turning to Space Nomad until track_lock_lead
@@ -806,7 +888,11 @@ func _update_grab(delta: float) -> void:
 	_anim.speed_scale = ((wide - from) / gwind * rate) if t < wide else rate
 	if not _hit_done:
 		var left := _time_to_hit(t, from, wide, hit, gwind, rate)
-		_mark_mat.set_shader_parameter("fill", clampf(_t / (_t + left), 0.0, 1.0))
+		var ug := clampf((t - from) / maxf(wide - from, 0.01), 0.0, 1.0) if t < wide else 0.0
+		_pose_pitch = -0.16 * ug
+		_pose_yaw = 0.0
+		_pose_roll = 0.08 * sin(_t * 20.0) * ug
+		_pose_dip = 0.12 * ug
 		if left > track_lock_lead:
 			_face(_flat_to_player(), delta, tracking_turn_rate * rate)
 		if t >= wide:
@@ -818,6 +904,8 @@ func _update_grab(delta: float) -> void:
 		if t >= hit:
 			_hit_done = true
 			_mark.visible = false
+			_reset_windup_pose()
+			_set_crystal_tint(Color(0.25, 0.85, 1.0))
 			_sfx("whoosh")
 			var to := _flat_to_player()
 			var caught := _player_ok() and not PlayerHealth.is_dead and not PlayerHealth.is_invulnerable() \

@@ -611,6 +611,11 @@ static func _get_anything_section(font: Font, on_changed: Callable) -> Control:
 		var mgr: Node = weapon_drops.call("manager")
 		for id in weapon_drops.call("archetype_ids"):
 			entries.append({"label": str(mgr.call("element_name", id, "")).to_upper(), "arch": str(id)})
+	# Staff & Scroll spell system (testing): the 6 staves and the 10 scrolls. {"label", "staff": element} / {"label", "scroll": id}.
+	var spell_system: Script = load("res://scripts/spell_system.gd")
+	if spell_system != null:
+		for e: Dictionary in spell_system.call("cheat_entries"):
+			entries.append(e)
 	var section := VBoxContainer.new()
 	section.add_theme_constant_override("separation", 4)
 	var body := VBoxContainer.new()
@@ -645,9 +650,13 @@ static func _get_anything_section(font: Font, on_changed: Callable) -> Control:
 	var build := func(e: Dictionary) -> Dictionary:
 		var item: Dictionary
 		var tier := rarity_drop.selected
+		if e.has("scroll"): # scrolls have no rarity or element; they stack in the offhand slot
+			return spell_system.call("make_scroll_item", str(e["scroll"]))
 		if e.has("arch"):
 			item = weapon_drops.call("make_item", str(e["arch"]), get_anything_elements[element_drop.selected])
 			tier = maxi(tier, int(weapon_drops.call("min_rarity_of", str(e["arch"])))) # chainsaw / whip Epic+, kusarigama Rare+
+		elif e.has("staff"):
+			item = spell_system.call("make_staff_item", str(e["staff"]))
 		else:
 			var picked_el := get_anything_elements[element_drop.selected]
 			var src: Dictionary = blade_by_element.get(picked_el, {})
