@@ -323,7 +323,7 @@ func spell_hit(target: Node, base_damage: float, spell_element: String, chill_st
 	target.call("take_hit", dmg)
 	if shatter:
 		_spawn_shatter(hit_pos, dmg)
-	elif spell_element == frozen_element and is_instance_valid(target):
+	elif spell_element == frozen_element and chill_stacks > 0 and is_instance_valid(target): # chill_stacks 0 = Frost cast by a non-honing staff: damage only
 		chill_target(target, chill_stacks_per_hit) # Frost spell = a Frozen weapon hit: standard Chill / Freeze + frozen look
 	elif spell_element == ELEMENT_WATER and (def == frozen_element or was_chilled) and is_instance_valid(target):
 		if not was_chilled:

@@ -65,6 +65,10 @@ static var scrap_yield_legend: int = 20
 ## Dec 16: the unrated starting dagger (Laser Light Blade) and the "Find Me" note scrap for this many chips (-1 = can't).
 static var scrap_yield_starter_blade: int = 1
 static var scrap_yield_find_me_note: int = 1
+## Spell staff without a rarity (a staff with a rarity scraps like any weapon of that rarity).
+static var scrap_yield_staff: int = 1
+## Chips per scroll; a stack scraps for this times its count.
+static var scrap_yield_scroll: int = 1
 ## Max OVER CHARGE added per armor piece by rarity (pushed in from the HealthHUD exports).
 static var oc_max_common: float = 10.0
 static var oc_max_uncommon: float = 20.0
@@ -135,6 +139,10 @@ static func scrap_value(item: Dictionary) -> int:
 				return scrap_yield(int(item["rarity"]))
 			if str(item.get("id", "")).begins_with("laser_light_blade"):
 				return scrap_yield_starter_blade
+			if str(item.get("staff", "")) != "":
+				return scrap_yield_staff
+		"scroll":
+			return scrap_yield_scroll * maxi(int(item.get("count", 1)), 1)
 		"note":
 			if str(item.get("id", "")) == "find_me_note":
 				return scrap_yield_find_me_note

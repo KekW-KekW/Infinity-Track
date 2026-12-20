@@ -59,6 +59,9 @@ void fragment() {
 @export var fade_duration: float = 0.35
 ## Class card size (height is 40% shorter than the old 400 so all cards sit side by side on screen).
 @export var card_size: Vector2 = Vector2(190, 240)
+## Profile panel never gets narrower than this; the class cards shrink (down to min_card_width) so everything fits the window.
+@export var profile_panel_min_width: float = 340.0
+@export var min_card_width: float = 110.0
 
 var selected_profile: Dictionary = {}
 var _card_styles: Dictionary = {}      # character id -> StyleBoxFlat (normal)
@@ -78,6 +81,8 @@ var _play_btn: Button
 var _back_btn: Button
 
 var _seed_edit: LineEdit
+var _card_w: float = 190.0
+var _panel: PanelContainer
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -154,6 +159,10 @@ func _build_ui() -> void:
 	roster.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	roster.add_theme_constant_override("separation", 14)
 	body.add_child(roster)
+	# Fit: cards share whatever width is left after margins, gaps and the profile panel
+	var n := maxi(CharacterRoster.get_characters().size(), 1)
+	var avail := get_viewport_rect().size.x - 112.0 - 36.0 - profile_panel_min_width - 14.0 * (n - 1)
+	_card_w = clampf(avail / n, min_card_width, card_size.x)
 	for c in CharacterRoster.get_characters():
 		roster.add_child(_make_character_card(c))
 
@@ -187,7 +196,7 @@ func _build_ui() -> void:
 
 func _make_character_card(c: Dictionary) -> Button:
 	var card := Button.new()
-	card.custom_minimum_size = card_size
+	card.custom_minimum_size = Vector2(_card_w, card_size.y)
 	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	card.focus_mode = Control.FOCUS_NONE
 
@@ -253,7 +262,7 @@ func _make_character_card(c: Dictionary) -> Button:
 	name_lbl.text = str(c.get("name", "???")).to_upper()
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	name_lbl.add_theme_font_size_override("font_size", 16)
+	name_lbl.add_theme_font_size_override("font_size", 16 if _card_w >= 150.0 else 13)
 	name_lbl.add_theme_color_override("font_color", TEXT_MAIN)
 	vb.add_child(name_lbl)
 
@@ -265,7 +274,9 @@ func _make_character_card(c: Dictionary) -> Button:
 
 func _build_profile_panel() -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(430, 400)
+	panel.custom_minimum_size = Vector2(profile_panel_min_width, 400)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_panel = panel
 	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var psb := StyleBoxFlat.new()
 	psb.bg_color = Color(0.035, 0.055, 0.105, 0.90)
@@ -472,6 +483,11 @@ func _show_profile(c: Dictionary) -> void:
 
 	_profile_placeholder.visible = false
 	_profile_content.visible = true
+	# Pop-out: the whole panel punches in when a class is clicked
+	if _panel != null:
+		_panel.pivot_offset = _panel.size * 0.5
+		_panel.scale = Vector2(0.9, 0.9)
+		create_tween().tween_property(_panel, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_profile_content.modulate.a = 0.0
 	_profile_content.position.x = 18.0
 	var tw := create_tween().set_parallel(true)

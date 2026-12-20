@@ -105,6 +105,10 @@ var _tt_type: Label
 var _tt_desc: Label
 var _tt_equipped: Label
 var _tt_cmp: RichTextLabel
+var _tt_staffs: Label # scrolls only: small red line at the bottom naming the compatible staff(s)
+## Colour and font size of that line.
+@export var scroll_staff_line_color: Color = Color(1.0, 0.22, 0.22)
+@export var scroll_staff_line_font_size: int = 11
 
 var _grid_slots: Array = []
 var _armor_slot_nodes: Dictionary = {}
@@ -126,8 +130,13 @@ const ARMOR_CENTERS := {
 	"foot": Vector2(511, 527),
 }
 const DOLL_RECT := Rect2(172, 105, 285, 480)
-## Offhand slot (Dec 18): sits left of the doll, below the neck slot. Holds grenades / explosives only (the G key swaps it with the held weapon).
+## Offhand / G slot (Dec 18): sits left of the doll, below the neck slot. Dec 19: works like a hot-bar slot. It holds any throwable
+## with uses (grenades, explosives, kunai, shuriken, darts...) or scrolls; G puts the G item in your hand, G again brings the last weapon back.
 @export var offhand_slot_center: Vector2 = Vector2(95, 440)
+## G pressed while the G item is already in hand: go back to the weapon you held before.
+@export var g_press_again_returns_weapon: bool = true
+## When the last use of the G item is spent, the weapon you held before comes back by itself.
+@export var g_return_weapon_when_empty: bool = true
 # Where each callout line lands on the doll (fraction of DOLL_RECT) and which side of the slot it leaves from.
 const CALLOUT_DOTS := {
 	"head": Vector2(0.52, 0.13),
@@ -203,7 +212,8 @@ func refresh_from_state(inv_state: Dictionary, toggle_key_label: String = "I") -
 	_normalize_state()
 	_commit()
 
-## G key (player.gd): swaps the held weapon with the offhand item. Returns false when the offhand is empty.
+## G key (player.gd): hot-bar press. Puts the G item in hand (it stays in the G slot); pressed again it brings back the
+## weapon held before. Returns false when the G slot is empty or holds a scroll.
 func swap_offhand() -> bool:
 	if Engine.has_meta(INVENTORY_META_KEY):
 		_state = (Engine.get_meta(INVENTORY_META_KEY) as Dictionary).duplicate(true)
@@ -214,10 +224,27 @@ func swap_offhand() -> bool:
 	if SpellSystem.is_scroll(off): # scrolls stay in the offhand: the staff burns them, they are never held
 		return false
 	var held: Dictionary = _state.get("equipped_weapon", {}) if _state.get("equipped_weapon", {}) is Dictionary else {}
-	_state["equipped_weapon"] = off.duplicate(true)
-	_state["offhand"] = held.duplicate(true)
+	if str(held.get("id", "")) == str(off.get("id", "")): # G item already in hand
+		if not g_press_again_returns_weapon:
+			return false
+		_state["equipped_weapon"] = _g_prev_weapon()
+		_state["g_prev_weapon"] = {}
+	else:
+		_state["g_prev_weapon"] = held.duplicate(true)
+		_state["equipped_weapon"] = off.duplicate(true)
 	_commit()
 	return true
+
+## The weapon that was in hand before G was pressed (fresh copy from storage; empty when it is gone).
+func _g_prev_weapon() -> Dictionary:
+	var prev: Variant = _state.get("g_prev_weapon", {})
+	var pid := str((prev as Dictionary).get("id", "")) if prev is Dictionary else ""
+	if pid == "":
+		return {}
+	for it: Variant in (_state.get("grid", []) as Array):
+		if it is Dictionary and str((it as Dictionary).get("id", "")) == pid:
+			return (it as Dictionary).duplicate(true)
+	return {}
 
 # ---------------------------------------------------------------- state
 
@@ -266,6 +293,10 @@ func _normalize_state() -> void:
 	var off: Dictionary = _state.get("offhand", {}) if _state.get("offhand", {}) is Dictionary else {}
 	if not off.is_empty() and (str(off.get("id", "")) == "" or not _has_item(str(off.get("id", "")))):
 		off = {}
+		# G item used up while in hand: the weapon held before G comes back.
+		if g_return_weapon_when_empty and (_state["equipped_weapon"] as Dictionary).is_empty():
+			_state["equipped_weapon"] = _g_prev_weapon()
+		_state["g_prev_weapon"] = {}
 	_state["offhand"] = off
 	_sync_equipped_count()
 
@@ -352,7 +383,7 @@ func _set_item(kind: String, key: Variant, item: Dictionary) -> void:
 
 func _can_place(item: Dictionary, kind: String, key: Variant) -> bool:
 	if kind == "offhand":
-		return item.is_empty() or WeaponDrops.is_explosive(item) or SpellSystem.is_scroll(item)
+		return item.is_empty() or WeaponDrops.is_stackable(item) or SpellSystem.is_scroll(item)
 	if item.is_empty() or kind != "armor":
 		return true
 	return str(item.get("type", "")) == "armor" and str(item.get("slot", "")) == str(key)
@@ -370,14 +401,12 @@ func _try_move(src_kind: String, src_key: Variant, dst_kind: String, dst_key: Va
 		_commit()
 		return true
 	if dst_kind == "offhand":
-		if not WeaponDrops.is_explosive(a) and not SpellSystem.is_scroll(a):
-			_flash_status("OFFHAND HOLDS GRENADES, EXPLOSIVES AND SCROLLS ONLY")
-			return false
-		if str(a.get("id", "")) == str((_state.get("equipped_weapon", {}) as Dictionary).get("id", "")):
-			_flash_status("ALREADY HELD IN YOUR MAIN HAND")
+		if not WeaponDrops.is_stackable(a) and not SpellSystem.is_scroll(a):
+			_flash_status("G SLOT HOLDS THROWABLES, EXPLOSIVES AND SCROLLS ONLY")
 			return false
 		_state["offhand"] = a.duplicate(true)
-		_flash_status("%s IN OFFHAND" % str(a.get("name", "ITEM")).to_upper())
+		_state["g_prev_weapon"] = {}
+		_flash_status("%s IN G SLOT" % str(a.get("name", "ITEM")).to_upper())
 		_commit()
 		return true
 	if _try_load_launcher(a, b) or _try_stack(a, src_kind, src_key, b):
@@ -442,6 +471,13 @@ func _stack_scrolls(a: Dictionary, src_kind: String, src_key: Variant, b: Dictio
 ## Scroll stacks in the grid merge up to the cap. The stack that sits in the offhand is never emptied into another.
 func _merge_scroll_stacks() -> void:
 	var grid: Array = _state["grid"]
+	for i in grid.size(): # a used-up scroll stack (count 0) is removed, never shown as an empty scroll
+		var s: Variant = grid[i]
+		if s is Dictionary and SpellSystem.is_scroll(s) and int((s as Dictionary).get("count", 1)) <= 0:
+			grid[i] = {}
+	var spent: Variant = _state.get("offhand", {})
+	if spent is Dictionary and SpellSystem.is_scroll(spent) and int((spent as Dictionary).get("count", 1)) <= 0:
+		_state["offhand"] = {}
 	var off: Variant = _state.get("offhand", {})
 	var keep_id := str((off as Dictionary).get("id", "")) if off is Dictionary else ""
 	for i in grid.size():
@@ -1087,7 +1123,10 @@ func _build_tooltip() -> void:
 		_tt_cmp.add_theme_font_override("normal_font", _font)
 		_tt_cmp.add_theme_font_override("bold_font", _font)
 	vb.add_child(_tt_cmp)
-	for l in [_tt_name, _tt_type, _tt_desc, _tt_equipped]:
+	_tt_staffs = Label.new()
+	_style_label(_tt_staffs, scroll_staff_line_font_size, scroll_staff_line_color)
+	vb.add_child(_tt_staffs)
+	for l in [_tt_name, _tt_type, _tt_desc, _tt_equipped, _tt_staffs]:
 		(l as Label).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root_control.add_child(_tooltip)
 
@@ -1137,6 +1176,8 @@ func _show_tooltip(slot: InvSlot) -> void:
 		if item.has("rarity"):
 			_tt_type.text = "%s // %s" % [ItemRarity.name_of(int(item["rarity"])).to_upper(), _tt_type.text]
 		var desc := str(item.get("description", item.get("desc", item.get("flavor", ""))))
+		if SpellSystem.is_scroll(item): # scrolls show their quote
+			desc = str(SpellSystem.scroll_quotes.get(str(item["scroll"]), desc))
 		if desc == "":
 			desc = "No description."
 		if str(item.get("element", "")) != "":
@@ -1147,11 +1188,13 @@ func _show_tooltip(slot: InvSlot) -> void:
 			for k in (stats as Dictionary):
 				desc += "\n" + ItemRarity.describe_stat(str(k), float((stats as Dictionary)[k]))
 		_tt_desc.text = desc
-		_tt_equipped.text = "● OFFHAND  [G] SWAP" if slot.kind == "offhand" else ("● EQUIPPED" if (slot.kind == "armor" or _is_weapon_equipped(item)) else "")
+		_tt_equipped.text = "● G SLOT  [G] SWITCH" if slot.kind == "offhand" else ("● EQUIPPED" if (slot.kind == "armor" or _is_weapon_equipped(item)) else "")
 		var scrap := ItemRarity.scrap_value(item)
 		if scrap >= 0 and not _is_weapon_equipped(item):
 			_tt_equipped.text += ("\n" if _tt_equipped.text != "" else "") + "[X] SCRAP: +%d CHIP%s" % [scrap, "" if scrap == 1 else "S"]
 	_tt_equipped.visible = _tt_equipped.text != ""
+	_tt_staffs.text = str(SpellSystem.scroll_staff_lines.get(str(item.get("scroll", "")), "")) if SpellSystem.is_scroll(item) else ""
+	_tt_staffs.visible = _tt_staffs.text != ""
 	_tt_cmp.text = _compare_bbcode(slot, item)
 	_tt_cmp.visible = _tt_cmp.text != ""
 	_tt_desc.visible = _tt_desc.text != ""

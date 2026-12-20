@@ -795,13 +795,13 @@ func _unhandled_input(event: InputEvent) -> void:
 @export_group("Aim Camera")
 ## While an aim crosshair is up (bow, guns, staff) the camera slides a little over the right shoulder so the character is out of the way.
 @export var shoulder_cam_enabled: bool = true
-@export var shoulder_cam_side: float = 0.55
+@export var shoulder_cam_side: float = 0.7
 @export var shoulder_cam_up: float = 0.12
 @export var shoulder_cam_speed: float = 8.0
 var _cross_nodes: Array = []
 var _cross_scan_msec: int = 0
-var _cam_base_pos: Vector3
-var _cam_base_set: bool = false
+var _shoulder_off: Vector3 = Vector3.ZERO
+var _shoulder_applied: Vector3 = Vector3.ZERO
 
 func _aim_crosshair_up() -> bool:
 	var now := Time.get_ticks_msec()
@@ -820,13 +820,18 @@ func _aim_crosshair_up() -> bool:
 	return false
 
 func _update_shoulder_cam(delta: float) -> void:
-	if not _cam_base_set:
-		_cam_base_pos = player_camera.position
-		_cam_base_set = true
-	var want := _cam_base_pos
+	# The SpringArm3D rewrites its camera's position and train_car_wobble.gd rewrites the arm's position every frame,
+	# so the slide is applied to the CameraPivot. The offset is tracked separately and added/removed as a delta, so cars
+	# that move the pivot themselves (hub, kart, doom...) keep working. It is turned by the camera yaw (right = screen-right).
+	var target := Vector3.ZERO
 	if shoulder_cam_enabled and not is_click_to_move() and _aim_crosshair_up():
-		want += Vector3(shoulder_cam_side, shoulder_cam_up, 0.0)
-	player_camera.position = player_camera.position.lerp(want, 1.0 - exp(-shoulder_cam_speed * delta))
+		target = Vector3(shoulder_cam_side, shoulder_cam_up, 0.0)
+	var cur_local := _shoulder_off
+	var next_local := cur_local.lerp(target, 1.0 - exp(-shoulder_cam_speed * delta))
+	var applied := Basis(Vector3.UP, camera_pivot.rotation.y) * next_local # yaw changes every frame, so track what is applied now
+	camera_pivot.position += applied - _shoulder_applied
+	_shoulder_applied = applied
+	_shoulder_off = next_local
 
 func _physics_process(delta: float) -> void:
 	_update_shoulder_cam(delta)

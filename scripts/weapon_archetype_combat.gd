@@ -164,7 +164,7 @@ func _sync(eq: Dictionary) -> String:
 	return id if bool(mgr.call("has_weapon", id)) else ""
 
 func _can_act(player: Node3D) -> bool:
-	if player == null or bool(car.get("is_exiting")):
+	if player == null or car.get("is_exiting") == true:
 		return false
 	if not bool(player.get("controls_enabled")) or bool(player.get("is_sitting")) or bool(player.get("inventory_open")):
 		return false
@@ -322,7 +322,7 @@ func _target_within(dist: float) -> bool:
 
 func _resolve(id: String, swing: int, extra: Dictionary = {}) -> void:
 	var player := _player()
-	if player == null or not is_inside_tree() or bool(car.get("is_exiting")):
+	if player == null or not is_inside_tree() or car.get("is_exiting") == true:
 		return
 	var facing: Vector3 = player.call("get_facing_direction")
 	if id == "whip":

@@ -20,6 +20,10 @@ const FONT_PATH := "res://fonts/frosty_ui.tres"
 @export_range(0.0, 1.0, 0.01) var low_health_threshold: float = 0.30
 ## Seconds the YOU DIED screen stays before returning to the Main Menu.
 @export var death_screen_delay: float = 4.0
+## Death screen title when the run ended by old age (max age reached) instead of damage.
+@export var old_age_death_text: String = "YOU DIED\nOF OLD AGE"
+## Font size of that title (the normal YOU DIED is 150).
+@export var old_age_death_font_size: int = 84
 @export_group("Death Song")
 ## Linear volume (0..1) of the "Hotel You Died" track. It plays on the Music bus, so Settings volume applies too.
 @export_range(0.0, 1.0, 0.01) var death_song_volume: float = 0.9
@@ -667,6 +671,10 @@ func _physics_process(delta: float) -> void:
 
 func _begin_death() -> void:
 	_dying = true
+	var age_rm := get_node_or_null("/root/RunManager")
+	if age_rm != null and age_rm.get("died_of_old_age") == true:
+		_death_label.text = old_age_death_text
+		_death_label.add_theme_font_size_override("font_size", old_age_death_font_size)
 	_play_death_song()
 	_can_skip = false
 	if _player != null and is_instance_valid(_player):

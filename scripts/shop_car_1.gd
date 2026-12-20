@@ -41,8 +41,9 @@ const EXIT_Z := -13.6
 @export var shopkeeper_yaw_offset_deg: float = 0.0
 
 @export_group("Grenade Vending Machine")
-## Puts the little grenade vending machine beside the merchant booth.
-@export var grenade_machine_enabled: bool = true
+## Puts the little grenade vending machine beside the merchant booth. Off since Dec 19: guns and grenades are sold in the
+## Armory car (armory_car_1.gd) instead; true brings the machine back here.
+@export var grenade_machine_enabled: bool = false
 ## Floor point under the centre of the machine.
 @export var grenade_machine_position: Vector3 = Vector3(4.36, 0.0, -0.55)
 ## Turn of the machine (degrees). -90 = back against the right wall, glass facing the aisle; 0 = facing the car entrance.

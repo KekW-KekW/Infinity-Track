@@ -32,13 +32,25 @@ static var scroll_stack_max: int = 3
 ## Sister staff of each staff: a scroll also works with its staff's sister, at standard power.
 static var sister_staff: Dictionary = {"Water": "Ice", "Ice": "Water", "Fire": "Electricity", "Electricity": "Fire",
 	"Cosmic": "Earth", "Earth": "Cosmic"}
-## Which staff each scroll belongs to. The four scrolls without a staff of their own borrow one for now.
+## Which staff each scroll belongs to (its honing staff). The four scrolls without a staff of their own borrow one.
 static var scroll_staff_element: Dictionary = {"fire": "Fire", "water": "Water", "earth": "Earth", "electricity": "Electricity",
 	"cosmic": "Cosmic", "ice": "Ice", "poison": "Earth", "time": "Cosmic", "shield": "Ice", "arcane": "Electricity"}
+## Borrowed scrolls: they load only in the staff named above (never its sister) and at standard power (not honed).
+## Fire and Water staves borrow none.
+static var borrowed_scrolls: Array[String] = ["poison", "time", "shield", "arcane"]
 ## Spell each scroll casts: fireball, water, earth (rock), lightning (fires itself), gravity (black-hole ball), frost.
 ## The four bottom-row scrolls without a spell of their own still cast Water.
 static var scroll_spell: Dictionary = {"fire": "fireball", "water": "water", "earth": "earth", "electricity": "lightning", "cosmic": "gravity",
 	"ice": "frost", "poison": "water", "time": "water", "shield": "water", "arcane": "water"}
+## Inventory tooltip of each scroll: its quote (the description) ...
+static var scroll_quotes: Dictionary = {"fire": "\"Burn, baby, burn\"", "electricity": "\"Shocking\"", "ice": "\"Cold, a little too cold.\"",
+	"water": "\"Just keep swimming\"", "earth": "\"Some say this is too much power for a blind girl.\"",
+	"cosmic": "\"Zathura is a black hole.\"", "poison": "\"I can't breathe.\"", "time": "\"Yeah, I've got time.\"",
+	"shield": "\"I could do this all day.\"", "arcane": "\"Now that's a lot of damage.\""}
+## ... and the small red line at the bottom of the tooltip: the staff(s) the scroll works in.
+static var scroll_staff_lines: Dictionary = {"fire": "Fire Staff, Electricity Staff", "electricity": "Electricity Staff, Fire Staff",
+	"ice": "Ice Staff, Water Staff", "water": "Water Staff, Ice Staff", "earth": "Earth Staff, Cosmic Staff",
+	"cosmic": "Cosmic Staff, Earth Staff", "poison": "Earth Staff", "time": "Cosmic Staff", "shield": "Ice Staff", "arcane": "Electricity Staff"}
 ## Glow colour of each scroll's orb / HUD lights.
 static var scroll_colors: Dictionary = {"fire": Color(1.0, 0.45, 0.1), "water": Color(0.3, 0.75, 1.0), "earth": Color(0.3, 0.95, 0.3),
 	"electricity": Color(0.6, 0.82, 1.0), "cosmic": Color(0.7, 0.4, 1.0), "ice": Color(0.65, 0.92, 1.0), "poison": Color(0.5, 1.0, 0.1),
@@ -73,13 +85,29 @@ static var scroll_colors: Dictionary = {"fire": Color(1.0, 0.45, 0.1), "water": 
 @export var spell_shot_cooldown: float = 0.35
 ## Damage share of a barely charged shot (a full charge = 1.0).
 @export_range(0.0, 1.0, 0.01) var uncharged_damage_factor: float = 0.5
-## Scroll in its own staff (stronger) / in the sister staff (standard).
-@export var matching_staff_multiplier: float = 1.5
+## Scroll in its own staff (honed, raised from 1.5 to 1.8 on Dec 19) / in the sister staff or borrowed (standard).
+@export var matching_staff_multiplier: float = 1.8
 @export var sister_staff_multiplier: float = 1.0
 ## Staff power with 1, 2 and 3 usable orbs.
 @export var orb_count_power: Array[float] = [1.0, 1.25, 1.5]
 ## Fan angle between bolts of one cast (degrees).
 @export var bolt_spread_degrees: float = 7.0
+@export_group("Honed Effects")
+## Fire Staff + Fireball: burn that lasts this many seconds...
+@export var honed_fire_dot_seconds: float = 2.0
+## ...dealing this much damage every honed_fire_dot_tick seconds.
+@export var honed_fire_dot_damage: float = 0.2
+@export var honed_fire_dot_tick: float = 1.0
+## Water Staff + Water bolt: holding the shoot button keeps the water coming (one cast every spell_shot_cooldown).
+@export var honed_water_stream: bool = true
+## Water Staff + Water bolt: chance to add Bleed, and how much (the bleed meter bursts at 100).
+@export_range(0.0, 1.0, 0.01) var honed_water_bleed_chance: float = 0.35
+@export var honed_water_bleed: float = 40.0
+## Earth Staff + Rock: chance to stun on hit, and for how many seconds.
+@export_range(0.0, 1.0, 0.01) var honed_earth_stun_chance: float = 0.2
+@export var honed_earth_stun_seconds: float = 1.0
+## Cosmic Staff + Gravity Ball: seconds between damage ticks (continuous), dealt to every enemy inside the pull radius.
+@export var honed_gravity_tick: float = 0.2
 @export_group("Staff Rarity")
 ## Spell damage multiplier of a Common, Uncommon, Rare, Epic and Legendary staff.
 @export var staff_rarity_damage: Array[float] = [1.0, 1.15, 1.3, 1.5, 1.75]
@@ -186,6 +214,7 @@ var _mesh_helper: Node3D # staff_models.gd instance used only for its jagged-arc
 var _cross_layer: CanvasLayer
 var _cross: Control
 var _aim_k: float = 0.0
+var _burns: Array = [] # honed Fireball burns: {"node": Node, "left": float, "cd": float}
 var _base_fov: float = 0.0
 static var _tex_cache: Dictionary = {}
 
@@ -204,11 +233,14 @@ static func scroll_count(item: Dictionary) -> int:
 static func can_stack_scrolls(a: Dictionary, b: Dictionary) -> bool:
 	return is_scroll(a) and is_scroll(b) and str(a.get("scroll")) == str(b.get("scroll")) and str(a.get("id", "")) != str(b.get("id", ""))
 
-## 2 = the scroll's own staff (stronger), 1 = its sister staff (standard), 0 = the scroll does nothing in this staff.
+## 2 = honed (the scroll's own staff), 1 = standard (its sister staff, or a borrowed scroll in its staff),
+## 0 = the scroll does nothing in this staff.
 static func staff_power(staff_element: String, scroll_id: String) -> int:
 	var own := str(scroll_staff_element.get(scroll_id, ""))
 	if staff_element == "" or own == "":
 		return 0
+	if borrowed_scrolls.has(scroll_id):
+		return 1 if own == staff_element else 0
 	if own == staff_element:
 		return 2
 	return 1 if str(sister_staff.get(own, "")) == staff_element else 0
@@ -241,8 +273,10 @@ static func make_scroll_item(scroll_id: String) -> Dictionary:
 		"count": 1,
 		"icon_path": ART_DIR + "scroll_%s.png" % scroll_id,
 		"category": "OFFHAND // SCROLL",
-		"description": "Offhand scroll, stacks to %d. Loads in the %s staff (stronger) or the %s staff (standard): hold right-click for 3 seconds." % [
-			scroll_stack_max, own, str(sister_staff.get(own, ""))],
+		"description": ("Offhand scroll, stacks to %d. Loads only in the %s staff (standard): hold right-click for 3 seconds." % [scroll_stack_max, own])
+			if borrowed_scrolls.has(scroll_id) else
+			("Offhand scroll, stacks to %d. Loads in the %s staff (honed) or the %s staff (standard): hold right-click for 3 seconds." % [
+			scroll_stack_max, own, str(sister_staff.get(own, ""))]),
 	}
 
 ## Rows for the GET ANYTHING cheat list: {"label", "staff": element} or {"label", "scroll": id}.
@@ -373,6 +407,10 @@ func _process(delta: float) -> void:
 	var model := _staff_model()
 	if model != null:
 		model.call("set_charge", _charge)
+	if honed_water_stream and _staff_element == "Water" and _can_act() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) \
+			and (held or not _click_scheme()) and _has_honed_orb("water"):
+		_try_shoot() # Water Staff: a steady stream while the button is held
+	_tick_burns(delta)
 	_tick_lightning(delta)
 	_update_aim(delta, held)
 	_update_orbit(delta)
@@ -410,7 +448,7 @@ func _consume_offhand_scroll(scroll_id: String) -> bool:
 	for i in grid.size():
 		var it: Variant = grid[i]
 		if it is Dictionary and str((it as Dictionary).get("id", "")) == off_id:
-			var left := scroll_count(it) - 1
+			var left := int((it as Dictionary).get("count", 1)) - 1
 			if left <= 0:
 				grid[i] = {}
 				st["offhand"] = {}
@@ -419,8 +457,12 @@ func _consume_offhand_scroll(scroll_id: String) -> bool:
 				(off as Dictionary)["count"] = left
 			found = true
 			break
-	if not found:
-		return false
+	if not found: # the offhand stack has no bag copy: burn it straight from the slot
+		var left_off := int((off as Dictionary).get("count", 1)) - 1
+		if left_off <= 0:
+			st["offhand"] = {}
+		else:
+			(off as Dictionary)["count"] = left_off
 	Engine.set_meta(INVENTORY_META_KEY, st)
 	var ui: Variant = player.get("inventory_ui")
 	if ui is Object and (ui as Object).has_method("refresh_from_state"):
@@ -589,7 +631,7 @@ func _try_shoot() -> void:
 		var o: Dictionary = firing[i]
 		var ang := deg_to_rad(bolt_spread_degrees) * (float(i) - float(n - 1) * 0.5)
 		var d := (dir * cos(ang) + side * sin(ang)).normalized()
-		_spawn_bolt(_spell_of(str(o["scroll"])), origin, d, power * charge_mult * _match_mult(str(o["scroll"])))
+		_spawn_bolt(_spell_of(str(o["scroll"])), origin, d, power * charge_mult * _match_mult(str(o["scroll"])), staff_power(_staff_element, str(o["scroll"])) >= 2)
 		o["shots"] = int(o["shots"]) - 1
 	for o: Dictionary in firing:
 		if int(o["shots"]) <= 0:
@@ -606,16 +648,22 @@ func _try_shoot() -> void:
 		tw.tween_property(model, "position", rest, 0.16)
 
 ## Where the camera's crosshair points (WASD scheme); the way Space Nomad faces otherwise.
+## Dec 18: the crosshair is the screen centre, so the aim ray goes through the centre pixel of the view (stays right with
+## the shoulder camera, zoom and fov). Triggers (Area3D) and the player's own body are ignored, and so is anything between
+## the camera and the staff. Every bolt then flies from the staff tip to the point under the crosshair.
 func _aim_direction(origin: Vector3) -> Vector3:
 	var cam: Variant = player.get("player_camera")
 	if cam is Camera3D and not _click_scheme():
 		var c := cam as Camera3D
-		var from := c.global_position
-		var fwd := -c.global_transform.basis.z
-		var target := from + fwd * (broken_car_length + from.distance_to(origin))
-		var q := PhysicsRayQueryParameters3D.create(from + fwd * (from.distance_to(origin) + 0.5), target)
+		var centre := c.get_viewport().get_visible_rect().size * 0.5
+		var from := c.project_ray_origin(centre)
+		var fwd := c.project_ray_normal(centre)
+		var skip := from.distance_to(origin) + 0.5
+		var target := from + fwd * (broken_car_length + skip)
+		var q := PhysicsRayQueryParameters3D.create(from + fwd * skip, target)
 		if player is CollisionObject3D:
 			q.exclude = [(player as CollisionObject3D).get_rid()]
+		q.collide_with_areas = false
 		var hit := c.get_world_3d().direct_space_state.intersect_ray(q)
 		if not hit.is_empty():
 			target = hit["position"]
@@ -630,12 +678,12 @@ func _frozen_element() -> String:
 	var el := get_node_or_null("/root/Elements")
 	return str(el.get("frozen_element")) if el != null and el.get("frozen_element") != null else "Frozen"
 
-func _spawn_bolt(spell: String, origin: Vector3, dir: Vector3, damage_mult: float) -> void:
+func _spawn_bolt(spell: String, origin: Vector3, dir: Vector3, damage_mult: float, honed: bool = false) -> void:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return
 	if spell == "gravity":
-		_spawn_gravity_ball(scene, origin, dir, damage_mult)
+		_spawn_gravity_ball(scene, origin, dir, damage_mult, honed)
 		return
 	var bolt := SpellBolt.new()
 	bolt.name = "SpellBolt"
@@ -662,6 +710,7 @@ func _spawn_bolt(spell: String, origin: Vector3, dir: Vector3, damage_mult: floa
 			bolt.max_range = frost_bolt_range
 			bolt.velocity = dir * frost_bolt_speed
 			bolt.hit_radius = frost_hit_radius
+			bolt.chill_stacks = 1 if honed else 0 # only the Ice Staff's Frost chills / freezes like the ice weapons
 			bolt.color = frost_color
 		_: # "water": 0.8x and a push
 			bolt.kind = "water"
@@ -673,14 +722,59 @@ func _spawn_bolt(spell: String, origin: Vector3, dir: Vector3, damage_mult: floa
 			bolt.chill_stacks = water_chill_stacks
 			bolt.color = water_bolt_color
 	bolt.shooter = player
-	bolt.on_hit = _on_bolt_hit
+	bolt.on_hit = _on_bolt_hit.bind(honed)
 	scene.add_child(bolt)
 	bolt.global_position = origin
 	bolt.build_visual()
 
-func _on_bolt_hit(kind: String, target: Node, dir: Vector3) -> void:
-	if kind == "water" and target is Node3D and is_instance_valid(target):
+func _on_bolt_hit(kind: String, target: Node, dir: Vector3, honed: bool = false) -> void:
+	if not (target is Node3D) or not is_instance_valid(target):
+		return
+	if kind == "water":
 		_push_enemy(target as Node3D, dir)
+	if not honed or target.get("alive") == false:
+		return
+	match kind:
+		"fireball": # burn
+			if honed_fire_dot_seconds > 0.0 and honed_fire_dot_damage > 0.0:
+				for b: Dictionary in _burns:
+					if b["node"] == target:
+						b["left"] = honed_fire_dot_seconds
+						return
+				_burns.append({"node": target, "left": honed_fire_dot_seconds, "cd": maxf(honed_fire_dot_tick, 0.05)})
+		"water": # Bleed through the weapons' own bleed meter (weapon_specials.gd add_bleed)
+			if randf() < honed_water_bleed_chance:
+				var scene := get_tree().current_scene
+				var sp: Node = scene.find_child("WeaponSpecials", true, false) if scene != null else null
+				if sp != null and sp.has_method("add_bleed") and sp.has_method("bleed_burst"):
+					sp.call("add_bleed", target, honed_water_bleed, float(sp.call("bleed_burst", int(_slot_item("equipped_weapon").get("rarity", 0)))))
+		"earth": # stun (circling stars)
+			if randf() < honed_earth_stun_chance:
+				var el := get_node_or_null("/root/Elements")
+				if el != null and el.has_method("shock_target"):
+					el.call("shock_target", target, honed_earth_stun_seconds)
+
+## Honed Fireball burn: small damage ticks on each burning enemy until its time runs out.
+func _tick_burns(delta: float) -> void:
+	for b: Dictionary in _burns.duplicate():
+		var n: Variant = b["node"]
+		if not is_instance_valid(n) or (n as Node).get("alive") == false:
+			_burns.erase(b)
+			continue
+		b["left"] = float(b["left"]) - delta
+		b["cd"] = float(b["cd"]) - delta
+		if float(b["cd"]) <= 0.0:
+			b["cd"] = maxf(honed_fire_dot_tick, 0.05)
+			(n as Node).call("take_hit", honed_fire_dot_damage)
+		if float(b["left"]) <= 0.0:
+			_burns.erase(b)
+
+## Is an orb of this spell up that the held staff hones?
+func _has_honed_orb(spell: String) -> bool:
+	for o: Dictionary in _orbs:
+		if _spell_of(str(o["scroll"])) == spell and staff_power(_staff_element, str(o["scroll"])) >= 2:
+			return true
+	return false
 
 ## The enemy weight registry (weight_knockback_system.gd), owned by the archetype weapon table.
 func _weight_system() -> Object:
@@ -726,17 +820,17 @@ func _push_enemy(target: Node3D, dir: Vector3) -> void:
 
 # ---------------------------------------------------------------- Gravity Ball
 
-func _spawn_gravity_ball(scene: Node, origin: Vector3, dir: Vector3, damage_mult: float) -> void:
+func _spawn_gravity_ball(scene: Node, origin: Vector3, dir: Vector3, damage_mult: float, honed: bool = false) -> void:
 	var ball := GravityBall.new()
 	ball.name = "GravityBall"
 	ball.velocity = dir * gravity_ball_speed
 	ball.max_travel = gravity_ball_range
 	ball.duration = maxf(gravity_duration, 0.2)
-	ball.tick = clampf(gravity_tick, 0.05, ball.duration)
+	ball.tick = clampf(honed_gravity_tick if honed else gravity_tick, 0.05, ball.duration) # honed: continuous damage
 	# 2x the Fireball's damage in total, spread over the ball's life.
 	ball.damage_per_tick = fireball_damage * gravity_damage_factor * damage_mult / maxf(ball.duration / ball.tick, 1.0)
 	ball.pull_radius = gravity_pull_radius
-	ball.damage_radius = gravity_damage_radius
+	ball.damage_radius = gravity_pull_radius if honed else gravity_damage_radius # honed: hurts everything it is pulling
 	ball.pull_speed = gravity_pull_speed
 	ball.pull_max_weight = gravity_pull_max_weight
 	ball.weights = _weight_system()

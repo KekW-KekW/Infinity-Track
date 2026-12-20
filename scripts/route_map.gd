@@ -13,6 +13,8 @@ extends Control
 
 const SCENE := "res://scenes/route_map.tscn"
 const SHOP_SCENE := "res://scenes/shop_car_1.tscn"
+const ARMORY_SCENE := "res://scenes/armory_car_1.tscn"
+const MAGIC_SCENE := "res://scenes/magic_shop_car_1.tscn"
 const TREASURE_SCENE := "res://scenes/treasure_car_1.tscn"
 const MAP_PATH := "res://pics/infinity_track_station_map.png"
 const MAP_SIZE := Vector2(2720, 1530)
@@ -218,6 +220,21 @@ const EDGES: Array = [
 @export var edge_color: Color = Color(1.0, 0.93, 0.72, 0.8)
 @export var reach_color: Color = Color(0.35, 1.0, 1.0, 1.0)
 @export var walked_color: Color = Color(1.0, 0.78, 0.2, 1.0)
+@export_group("Shop choice")
+## Clicking a Shop node asks which shop the train goes to. False = always the General Store, no popup.
+@export var shop_choice_enabled: bool = true
+@export var shop_choice_title: String = "CHOOSE A SHOP"
+@export var shop_choice_general_label: String = "GENERAL STORE"
+@export var shop_choice_armory_label: String = "ARMORY"
+@export var shop_choice_magic_label: String = "MAGIC SHOP"
+@export var shop_choice_magic_color: Color = Color(0.72, 0.45, 1.0)
+@export var shop_choice_back_label: String = "BACK"
+@export var shop_choice_button_size: Vector2 = Vector2(300.0, 96.0)
+@export var shop_choice_general_color: Color = Color(0.35, 1.0, 0.55)
+@export var shop_choice_armory_color: Color = Color(1.0, 0.66, 0.2)
+@export var shop_choice_dim: float = 0.6
+
+signal _shop_picked(scene: String)
 
 # Run state, kept across scene changes. RunManager calls reset() when a run starts or ends.
 static var graph: Dictionary = {}     # slot -> Kind
@@ -1003,6 +1020,12 @@ func _go(slot: int) -> void:
 	var kind: int = graph[slot]
 	var shown_kind := kind
 	var scene := _scene_for(shown_kind)
+	if kind == Kind.SHOP and shop_choice_enabled and ResourceLoader.exists(ARMORY_SCENE):
+		scene = await _choose_shop() # General Store or Armory ("" = backed out)
+		if scene == "":
+			_busy = false
+			_update_info()
+			return
 	if scene == "":
 		scene = _pick_from(_enemy_pool())
 	last_scene = scene
@@ -1027,6 +1050,72 @@ func _go(slot: int) -> void:
 	if rm != null and rm.has_method("enter_route_car") and bool(rm.call("enter_route_car", scene)):
 		return
 	get_tree().change_scene_to_file(scene)
+
+## Popup over the map: "General Store", "Armory" or "Magic Shop" (or Back). Returns the chosen shop scene, "" when backed out.
+func _choose_shop() -> String:
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.0, shop_choice_dim)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.add_child(center)
+	var panel := PanelContainer.new()
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.03, 0.05, 0.08, 0.96)
+	psb.border_color = reach_color
+	psb.set_border_width_all(3)
+	psb.set_corner_radius_all(10)
+	psb.set_content_margin_all(28.0)
+	psb.shadow_color = Color(reach_color.r, reach_color.g, reach_color.b, 0.35)
+	psb.shadow_size = 18
+	panel.add_theme_stylebox_override("panel", psb)
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 22)
+	panel.add_child(col)
+	var title := _make_label(shop_choice_title, 34)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 26)
+	col.add_child(row)
+	var first: Button = null
+	var opts: Array = [[shop_choice_general_label, SHOP_SCENE, shop_choice_general_color, shop_choice_button_size, 30], [shop_choice_armory_label, ARMORY_SCENE, shop_choice_armory_color, shop_choice_button_size, 30]]
+	if ResourceLoader.exists(MAGIC_SCENE):
+		opts.append([shop_choice_magic_label, MAGIC_SCENE, shop_choice_magic_color, shop_choice_button_size, 30])
+	opts.append([shop_choice_back_label, "", Color(0.7, 0.75, 0.8), Vector2(0.0, 44.0), 20])
+	for opt in opts:
+		var b := Button.new()
+		b.text = str(opt[0])
+		b.custom_minimum_size = opt[3]
+		var c: Color = opt[2]
+		for st in ["normal", "hover", "pressed", "focus"]:
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(c.r, c.g, c.b, 0.12 if st == "normal" else 0.3)
+			sb.border_color = c if st != "normal" else Color(c.r, c.g, c.b, 0.6)
+			sb.set_border_width_all(3 if st != "normal" else 2)
+			sb.set_corner_radius_all(8)
+			b.add_theme_stylebox_override(st, sb)
+		if _font != null:
+			b.add_theme_font_override("font", _font)
+		b.add_theme_font_size_override("font_size", int(opt[4]))
+		for fc in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+			b.add_theme_color_override(fc, c.lightened(0.35))
+		b.add_theme_color_override("font_outline_color", Color.BLACK)
+		b.add_theme_constant_override("outline_size", 6)
+		b.pressed.connect(func() -> void: _shop_picked.emit(str(opt[1])))
+		if str(opt[1]) == "":
+			col.add_child(b)
+		else:
+			row.add_child(b)
+			if first == null:
+				first = b
+	first.grab_focus.call_deferred()
+	var picked: String = await _shop_picked
+	dim.queue_free()
+	return picked
 
 func _point_at(dist: float) -> Vector2:
 	var total := _trav_cum[_trav_cum.size() - 1]

@@ -154,6 +154,8 @@ var _boss_cycle_start: int = 0
 var _last_scene_id: int = 0
 var cycles_completed: int = 0
 var age: int = 0
+## True when this run ended by reaching the max age (health_hud.gd shows it on the death screen).
+var died_of_old_age: bool = false
 var cars_entered: int = 0  # cars entered this run (shown on the room banner)
 ## Set by asylum_car_1 (the normal arena) once it has been cleared and left this run: from then on the Asylum comes back only
 ## as its return-visit boss car (asylum_return_boss_scene). Cleared with the rest of the run state.
@@ -308,6 +310,7 @@ func add_age(years: int) -> void:
 	age_changed.emit(age)
 	_refresh_age_label()
 	if ItemRarity.total("no_old_age") <= 0.0 and age >= max_age():
+		died_of_old_age = true
 		PlayerHealth._health = 0.0
 		PlayerHealth.is_dead = true
 
@@ -317,6 +320,7 @@ func _start_age() -> void:
 		var prof := CharacterRoster.get_selected_character()
 		a = int(prof.get("age", 20))
 	age = a
+	died_of_old_age = false
 	age_changed.emit(age)
 
 func _ensure_age_label() -> void:

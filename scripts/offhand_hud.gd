@@ -20,6 +20,14 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 ## Text of the key tag in the box corner (the real binding is Player.offhand_swap_key).
 @export var key_tag_text: String = "G"
 
+## Purple flash on the box when the swap key is hit (works on an empty slot too).
+@export var press_color: Color = Color(0.72, 0.25, 1.0, 1.0)
+@export var press_flash_seconds: float = 0.45
+## Key that triggers the flash (same as Player.offhand_swap_key).
+@export var swap_key_name: String = "G"
+
+var _press_left: float = 0.0
+var _glow: ColorRect
 var _font: Font
 var _frame: ColorRect
 var _icon: TextureRect
@@ -37,6 +45,7 @@ func _ready() -> void:
 	offset_top = box_offset.y
 	offset_right = box_offset.x + box_size + 40.0
 	offset_bottom = box_offset.y + box_size + 18.0
+	_glow = _rect(Vector2(-5, -5), Vector2(box_size + 10.0, box_size + 10.0), Color(press_color.r, press_color.g, press_color.b, 0.0))
 	_frame = _rect(Vector2.ZERO, Vector2(box_size, box_size), frame_color)
 	_rect(Vector2(3, 3), Vector2(box_size - 6.0, box_size - 6.0), Color(0.02, 0.05, 0.09, 0.95))
 	_rect(Vector2(3, 3), Vector2(box_size - 6.0, 2.0), Color(0.0, 0.0, 0.0, 0.6))
@@ -97,12 +106,28 @@ func _offhand() -> Dictionary:
 	var o: Variant = (st as Dictionary).get("offhand", {})
 	return o if o is Dictionary else {}
 
+func _input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or k.echo:
+		return
+	var code := OS.find_keycode_from_string(swap_key_name.strip_edges().to_upper())
+	if k.keycode == code or k.physical_keycode == code:
+		_press_left = press_flash_seconds
+
+## Blends the slot frame, glow and key tag toward purple while the flash runs.
+func _apply_press_flash(base: Color) -> void:
+	var t := clampf(_press_left / maxf(press_flash_seconds, 0.01), 0.0, 1.0)
+	_frame.color = base.lerp(Color(press_color.r, press_color.g, press_color.b, 1.0), t)
+	_glow.color = Color(press_color.r, press_color.g, press_color.b, 0.55 * t)
+	_tag.add_theme_color_override("font_color", Color(0.7, 1.0, 1.0).lerp(press_color, t))
+
 func _process(_delta: float) -> void:
+	_press_left = maxf(_press_left - _delta, 0.0)
 	var it := _offhand()
 	var empty := it.is_empty() or str(it.get("id", "")) == ""
 	visible = not (empty and hide_when_empty)
 	if empty:
-		_frame.color = empty_frame_color
+		_apply_press_flash(empty_frame_color)
 		_icon.texture = null
 		_last_icon = "?"
 		_count.visible = false
@@ -111,7 +136,7 @@ func _process(_delta: float) -> void:
 	if path != _last_icon:
 		_last_icon = path
 		_icon.texture = CharacterRoster.load_texture(path) if path != "" else null
-	_frame.color = ItemRarity.outline_color(int(it["rarity"])) if it.has("rarity") else frame_color
+	_apply_press_flash(ItemRarity.outline_color(int(it["rarity"])) if it.has("rarity") else frame_color)
 	if WeaponDrops.is_stackable(it):
 		_count.text = str(WeaponDrops.count_of(it))
 		_count.visible = true

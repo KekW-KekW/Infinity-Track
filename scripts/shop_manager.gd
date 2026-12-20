@@ -15,6 +15,7 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 const WeaponDrops := preload("res://scripts/weapon_drops.gd")
 const ItemPickupScript := preload("res://scripts/item_pickup.gd")
 const RelicDefs := preload("res://scripts/relics_poc/relic_defs.gd")
+const SpellSystem := preload("res://scripts/spell_system.gd")
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const GRID_CELLS := 64
@@ -144,6 +145,33 @@ const ARMOR_ICONS := {
 ## Rarity roll weights for these slots: Common, Uncommon, Rare, Epic, Legendary.
 @export var vending_throwable_rarity_weights: PackedInt32Array = PackedInt32Array([75, 18, 13, 9, 5])
 
+@export_group("Armory")
+## The Armory car (scenes/armory_car_1.tscn, armory_car_1.gd): its vendor counter sells every gun and grenade; the General
+## Store tray (Merchant Display) never rolls the ids listed here. Gun prices follow weapon_cost_* by rarity, grenades cost
+## grenade_vending_cost each.
+@export var armory_scene: String = "res://scenes/armory_car_1.tscn"
+## Guns sold only at the Armory (archetype ids).
+@export var armory_gun_ids: PackedStringArray = PackedStringArray(["pistol", "machine_gun", "shotgun", "sniper_rifle", "grenade_launcher"])
+## Grenades sold only at the Armory (archetype ids).
+@export var armory_grenade_ids: PackedStringArray = PackedStringArray(["frag_grenade", "pipe_bomb", "dynamite", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov"])
+## How many different guns / grenades the Armory counter shows per visit.
+@export var armory_gun_count: int = 5
+@export var armory_grenade_count: int = 4
+## Highest rarity the guns on the Armory's pegboard wall can roll (0 Common .. 4 Legendary, -1 = no cap).
+@export_range(-1, 4) var armory_wall_max_rarity: int = -1
+
+@export_group("Magic Shop")
+## The Magic Shop car (scenes/magic_shop_car_1.tscn, magic_shop_car_1.gd): every staff (one of each, random rarity, priced by
+## weapon_cost_* like other weapons), every scroll (buy as many as you can carry) and a few totems.
+@export var magic_shop_scene: String = "res://scenes/magic_shop_car_1.tscn"
+## Price of one scroll (any kind).
+@export var magic_scroll_cost: int = 25
+## How many totems the Magic Shop shows per visit, and their price.
+@export var magic_totem_count: int = 3
+@export var magic_totem_cost: int = 90
+## Highest rarity the staves can roll (0 Common .. 4 Legendary, -1 = no cap).
+@export_range(-1, 4) var magic_staff_max_rarity: int = -1
+
 @export_group("Ammo Crate")
 ## The ammo crate on the Station Shop counter (ammo_crate_menu.gd): pick ranged weapons from the inventory and refill them.
 ## Data Chips per weapon refilled.
@@ -161,6 +189,12 @@ var _vending_stock_scene_ids: Dictionary = {}
 ## Wares on the merchant tray for this shop visit: {"relics": [{id, sold}], "weapons": [{item, tier, sold}], "vials_bought": int}.
 var _merchant_stock: Dictionary = {}
 var _merchant_stock_scene_id: int = 0
+## The Armory's wall guns for this visit: [{item, sold}] in wall order (armory_wall_stock).
+var _armory_wall: Array = []
+var _armory_wall_scene_id: int = 0
+## The Magic Shop's wares for this visit, in display order (magic_stock): staves, scrolls, totems.
+var _magic_stock: Array = []
+var _magic_stock_scene_id: int = 0
 var _player: Node3D
 var _bound_inv_ui: Object
 ## Purchases made this shop visit, per item kind ("potion" | "armor" | "weapon"). Reset whenever a new car loads.
@@ -352,6 +386,8 @@ func _roll_weapon_of_tier(tier: int, used: Dictionary) -> Dictionary:
 		picks.append({"key": str((b as Dictionary).get("id", "")), "blade": b})
 	if shop_sells_all_weapons and include_archetype_weapons_in_drops:
 		for aid in WeaponDrops.archetype_ids():
+			if armory_gun_ids.has(str(aid)) or armory_grenade_ids.has(str(aid)):
+				continue # guns and grenades are sold at the Armory car only
 			if WeaponDrops.min_rarity_of(str(aid)) <= tier and WeaponDrops.max_rarity_of(str(aid)) >= tier:
 				picks.append({"key": str(aid), "arch": str(aid)})
 	if picks.is_empty():
@@ -501,7 +537,8 @@ func buy_merchant(kind: String, index: int = 0) -> Dictionary:
 
 # ---------------------------------------------------------------- vending machine (hub)
 
-## A vending machine's products for this visit, in slot order. machine "hub": totems, armor, weapons; "grenade": throwables.
+## A vending machine's products for this visit, in slot order. machine "hub": totems, armor, weapons; "grenade": throwables;
+## "armory": the Armory car's guns and grenades.
 ## max_tier caps the rarity of the items (-1 = no cap). Rolled once per scene, so walking away and back shows the same machine.
 func vending_stock(max_tier: int = -1, machine: String = "hub") -> Array:
 	var scene := get_tree().current_scene
@@ -521,6 +558,20 @@ func vending_stock(max_tier: int = -1, machine: String = "hub") -> Array:
 				var t := WeaponDrops.make_item(tid, el)
 				roll_allowed_rarity(t, max_tier) # respects each weapon's allowed rarities (throwables Rare+ etc.)
 				stock.append({"kind": "throwable", "item": t, "sold": false})
+			return stock
+		if machine == "armory": # Armory vendor counter: guns first, then grenades
+			var guns: Array = Array(armory_gun_ids).filter(func(id) -> bool: return not WeaponDrops.make_item(str(id), "").is_empty())
+			guns.shuffle()
+			for i in mini(maxi(armory_gun_count, 0), guns.size()):
+				var g := WeaponDrops.make_item(str(guns[i]), "")
+				roll_allowed_rarity(g, max_tier)
+				stock.append({"kind": "gun_%d" % int(g.get("rarity", 0)), "item": g, "sold": false}) # the rarity in the kind sets the price
+			var nades: Array = Array(armory_grenade_ids).filter(func(id) -> bool: return not WeaponDrops.make_item(str(id), "").is_empty())
+			nades.shuffle()
+			for i in mini(maxi(armory_grenade_count, 0), nades.size()):
+				var n := WeaponDrops.make_item(str(nades[i]), "")
+				roll_allowed_rarity(n, max_tier)
+				stock.append({"kind": "throwable", "item": n, "sold": false})
 			return stock
 		var live := get_node_or_null("/root/Relics")
 		var pool: Array[String] = []
@@ -551,6 +602,8 @@ func vending_stock(max_tier: int = -1, machine: String = "hub") -> Array:
 func vending_price(kind: String) -> int:
 	if CheatState.free_shop():
 		return 0 # cheat: everything is free
+	if kind.begins_with("gun_"): # Armory guns: the merchant's weapon price for that rarity
+		return maxi(weapon_cost_for_tier(int(kind.trim_prefix("gun_"))), 0)
 	match kind:
 		"relic": return maxi(vending_relic_cost, 0)
 		"armor": return maxi(vending_armor_cost, 0)
@@ -606,6 +659,185 @@ func buy_vending(index: int, machine: String = "hub") -> Dictionary:
 	DataChips.spend(cost)
 	e["sold"] = true
 	return {"ok": true, "msg": "%s %s" % [ItemRarity.name_of(int(item.get("rarity", 0))).to_upper(), CheatState.display_name(str(item.get("name", kind))).to_upper()]}
+
+# ---------------------------------------------------------------- Armory wall guns (armory_car_1.gd)
+
+## The guns hanging on the Armory's pegboards for this visit: one real gun per archetype id in `ids` (wall order), each rolled
+## at a random rarity that weapon allows (armory_wall_max_rarity caps it). Rolled once per scene. Entries {item, sold}.
+func armory_wall_stock(ids: Array = []) -> Array:
+	var scene := get_tree().current_scene
+	var sid: int = scene.get_instance_id() if scene != null else 0
+	if sid != _armory_wall_scene_id:
+		_armory_wall_scene_id = sid
+		_armory_wall = []
+		for id in ids:
+			var g := WeaponDrops.make_item(str(id), "")
+			if not g.is_empty():
+				roll_allowed_rarity(g, armory_wall_max_rarity)
+			_armory_wall.append({"item": g, "sold": g.is_empty()})
+	return _armory_wall
+
+## Price of wall gun `index`: the merchant's weapon price for its rarity.
+func armory_wall_price(index: int) -> int:
+	if CheatState.free_shop() or index < 0 or index >= _armory_wall.size():
+		return 0
+	return maxi(weapon_cost_for_tier(int(((_armory_wall[index] as Dictionary).get("item", {}) as Dictionary).get("rarity", 0))), 0)
+
+## What the inspect screen shows for wall gun `index`: {name, rarity, rarity_name, color, element, body, price, sold, balance}.
+func armory_wall_info(index: int) -> Dictionary:
+	if index < 0 or index >= _armory_wall.size():
+		return {}
+	var e: Dictionary = _armory_wall[index]
+	var item: Dictionary = e.get("item", {})
+	var tier := int(item.get("rarity", 0))
+	var parts: PackedStringArray = PackedStringArray()
+	var stats: Dictionary = item.get("stats", {}) if item.get("stats", {}) is Dictionary else {}
+	for k in stats:
+		parts.append(ItemRarity.describe_stat(str(k), float(stats[k])))
+	return {"name": CheatState.display_name(str(item.get("name", "GUN"))).to_upper(), "rarity": tier,
+		"rarity_name": ItemRarity.name_of(tier).to_upper(), "color": ItemRarity.color_of(tier), "element": str(item.get("element", "")),
+		"body": "%s%s" % [str(item.get("description", "")), ("\n" + "\n".join(parts)) if not parts.is_empty() else ""],
+		"price": armory_wall_price(index), "sold": bool(e.get("sold", false)), "balance": DataChips.balance}
+
+## Buys wall gun `index` (each can be bought once). Returns {ok: bool, msg: String}; nothing is charged on a refusal.
+func buy_armory_wall(index: int) -> Dictionary:
+	if PlayerHealth.is_dead or index < 0 or index >= _armory_wall.size():
+		return {"ok": false, "msg": ""}
+	var e: Dictionary = _armory_wall[index]
+	if bool(e.get("sold", false)):
+		return {"ok": false, "msg": "SOLD"}
+	var cost := armory_wall_price(index)
+	if DataChips.balance < cost:
+		return {"ok": false, "msg": "NOT ENOUGH CHIPS"}
+	var item: Dictionary = e.get("item", {})
+	if not _add_to_inventory(item):
+		return {"ok": false, "msg": "INVENTORY FULL"}
+	DataChips.spend(cost)
+	e["sold"] = true
+	return {"ok": true, "msg": "%s %s" % [ItemRarity.name_of(int(item.get("rarity", 0))).to_upper(), CheatState.display_name(str(item.get("name", "GUN"))).to_upper()]}
+
+# ---------------------------------------------------------------- Magic Shop (magic_shop_car_1.gd)
+
+## The Magic Shop's wares for this visit, rolled once per scene, in display order: all 6 staves {kind "staff", item, sold},
+## all 10 scrolls {kind "scroll", id, item} (never sell out) and magic_totem_count unowned totems {kind "relic", id, sold}.
+func magic_stock() -> Array:
+	var scene := get_tree().current_scene
+	var sid: int = scene.get_instance_id() if scene != null else 0
+	if sid != _magic_stock_scene_id:
+		_magic_stock_scene_id = sid
+		_magic_stock = []
+		for el in SpellSystem.StaffModels.ELEMENTS:
+			var st := SpellSystem.make_staff_item(str(el))
+			ItemRarity.roll_item(st, magic_staff_max_rarity)
+			_magic_stock.append({"kind": "staff", "item": st, "sold": false})
+		for id in SpellSystem.SCROLL_IDS:
+			_magic_stock.append({"kind": "scroll", "id": str(id), "item": SpellSystem.make_scroll_item(str(id)), "sold": false})
+		var live := get_node_or_null("/root/Relics")
+		var pool: Array[String] = []
+		for rid in RelicDefs.ids():
+			if live == null or not bool(live.call("has_relic", rid)):
+				pool.append(rid) # totems already owned are not offered
+		pool.shuffle()
+		for k in mini(maxi(magic_totem_count, 0), pool.size()):
+			_magic_stock.append({"kind": "relic", "id": pool[k], "sold": false})
+	return _magic_stock
+
+func magic_price(index: int) -> int:
+	if CheatState.free_shop() or index < 0 or index >= _magic_stock.size():
+		return 0
+	var e: Dictionary = _magic_stock[index]
+	match str(e.get("kind", "")):
+		"staff": return maxi(weapon_cost_for_tier(int((e.get("item", {}) as Dictionary).get("rarity", 0))), 0)
+		"scroll": return maxi(magic_scroll_cost, 0)
+	return maxi(magic_totem_cost, 0)
+
+## What the Magic Shop's inspect card shows for ware `index`: {kind, name, kind_line, color, body, price, sold, balance, icon_path}.
+func magic_info(index: int) -> Dictionary:
+	if index < 0 or index >= _magic_stock.size():
+		return {}
+	var e: Dictionary = _magic_stock[index]
+	var kind := str(e.get("kind", ""))
+	var out := {"kind": kind, "price": magic_price(index), "sold": bool(e.get("sold", false)), "balance": DataChips.balance}
+	if kind == "relic":
+		var id := str(e.get("id", ""))
+		var def := RelicDefs.get_def(id)
+		out["name"] = CheatState.display_name(str(def.get("name", id))).to_upper()
+		out["kind_line"] = "TOTEM // %s" % str(def.get("tag", ""))
+		out["color"] = def.get("color", Color(0.4, 1.0, 0.8))
+		out["body"] = "%s Goes straight into your Totem slots." % str(def.get("desc", ""))
+		out["icon_path"] = RelicDefs.icon_path(id)
+		return out
+	var item: Dictionary = e.get("item", {})
+	out["name"] = CheatState.display_name(str(item.get("name", kind))).to_upper()
+	out["icon_path"] = str(item.get("icon_path", ""))
+	if kind == "scroll":
+		var sid := str(e.get("id", ""))
+		out["color"] = SpellSystem.scroll_colors.get(sid, Color.WHITE)
+		out["kind_line"] = "SCROLL // OFFHAND // STACKS TO %d" % SpellSystem.scroll_stack_max
+		out["body"] = "%s\n%s\nWorks in: %s" % [str(SpellSystem.scroll_quotes.get(sid, "")), str(item.get("description", "")), str(SpellSystem.scroll_staff_lines.get(sid, ""))]
+		return out
+	var tier := int(item.get("rarity", 0))
+	var parts: PackedStringArray = PackedStringArray()
+	var stats: Dictionary = item.get("stats", {}) if item.get("stats", {}) is Dictionary else {}
+	for k in stats:
+		parts.append(ItemRarity.describe_stat(str(k), float(stats[k])))
+	out["color"] = ItemRarity.color_of(tier)
+	out["kind_line"] = "%s // STAFF" % ItemRarity.name_of(tier).to_upper()
+	out["body"] = "%s%s" % [str(item.get("description", "")), ("\n" + "\n".join(parts)) if not parts.is_empty() else ""]
+	return out
+
+## Buys ware `index` of the Magic Shop. Staves and totems sell once; scrolls can be bought again and again (they stack to
+## SpellSystem.scroll_stack_max per slot). Returns {ok: bool, msg: String}; nothing is charged on a refusal.
+func buy_magic(index: int) -> Dictionary:
+	if PlayerHealth.is_dead or index < 0 or index >= _magic_stock.size():
+		return {"ok": false, "msg": ""}
+	var e: Dictionary = _magic_stock[index]
+	if bool(e.get("sold", false)):
+		return {"ok": false, "msg": "SOLD"}
+	var kind := str(e.get("kind", ""))
+	var cost := magic_price(index)
+	if DataChips.balance < cost:
+		return {"ok": false, "msg": "NOT ENOUGH DATA CHIPS"}
+	if kind == "relic":
+		var live := get_node_or_null("/root/Relics")
+		var id := str(e.get("id", ""))
+		if live == null:
+			return {"ok": false, "msg": "TOTEMS UNAVAILABLE"}
+		if bool(live.call("has_relic", id)):
+			return {"ok": false, "msg": "TOTEM ALREADY OWNED"}
+		if not bool(live.call("grant", id)):
+			return {"ok": false, "msg": "TOTEM SLOTS FULL"}
+		DataChips.spend(cost)
+		e["sold"] = true
+		return {"ok": true, "msg": "TOTEM INSTALLED // %s" % CheatState.display_name(str(RelicDefs.get_def(id).get("name", "TOTEM"))).to_upper()}
+	if kind == "scroll":
+		var scroll := SpellSystem.make_scroll_item(str(e.get("id", "")))
+		if not _stack_scroll(scroll) and not _add_to_inventory(scroll):
+			return {"ok": false, "msg": "INVENTORY FULL"}
+		DataChips.spend(cost)
+		return {"ok": true, "msg": CheatState.display_name(str(scroll.get("name", "SCROLL"))).to_upper()}
+	var item: Dictionary = e.get("item", {})
+	if not _add_to_inventory(item):
+		return {"ok": false, "msg": "INVENTORY FULL"}
+	DataChips.spend(cost)
+	e["sold"] = true
+	return {"ok": true, "msg": "%s %s" % [ItemRarity.name_of(int(item.get("rarity", 0))).to_upper(), CheatState.display_name(str(item.get("name", "STAFF"))).to_upper()]}
+
+## Adds one scroll to a matching stack in the inventory grid that still has room. False = no such stack.
+func _stack_scroll(scroll: Dictionary) -> bool:
+	if not Engine.has_meta(INVENTORY_META_KEY) or not (Engine.get_meta(INVENTORY_META_KEY) is Dictionary):
+		return false
+	var st: Dictionary = (Engine.get_meta(INVENTORY_META_KEY) as Dictionary).duplicate(true)
+	var grid: Array = st.get("grid", []) if st.get("grid", []) is Array else []
+	for it in grid:
+		if it is Dictionary and SpellSystem.can_stack_scrolls(scroll, it) and SpellSystem.scroll_count(it) < SpellSystem.scroll_stack_max:
+			(it as Dictionary)["count"] = SpellSystem.scroll_count(it) + 1
+			Engine.set_meta(INVENTORY_META_KEY, st)
+			var ui = _player.get("inventory_ui") if _player != null else null
+			if ui != null and ui.has_method("refresh_from_state"):
+				ui.call("refresh_from_state", st, str(_player.get("inventory_toggle_key")))
+			return true
+	return false
 
 # ---------------------------------------------------------------- ammo crate (Station Shop counter)
 
