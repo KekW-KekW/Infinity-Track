@@ -24,6 +24,8 @@ signal defeated(enemy: Node3D)
 signal hit_player(source: Node3D)
 signal hp_changed(hp: float, max_hp: float)
 signal attack_started(attack_name: String)
+## Emitted once when he drops into Rage (the car plays its phase-2 hall change if rage_cinematic is on).
+signal rage_started
 
 enum State { INTRO, PACE, MOVE, RECOVER, DEAD }
 
@@ -267,6 +269,10 @@ var _from: Vector3 = Vector3.ZERO
 var _len: float = 0.0
 var _strafe: float = 1.0
 var _raged: bool = false
+## Pushed by reactor_car_1.gd. True = entering Rage pauses him (no instant slam chain) until the car calls cinematic_end().
+var rage_cinematic: bool = false
+## True while a car cutscene runs: he stands still (hazards keep updating) and starts no move.
+var cinematic_hold: bool = false
 var _rage_pending: bool = false
 var _hit_times: Array[float] = []
 var _feint_ready_at: float = 0.0
@@ -810,6 +816,8 @@ func _process(delta: float) -> void:
 		var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.009)
 		_glow.light_energy = maxf(_glow.light_energy, 2.2 * pulse)
 	if not alive:
+		return
+	if cinematic_hold:
 		return
 	_t += delta
 	_lean_update(delta)
@@ -1702,10 +1710,36 @@ func _enter_rage() -> void:
 	_steam.emitting = true
 	_sfx("boom")
 	_set_emission(1.5)
+	if rage_cinematic:
+		# phase-2 cutscene: drop the current move, stand and roar; the rage slam chain starts when cinematic_end() runs
+		cinematic_begin("idle")
+		rage_started.emit()
+		return
 	# a wind-up in progress gives way to the rage chain at once
 	if state == State.MOVE and _phase == 0 and _move != "RAGE_SLAMS":
 		_rage_pending = false
 		_start_move("RAGE_SLAMS")
+
+## Car cutscenes: freeze his behaviour (hazards still update), drop any move in progress and play a clip role.
+func cinematic_begin(clip_role: String = "idle") -> void:
+	if not alive:
+		return
+	cinematic_hold = true
+	if state == State.MOVE:
+		_enter_pace()
+	_clear_tele()
+	_play(clip_role)
+
+## Plays a clip role during a cutscene (e.g. "walk" while he steps out of the steam).
+func cinematic_play(clip_role: String, speed: float = 1.0) -> void:
+	_play(clip_role, speed)
+
+## Releases him. start_after is how long (s) he still waits before his first move (fresh fight only).
+func cinematic_end(start_after: float = 0.6) -> void:
+	cinematic_hold = false
+	if state == State.INTRO:
+		_t = maxf(intro_time - start_after, 0.0)
+	_play("idle")
 
 func _flash() -> void:
 	if _flash_tween != null and _flash_tween.is_valid():
