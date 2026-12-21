@@ -10,6 +10,11 @@ extends Node3D
 const HealthHUDScript := preload("res://scripts/health_hud.gd")
 const SpellSystem := preload("res://scripts/spell_system.gd")
 const StaffModels := preload("res://scripts/staff_models.gd")
+const RemedyChips := preload("res://scripts/data_chips.gd")
+const RemedyHealth := preload("res://scripts/player_health.gd")
+const RemedyStims := preload("res://scripts/stim_packs.gd")
+const RemedySfx := preload("res://scripts/shop_purchase_sfx.gd")
+const TentPass := preload("res://scripts/magic_shop_tent.gd") # medieval pavilion pass: canopy, hoops, valance, drapes, tapestry
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
 const RelicDefs := preload("res://scripts/relics_poc/relic_defs.gd")
 const FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf" # same plain sign font as the other shops
@@ -44,6 +49,10 @@ const COUNTER_TOP := 1.0
 @export_range(0.0, 10.0, 0.1) var lantern_sway_degrees: float = 2.2
 @export var rune_color: Color = Color(0.25, 0.95, 1.0)
 
+## How fast the stars slide past the side windows (0 = still; negative = the other way) and how much slower the far layer moves.
+@export_range(-1.0, 1.0, 0.01) var window_star_speed: float = 0.12
+@export_range(0.0, 1.0, 0.01) var window_star_far_ratio: float = 0.35
+
 @export_group("Rune Ring")
 @export var rune_ring_position: Vector3 = Vector3(0.0, 3.75, 0.0)
 @export_range(0.4, 3.0, 0.05) var rune_ring_radius: float = 1.45
@@ -56,6 +65,38 @@ const COUNTER_TOP := 1.0
 ## How far the middle of each tarp hangs below its edges (metres).
 @export_range(0.0, 1.6, 0.02) var tarp_sag: float = 0.7
 @export_range(2.5, 4.6, 0.05) var tarp_edge_height: float = 3.75
+
+@export_group("Remedy Box")
+## Open box of vials on the stall counter: press E for full health and every HP Stim-Pack.
+@export var remedy_box_enabled: bool = true
+## Where it sits along the counter (metres from the counter's middle, towards the entry door).
+@export var remedy_box_counter_offset: float = 1.22
+@export var remedy_box_cost: int = 50
+@export_range(0.6, 3.0, 0.05) var remedy_box_interact_range: float = 1.5
+@export var remedy_box_title: String = "REMEDY BOX"
+@export var remedy_vial_color: Color = Color(1.0, 0.12, 0.16)
+
+@export_group("Tent")
+## Big medieval tent look (magic_shop_tent.gd): striped canopy on wooden hoops along the car's arch, dagged valance,
+## hung swags, tie-back drapes, door flaps at the EXIT. Off = the four loose tarps from before.
+@export var tent_redesign_enabled: bool = true
+## Dyes of the canopy stripes, repeated down the car (each is a patched canvas).
+@export var tent_stripe_colors: Array[Color] = [Color(0.66, 0.58, 0.45), Color(0.46, 0.15, 0.17), Color(0.66, 0.58, 0.45), Color(0.2, 0.2, 0.44)]
+## How far the canopy hangs between two hoops (metres).
+@export_range(0.0, 1.0, 0.02) var tent_canopy_sag: float = 0.5
+@export var tent_valance_color_a: Color = Color(0.5, 0.14, 0.16)
+@export var tent_valance_color_b: Color = Color(0.17, 0.18, 0.42)
+@export_range(0.1, 1.0, 0.02) var tent_valance_drop: float = 0.46
+## Dyed tarps slung under the canopy.
+@export var tent_swag_colors: Array[Color] = [Color(0.4, 0.2, 0.5), Color(0.14, 0.36, 0.4), Color(0.66, 0.46, 0.16), Color(0.5, 0.4, 0.3)]
+@export_range(0.0, 1.6, 0.02) var tent_swag_sag: float = 0.85
+@export var tent_drape_colors: Array[Color] = [Color(0.36, 0.15, 0.44), Color(0.12, 0.32, 0.38)]
+@export var tapestry_enabled: bool = true
+@export var tapestry_path: String = "res://assets/magic_shop/tapestry_cyber_knight_dragon.png"
+## Centre of the tapestry on the wall (x picks the wall side).
+@export var tapestry_position: Vector3 = Vector3(4.86, 1.5, 5.0)
+@export_range(1.0, 4.5, 0.05) var tapestry_width: float = 2.7
+@export_range(0.0, 4.0, 0.05) var tapestry_light_energy: float = 1.3
 
 @export_group("Staff Rack")
 @export var staff_rack_z: float = 2.0
@@ -122,6 +163,8 @@ var _inspect_panel: PanelContainer
 var _inspect_labels: Dictionary = {}
 var _t: float = 0.0
 var _tex_cache: Dictionary = {}
+var _remedy_msg: String = ""
+var _remedy_msg_until: float = -1.0
 
 func _ready() -> void:
 	player = get_node_or_null("Player") as CharacterBody3D
@@ -136,7 +179,10 @@ func _ready() -> void:
 	add_child(root)
 	_build_shell(root)
 	_build_rugs(root)
-	_build_tarps(root)
+	if tent_redesign_enabled:
+		TentPass.build(self, root)
+	else:
+		_build_tarps(root)
 	_build_rune_ring(root)
 	_build_lanterns(root)
 	_build_staff_rack(root, stock)
@@ -784,8 +830,27 @@ func _build_shell(root: Node3D) -> void:
 	_torus(root, Vector3(2.2, 4.12, 4.6), 0.07, 0.1, _mat(Color(0.6, 0.12, 0.1), 0.5, 0.4), Vector3(0, 0, 0))
 	_cyl(root, Vector3(2.2, 4.2, 4.6), 0.012, 0.012, 0.16, steel)
 	# starfield windows in riveted frames
-	var stars := _tex_mat(_star_tex(), 0.5, 1.0, 0.0)
-	stars.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# moving starfield: two star layers sliding past at different speeds (parallax), so the train reads as travelling
+	var star_shader := Shader.new()
+	star_shader.code = """shader_type spatial;
+render_mode unshaded;
+uniform sampler2D stars : source_color, repeat_enable, filter_linear_mipmap;
+uniform float speed = 0.12;
+uniform float tile = 0.5;
+uniform float far_ratio = 0.35;
+varying vec3 lp;
+void vertex() { lp = VERTEX; }
+void fragment() {
+	vec2 uv = vec2(lp.z, -lp.y) * tile;
+	vec3 far = texture(stars, uv * 0.7 + vec2(TIME * speed * far_ratio, 0.31)).rgb;
+	vec3 near = texture(stars, uv * 1.3 + vec2(TIME * speed, 0.0)).rgb;
+	ALBEDO = far * 0.8 + max(near - vec3(0.12), vec3(0.0)) * 1.3;
+}"""
+	var stars := ShaderMaterial.new()
+	stars.shader = star_shader
+	stars.set_shader_parameter("stars", _star_tex())
+	stars.set_shader_parameter("speed", window_star_speed)
+	stars.set_shader_parameter("far_ratio", window_star_far_ratio)
 	for wd: Array in [[-1.0, 10.0], [1.0, 8.2], [-1.0, -9.6], [1.0, -11.2]]:
 		var sx: float = wd[0]
 		var wz: float = wd[1]
@@ -1159,6 +1224,8 @@ func _build_tent_counter(root: Node3D, stock: Array) -> void:
 		var price := int(mgr.call("magic_price", i)) if mgr != null else 0
 		var tag := _tag(counter, "%s  %d" % [str(def.get("name", id)).to_upper(), price], Vector3(-0.383, COUNTER_TOP + 0.04, tz), -90.0, col.lightened(0.35), 18)
 		_slots[i] = {"kind": "relic", "pos": counter.position + node.position, "normal": Vector3(-1, 0, 0), "dist": inspect_distance_totem, "node": node, "tag": tag, "gone": false, "base_y": node.position.y, "phase": float(k) * 1.7}
+	if remedy_box_enabled:
+		_build_remedy_box(counter)
 	# crystal jars
 	_crystal_jar(counter, Vector3(0.05, COUNTER_TOP, -1.78), Color(0.7, 0.3, 1.0), 0.36)
 	_crystal_jar(counter, Vector3(-0.14, COUNTER_TOP, -1.5), Color(0.3, 0.6, 1.0), 0.27)
@@ -1200,6 +1267,81 @@ func _build_tent_counter(root: Node3D, stock: Array) -> void:
 	_cloth(counter, ridge - Vector3(0, 0, zr), eave_b - Vector3(0, 0, zr), ridge + Vector3(0, 0, zr), eave_b + Vector3(0, 0, zr), 0.1, patch, Vector2(1.5, 5.0), 0.02, 6, 14)
 	_pennants(counter, eave_f - Vector3(0, 0.02, zr), eave_f + Vector3(0, -0.02, zr), 16, 0.3, [Color(0.5, 0.2, 0.55), Color(0.72, 0.5, 0.16), Color(0.16, 0.42, 0.5), Color(0.6, 0.18, 0.2)])
 	_tag(counter, merchant_title, Vector3(eave_f.x - 0.05, eave_f.y + 0.2, 0.0), -90.0, Color(1.0, 0.86, 0.5), 110)
+
+## Open remedy box on the counter: dovetailed wooden case with brass corners, the lid propped back on a stay, a velvet
+## tray holding two rows of corked red vials, a wax-sealed label and a soft red glow.
+func _build_remedy_box(counter: Node3D) -> void:
+	var b := Node3D.new()
+	b.name = "RemedyBox"
+	b.position = Vector3(-0.08, COUNTER_TOP + 0.004, remedy_box_counter_offset)
+	b.rotation_degrees.y = 6.0
+	counter.add_child(b)
+	var wood := _wood(Color(0.33, 0.2, 0.1), 2.2)
+	var dark := _wood(Color(0.2, 0.12, 0.07), 2.2)
+	var brass := _brass()
+	var velvet := _mat(Color(0.32, 0.04, 0.08), 0.95, 0.0)
+	var w := 0.34 # across the counter (x), d along it (z)
+	var d := 0.46
+	var h := 0.15
+	_box(b, Vector3(0, 0.012, 0), Vector3(w, 0.024, d), dark)
+	for sx: float in [-1.0, 1.0]:
+		_box(b, Vector3(sx * (w * 0.5 - 0.011), h * 0.5, 0), Vector3(0.022, h, d), wood)
+	for sz: float in [-1.0, 1.0]:
+		_box(b, Vector3(0, h * 0.5, sz * (d * 0.5 - 0.011)), Vector3(w, h, 0.022), wood)
+		for sx: float in [-1.0, 1.0]: # brass corner straps
+			_box(b, Vector3(sx * (w * 0.5 - 0.004), h * 0.5, sz * (d * 0.5 - 0.004)), Vector3(0.03, h + 0.006, 0.03), brass)
+	_box(b, Vector3(0, 0.05, 0), Vector3(w - 0.05, 0.03, d - 0.05), velvet)
+	_box(b, Vector3(-w * 0.5 - 0.004, h * 0.55, 0), Vector3(0.008, 0.05, 0.07), brass) # lock plate
+	_sph(b, Vector3(-w * 0.5 - 0.01, h * 0.55, 0), 0.012, _iron(), 1.0, 6)
+	# lid propped open on the merchant's side
+	var lid := Node3D.new()
+	lid.position = Vector3(w * 0.5, h, 0)
+	lid.rotation_degrees.z = -112.0
+	b.add_child(lid)
+	_box(lid, Vector3(-w * 0.5, 0.02, 0), Vector3(w, 0.04, d), wood)
+	_box(lid, Vector3(-w * 0.5, -0.004, 0), Vector3(w - 0.05, 0.012, d - 0.05), velvet)
+	for sz: float in [-1.0, 1.0]:
+		_box(lid, Vector3(-w * 0.5, 0.02, sz * (d * 0.5 - 0.004)), Vector3(w + 0.006, 0.046, 0.012), brass)
+		_cyl(b, Vector3(w * 0.5, h, sz * d * 0.3), 0.012, 0.012, 0.06, brass, Vector3(90, 0, 0), 8) # hinges
+	_beam(b, Vector3(0.1, h - 0.02, d * 0.5 - 0.03), Vector3(0.235, h + 0.17, d * 0.5 - 0.03), 0.008, 0.012, brass) # lid stay
+	# two rows of vials in the tray
+	var glass := _glass(Color(1.0, 0.6, 0.6, 0.25))
+	var liquid := _glow(remedy_vial_color, 2.2)
+	var cork := _mat(Color(0.55, 0.4, 0.24), 0.9, 0.0)
+	for r in 2:
+		for k in 5:
+			var p := Vector3(-0.065 + float(r) * 0.13, 0.065, -0.17 + float(k) * 0.085)
+			var tilt := Vector3(6.0 * (_hash(k, r + 40) - 0.5), 0.0, 8.0 * (_hash(k + 9, r) - 0.5))
+			_cyl(b, p + Vector3(0, 0.05, 0), 0.02, 0.022, 0.1, liquid, tilt, 8)
+			_cyl(b, p + Vector3(0, 0.06, 0), 0.026, 0.028, 0.13, glass, tilt, 8)
+			_cyl(b, p + Vector3(0, 0.135, 0), 0.014, 0.014, 0.03, glass, tilt, 8)
+			_cyl(b, p + Vector3(0, 0.158, 0), 0.016, 0.013, 0.024, cork, tilt, 8)
+	# label card with a wax seal, leaning on the front
+	var card := _box(b, Vector3(-w * 0.5 - 0.03, 0.06, 0.0), Vector3(0.004, 0.11, 0.26), _mat(Color(0.86, 0.8, 0.64), 0.9, 0.0))
+	card.rotation_degrees.z = -14.0
+	_sph(b, Vector3(-w * 0.5 - 0.045, 0.03, 0.1), 0.016, _mat(Color(0.6, 0.06, 0.08), 0.5, 0.0), 0.5, 8)
+	var t := _tag(b, "REMEDIES", Vector3(-w * 0.5 - 0.052, 0.064, 0.0), -90.0, Color(0.36, 0.06, 0.06), 15)
+	t.outline_size = 0
+	t.rotation_degrees.x = 14.0
+	_light(b, Vector3(-0.05, 0.3, 0.0), remedy_vial_color, 0.5, 1.6)
+
+## Full health and every HP Stim-Pack for remedy_box_cost Data Chips. The result shows on the prompt line.
+func _use_remedy_box() -> void:
+	var full := RemedyHealth.current_health() >= RemedyHealth.max_health - 0.5 and RemedyStims.is_full()
+	if RemedyHealth.is_dead:
+		return
+	if full:
+		_remedy_msg = "%s // ALREADY FULL" % remedy_box_title
+	elif RemedyChips.balance < remedy_box_cost:
+		_remedy_msg = "%s // NOT ENOUGH CHIPS (%d)" % [remedy_box_title, remedy_box_cost]
+	else:
+		RemedyChips.spend(remedy_box_cost)
+		RemedyHealth.heal(RemedyHealth.max_health)
+		RemedyHealth.refill_overshield()
+		RemedyStims.add(RemedyStims.stim_pack_max)
+		RemedySfx.play_cha_ching(self)
+		_remedy_msg = "HEALTH FULL // STIMS %d/%d" % [RemedyStims.count(), RemedyStims.stim_pack_max]
+	_remedy_msg_until = _t + 2.2
 
 ## The merchant: rigged Mixamo mage playing its idle clip behind the counter, dressed with a hood, brass goggles, scarf and
 ## cape on its bones. Falls back to the techno statue when the rigged character is missing.
@@ -1509,11 +1651,22 @@ func _process(delta: float) -> void:
 		if d <= float(zd[4]) and d < best:
 			best = d
 			_prompt_target = str(zd[0])
+	if remedy_box_enabled: # the box wins over the totems when you stand right at it
+		var bd := Vector2(pp.x - (COUNTER_X - 0.9), pp.z - (COUNTER_Z + remedy_box_counter_offset)).length()
+		if bd <= remedy_box_interact_range and bd - 1.0 < best:
+			_prompt_target = "remedy"
 	var free := _browse_i < 0 and not _browse_closing and bool(player.get("controls_enabled")) and not bool(player.get("inventory_open"))
 	prompt_label.visible = _prompt_target != "" and free
 	if prompt_label.visible:
 		var left := _nearest_of(_prompt_target) >= 0
 		match _prompt_target:
+			"remedy":
+				if _t < _remedy_msg_until:
+					prompt_label.text = _remedy_msg
+				elif remedy_box_cost > 0:
+					prompt_label.text = "%s // PRESS E: FULL HEALTH + ALL VIALS (%d CHIPS)" % [remedy_box_title, remedy_box_cost]
+				else:
+					prompt_label.text = "%s // PRESS E: FULL HEALTH + ALL VIALS" % remedy_box_title
 			"staff": prompt_label.text = "STAFF RACK // PRESS E TO BROWSE" if left else "STAFF RACK // SOLD OUT"
 			"scroll": prompt_label.text = "SCROLL SHELF // PRESS E TO BROWSE"
 			_: prompt_label.text = ("%s // PRESS E TO SEE THE TOTEMS" if left else "%s // TOTEMS SOLD OUT") % merchant_title
@@ -1523,7 +1676,9 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if prompt_label != null and prompt_label.visible and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
 		get_viewport().set_input_as_handled()
-		if _browse_i < 0 and not _browse_closing:
+		if _prompt_target == "remedy":
+			_use_remedy_box()
+		elif _browse_i < 0 and not _browse_closing:
 			_begin_browse(_nearest_of(_prompt_target))
 
 # ---------------------------------------------------------------- inspect + buy (camera glides in on one ware at a time)
