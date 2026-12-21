@@ -50,6 +50,8 @@ const DataChips := preload("res://scripts/data_chips.gd")
 		relics_poc_enabled = value
 		enabled_changed.emit(value)
 ## Slots in the Totem Bar (one totem per slot, filled in pickup order).
+## Scales every damage-dealing totem hit on enemies (0.5 = half). Healing, stamina, shields and the Skull-Mask execute are not scaled.
+@export var relic_damage_multiplier: float = 0.5
 @export var max_relic_slots: int = 16
 ## Slots in the separate Boss Totem rack (9 bosses x 5). Boss totems never use up the 16 Totem Bar slots.
 @export var max_boss_relic_slots: int = 45
@@ -582,7 +584,7 @@ func deal_damage(target: Node3D, amount: float, element: String = "", _relic_id:
 	if _relic_id == "volleyball":
 		_vb_touches += 1
 		_vb_resync = true
-	target.call("take_hit", amount * mult)
+	target.call("take_hit", amount * mult * relic_damage_multiplier)
 
 func _chest() -> Vector3:
 	return player.global_position + Vector3(0.0, 1.15, 0.0)

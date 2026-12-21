@@ -570,7 +570,7 @@ func notify_melee_hit(target: Node3D, damage: float) -> void:
 	if bool(_sw["slam"]):
 		extra += claw_piston_bonus_damage
 	if extra > 0.0 and _alive(target):
-		target.call("take_hit", extra)
+		target.call("take_hit", extra * relic_damage_multiplier)
 	if bool(_sw["slam"]) and _alive(target):
 		var away := target.global_position - player.global_position
 		away.y = 0.0
@@ -1232,7 +1232,7 @@ func _hit_sawtooth_gear(target: Node3D, _damage: float) -> bool:
 	var col := RelicDefs.color_of("sawtooth_gear")
 	var c := target.call("get_hit_center") as Vector3
 	if _alive(target):
-		target.call("take_hit", sawtooth_bonus_damage)
+		target.call("take_hit", sawtooth_bonus_damage * relic_damage_multiplier)
 		stun_enemy(target, sawtooth_stagger_seconds)
 	RelicFx.burst(host, c, col, 12, 4.0, -5.0, 0.3, 0.07)
 	var next := nearest_enemy(c, sawtooth_jump_range, [target])
