@@ -383,7 +383,7 @@ func _set_item(kind: String, key: Variant, item: Dictionary) -> void:
 
 func _can_place(item: Dictionary, kind: String, key: Variant) -> bool:
 	if kind == "offhand":
-		return item.is_empty() or WeaponDrops.is_stackable(item) or SpellSystem.is_scroll(item)
+		return item.is_empty() or WeaponDrops.is_g_weapon(item) or SpellSystem.is_scroll(item)
 	if item.is_empty() or kind != "armor":
 		return true
 	return str(item.get("type", "")) == "armor" and str(item.get("slot", "")) == str(key)
@@ -401,7 +401,7 @@ func _try_move(src_kind: String, src_key: Variant, dst_kind: String, dst_key: Va
 		_commit()
 		return true
 	if dst_kind == "offhand":
-		if not WeaponDrops.is_stackable(a) and not SpellSystem.is_scroll(a):
+		if not WeaponDrops.is_g_weapon(a) and not SpellSystem.is_scroll(a):
 			_flash_status("G SLOT HOLDS THROWABLES, EXPLOSIVES AND SCROLLS ONLY")
 			return false
 		_state["offhand"] = a.duplicate(true)

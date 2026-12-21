@@ -128,6 +128,12 @@ static func refill_all_ammo(player: Node = null) -> int:
 static func is_explosive(item: Dictionary) -> bool:
 	return str(item.get("type", "")) == "weapon" and launcher_ammo.has(str(item.get("archetype", "")))
 
+## Non-stackable weapons that may still sit in the G slot (user, Dec 20: the bow).
+static var g_slot_extra_ids: PackedStringArray = PackedStringArray(["bow"])
+
+static func is_g_weapon(item: Dictionary) -> bool:
+	return is_stackable(item) or (str(item.get("type", "")) == "weapon" and g_slot_extra_ids.has(str(item.get("archetype", ""))))
+
 ## Explosives and category 7 throwables stack in one slot.
 static func is_stackable(item: Dictionary) -> bool:
 	return is_explosive(item) or (str(item.get("type", "")) == "weapon" and throwable_stack_max.has(str(item.get("archetype", ""))))

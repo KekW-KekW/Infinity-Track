@@ -106,8 +106,8 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 @export var bow_min_speed: float = 22.0
 @export var bow_max_speed: float = 62.0
 ## Arrow drop (m) by the end of its flight, at the shortest and the longest draw. Always a little; never lofted.
-@export var bow_min_drop: float = 0.12
-@export var bow_max_drop: float = 0.6
+@export var bow_min_drop: float = 0.0 # Dec 20: user wants the bow dead straight (was 0.12 / 0.6)
+@export var bow_max_drop: float = 0.0
 
 @export_group("Guns")
 ## Bullet guns (pistol, machine gun, shotgun, sniper) fire at the point under the crosshair, up/down included.
@@ -252,6 +252,8 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 @export var throw7_quick_range_fraction: float = 0.5
 @export var throw7_full_draw_time: float = 1.0
 ## Arc gravity (m/s2): bigger = taller arc for the same flight time. 7.1 drops with tier_7_1_drop_gravity past its range.
+## Dec 20: these fly dead straight (no arc, same speed and range as their tier) and only drop off past their range.
+@export var tier_7_straight_ids: PackedStringArray = PackedStringArray(["chakram", "pilum", "throwing_club"])
 @export var tier_7_2_arc_gravity: float = 7.0
 @export var tier_7_3_arc_gravity: float = 16.0
 @export var tier_7_1_drop_gravity: float = 22.0
@@ -401,7 +403,7 @@ func throw7_plan(id: String, held: float) -> Dictionary:
 	var dist := quick if held < quick_max_hold else lerpf(quick, max_m, clampf(held / maxf(throw7_full_draw_time, 0.01), 0.0, 1.0))
 	var t: float = [0.0, tier_1_swing_duration, tier_2_swing_duration, tier_3_swing_duration][tier]
 	var g: float = [0.0, 0.0, tier_7_2_arc_gravity, tier_7_3_arc_gravity][tier]
-	return {"dist": dist, "time": maxf(t, 0.05), "gravity": g, "straight": tier == 1, "drop_gravity": tier_7_1_drop_gravity, "launch_height": 1.25}
+	return {"dist": dist, "time": maxf(t, 0.05), "gravity": g, "straight": tier == 1 or tier_7_straight_ids.has(id), "drop_gravity": tier_7_1_drop_gravity, "launch_height": 1.25}
 
 ## Throw distance (m) for a throwable held `held` seconds; `own_range` = its archetype range.
 func throw_distance(held: float, own_range: float) -> float:
