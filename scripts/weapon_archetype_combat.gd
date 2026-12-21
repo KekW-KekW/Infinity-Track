@@ -316,6 +316,7 @@ func _process(delta: float) -> void:
 		return
 	_step_combo(delta)
 	_step_zweihander_charge()
+	_step_charge_walk_only()
 	if _charge_id != "":
 		_step_charge()
 	if _saw != 0:
@@ -1121,6 +1122,7 @@ func _exit_tree() -> void:
 		var p := _player()
 		if p != null and _scope_base_sens > 0.0:
 			p.set("mouse_sensitivity", _scope_base_sens)
+	_release_charge_walk_only()
 	_saw_engine_stop()
 
 # ---------------------------------------------------------------- Dec 20 melee combo system (tiers 1-4)
@@ -1170,6 +1172,10 @@ func _exit_tree() -> void:
 @export var zweihander_charge_damage_mult: float = 2.0
 ## The charged move plays this many times slower than a normal swing (timings and clip), like a heavy charged attack.
 @export var charged_slow_mult: float = 1.5
+## While the attack is held to charge, the player can only walk: no sprint/boost, dodge roll or jump until release.
+@export var charge_walk_only: bool = true
+const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
+var _walk_saved: Dictionary = {} # the player's own roll/jump switches while a charge holds them off
 var _zc_start: int = -1
 var _zc_item: String = ""
 
@@ -1289,6 +1295,27 @@ func _step_zweihander_charge() -> void:
 	specials.call("stop_shake")
 	if _sw.is_empty() and Time.get_ticks_msec() >= _next_msec:
 		_attack_combo(id, eq, held >= zweihander_charge_min_time)
+
+func _step_charge_walk_only() -> void:
+	var player := _player()
+	if _zc_start < 0 or not charge_walk_only or player == null:
+		_release_charge_walk_only()
+		return
+	if _walk_saved.is_empty():
+		_walk_saved = {"player": player, "roll_enabled": player.get("roll_enabled"), "jump_enabled": player.get("jump_enabled")}
+		player.set("roll_enabled", false)
+		player.set("jump_enabled", false)
+	PlayerOvercharge.boost_locked_until_msec = Time.get_ticks_msec() + 100 # refreshed every frame, expires by itself
+
+func _release_charge_walk_only() -> void:
+	if _walk_saved.is_empty():
+		return
+	var player: Variant = _walk_saved["player"]
+	if is_instance_valid(player):
+		player.set("roll_enabled", _walk_saved["roll_enabled"])
+		player.set("jump_enabled", _walk_saved["jump_enabled"])
+	_walk_saved = {}
+	PlayerOvercharge.boost_locked_until_msec = 0
 
 func _combo_clip(cands: Array) -> StringName:
 	var ap := _player().get("anim_player") as AnimationPlayer

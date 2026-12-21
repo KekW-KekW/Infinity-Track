@@ -44,9 +44,12 @@ static func current_value() -> float:
 static func fraction() -> float:
 	return clampf(current_value() / maxf(max_value(), 1.0), 0.0, 1.0)
 
+## Sprint / boost is held off while this is in the future (charging a melee attack: walk only).
+static var boost_locked_until_msec: int = 0
+
 ## True while a sprint / swim boost is allowed (after hitting 0 you need 20% back first).
 static func can_boost() -> bool:
-	return not exhausted and current_value() > 0.0
+	return not exhausted and current_value() > 0.0 and Time.get_ticks_msec() >= boost_locked_until_msec
 
 ## Temporary stamina-cost multiplier (e.g. the Lord of Snow's chill): every drain is scaled until the time runs out.
 static var drain_multiplier: float = 1.0
