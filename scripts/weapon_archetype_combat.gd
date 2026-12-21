@@ -315,6 +315,7 @@ func _process(delta: float) -> void:
 	if car == null:
 		return
 	_step_combo(delta)
+	_step_zweihander_charge()
 	if _charge_id != "":
 		_step_charge()
 	if _saw != 0:
@@ -1162,6 +1163,16 @@ func _exit_tree() -> void:
 @export var tip_trail_body_fraction: float = 0.45 # the ribbon's inner edge sits this far up the weapon model
 @export var tip_trail_alpha: float = 0.85
 
+## All 19 tier 1-4 melee weapons: hold the attack button to charge, release for one heavy charged move (the weapon's finisher swing) that costs more Over Charge.
+@export_group("Melee Charged Move")
+@export var zweihander_charge_min_time: float = 0.45
+@export var zweihander_charge_stamina_mult: float = 2.5
+@export var zweihander_charge_damage_mult: float = 2.0
+## The charged move plays this many times slower than a normal swing (timings and clip), like a heavy charged attack.
+@export var charged_slow_mult: float = 1.5
+var _zc_start: int = -1
+var _zc_item: String = ""
+
 const COMBO_TIER := {
 	"cleaver": 0, "tonfa": 0, "nunchaku": 0, "claws": 0,
 	"katana": 1, "rapier": 1, "scimitar": 1, "machete": 1, "club": 1,
@@ -1186,7 +1197,7 @@ const CHAINS := {
 	"machete": [{"clip": ["chop"]}, {"clip": ["melee_downward"]}, {"clip": ["sword_inward_slash"]}],
 	"club": [{"clip": ["melee_horizontal"], "speed": 0.9}, {"clip": ["melee_horizontal"], "speed": 0.9}, {"clip": ["melee_downward"]}],
 	"zweihander": [{"clip": ["two_hand_stab", "sword_dash"], "lunge": 2.2}, {"clip": ["two_hand_stab", "sword_dash"], "lunge": 2.2},
-		{"clip": ["great_sword_slash"], "ov": {"hitbox": "arc", "reach": 3.4, "half_angle": 90.0}}],
+		{"clip": ["great_sword_slash"], "ov": {"hitbox": "arc", "reach": 3.4, "half_angle": 110.0}}],
 	"fire_axe": [{"clip": ["melee_downward"]}, {"clip": ["great_sword_slash"]}, {"clip": ["melee_downward"], "fx": "burst"}],
 	"scythe": [{"clip": ["reaper_sweep", "melee_hook"]}, {"clip": ["reaper_sweep", "melee_hook"]},
 		{"clip": ["scythe_spin", "great_sword_slash"], "ov": {"half_angle": 180.0}, "window": 0.15}],
@@ -1201,6 +1212,30 @@ const CHAINS := {
 	"battleaxe": [{"clip": ["melee_downward"]}, {"clip": ["melee_horizontal"]}, {"clip": ["whirlwind", "melee_hook"], "ov": {"half_angle": 180.0}}],
 	"lance": [{"clip": ["charge_thrust", "sword_dash"]}, {"clip": ["charge_thrust", "sword_dash"]}, {"clip": ["charge_thrust", "sword_dash"], "push": 1.5}],
 	"sledgehammer": [{"clip": ["melee_downward"]}, {"clip": ["melee_downward"]}, {"clip": ["two_hand_slam", "great_sword_jump_attack"], "fx": "ring"}],
+}
+
+## Each weapon's own charged move (same keys as a CHAINS hit). The first clip name "<weapon>_charged" is tried first, so a baked
+## clip dropped in animations/mixamo_baked/ replaces the stand-in clip automatically.
+const CHARGED := {
+	"cleaver": {"clip": ["cleaver_charged", "melee_downward"], "ov": {"half_angle": 70.0}},
+	"tonfa": {"clip": ["tonfa_charged", "melee_hook"]},
+	"nunchaku": {"clip": ["nunchaku_charged", "melee_hook"], "ov": {"half_angle": 120.0}},
+	"claws": {"clip": ["claws_charged", "melee_downward"], "ov": {"half_angle": 100.0}},
+	"katana": {"clip": ["katana_charged", "one_hand_sword_combo"], "trail": 1.6},
+	"rapier": {"clip": ["rapier_charged", "sword_dash"], "lunge": 4.0, "ov": {"reach": 3.6}},
+	"scimitar": {"clip": ["scimitar_charged", "melee_hook"], "ov": {"half_angle": 180.0}, "trail": 1.5},
+	"machete": {"clip": ["machete_charged", "melee_downward"]},
+	"club": {"clip": ["club_charged", "great_sword_slash"], "ov": {"half_angle": 90.0}},
+	"zweihander": {"clip": ["zweihander_charged", "great_sword_slash"], "ov": {"hitbox": "arc", "reach": 3.6, "half_angle": 120.0}},
+	"fire_axe": {"clip": ["fire_axe_charged", "great_sword_jump_attack"], "fx": "burst"},
+	"scythe": {"clip": ["scythe_charged", "melee_hook"], "ov": {"half_angle": 180.0}, "window": 0.2},
+	"trident": {"clip": ["trident_charged", "sword_dash"], "rehit": 0.5},
+	"glaive": {"clip": ["glaive_charged", "great_sword_slash"], "ov": {"hitbox": "arc", "reach": 3.4, "half_angle": 150.0}},
+	"morning_star": {"clip": ["morning_star_charged", "great_sword_jump_attack"], "fx": "puff"},
+	"greatsword": {"clip": ["greatsword_charged", "great_sword_jump_attack"], "ov": {"hitbox": "overhead", "reach": 2.6, "core_radius": 1.2, "shock_radius": 3.0, "shock_damage": 2.0}, "fx": "ring"},
+	"battleaxe": {"clip": ["battleaxe_charged", "melee_hook"], "ov": {"half_angle": 180.0}},
+	"lance": {"clip": ["lance_charged", "sword_dash"], "push": 3.0},
+	"sledgehammer": {"clip": ["sledgehammer_charged", "great_sword_jump_attack"], "fx": "ring"},
 }
 
 var _sw: Dictionary = {} # the swing in progress
@@ -1230,7 +1265,30 @@ func _combo_press(eq: Dictionary, id: String, now: int) -> bool:
 			_buffered = true
 		return false
 	_buffered = false
-	return _attack_combo(id, eq)
+	if _zc_start < 0:
+		_zc_start = now
+		_zc_item = str(eq.get("id", ""))
+		return true
+	return true
+
+func _step_zweihander_charge() -> void:
+	if _zc_start < 0:
+		return
+	var eq := equipped_archetype()
+	var id := _sync(eq)
+	if str(eq.get("id", "")) != _zc_item or not COMBO_TIER.has(id) or not _can_act(_player()):
+		_zc_start = -1
+		specials.call("stop_shake")
+		return
+	var held := float(Time.get_ticks_msec() - _zc_start) / 1000.0
+	if _attack_held():
+		if held >= zweihander_charge_min_time:
+			specials.call("charge_shake", held)
+		return
+	_zc_start = -1
+	specials.call("stop_shake")
+	if _sw.is_empty() and Time.get_ticks_msec() >= _next_msec:
+		_attack_combo(id, eq, held >= zweihander_charge_min_time)
 
 func _combo_clip(cands: Array) -> StringName:
 	var ap := _player().get("anim_player") as AnimationPlayer
@@ -1244,7 +1302,7 @@ func _combo_clip(cands: Array) -> StringName:
 			return n
 	return &""
 
-func _attack_combo(id: String, eq: Dictionary) -> bool:
+func _attack_combo(id: String, eq: Dictionary, charged: bool = false) -> bool:
 	var player := _player()
 	var now := Time.get_ticks_msec()
 	var tier: int = COMBO_TIER[id]
@@ -1252,8 +1310,8 @@ func _attack_combo(id: String, eq: Dictionary) -> bool:
 	if _chain_id != id or now - _chain_end_msec > int(chain_reset_idle * 1000.0):
 		_chain_id = id
 		_chain_i = 0
-	var idx := _chain_i
-	var step: Dictionary = chain[idx]
+	var idx := chain.size() - 1 if charged else _chain_i
+	var step: Dictionary = CHARGED[id] if charged and CHARGED.has(id) else chain[idx]
 	var fin := idx == chain.size() - 1
 	_chain_i = 0 if fin else idx + 1
 	player.call("face_camera_forward")
@@ -1267,7 +1325,12 @@ func _attack_combo(id: String, eq: Dictionary) -> bool:
 	var rc := tier_roll_cancel[tier] * sc
 	if fin:
 		rc = maxf(rc, s1 + 0.05)
-	var t: Dictionary = mgr.call("begin_attack", id, player, facing, false, fin, float(step.get("lunge", -1.0)))
+	if charged: # its own slower move
+		total *= charged_slow_mult
+		s0 *= charged_slow_mult
+		s1 *= charged_slow_mult
+		rc *= charged_slow_mult
+	var t: Dictionary = mgr.call("begin_attack", id, player, facing, false, fin, float(step.get("lunge", -1.0)), zweihander_charge_stamina_mult if charged else 1.0)
 	_next_msec = now + int(total * 1000.0)
 	# animation: mirror left/right each hit, fit the clip so it ends shortly after the strike window
 	_combo_side = -_combo_side
@@ -1284,7 +1347,7 @@ func _attack_combo(id: String, eq: Dictionary) -> bool:
 	var ov: Dictionary = (step["ov"] as Dictionary).duplicate() if step.has("ov") else {}
 	_sw = {"id": id, "idx": idx, "t0": now, "s0": int(s0 * 1000.0), "s1": int(s1 * 1000.0), "rc": int(rc * 1000.0), "end": int(total * 1000.0),
 		"ov": ov, "fin": fin, "hits": [], "stopped": false, "rehit": float(step.get("rehit", -1.0)), "rehit_done": false,
-		"fx": str(step.get("fx", "")), "tier": tier, "ring": false, "trail": float(step.get("trail", 1.0)), "closed": false}
+		"fx": str(step.get("fx", "")), "tier": tier, "ring": false, "trail": float(step.get("trail", 1.0)), "closed": false, "charged": charged}
 	if step.has("push") and fin:
 		_push_dir = facing
 		_push_left = lance_finisher_lunge_m
@@ -1328,7 +1391,11 @@ func _step_combo(delta: float) -> void:
 		var eq := equipped_archetype()
 		var id := _sync(eq)
 		if COMBO_TIER.has(id) and _can_act(player):
-			_attack_combo(id, eq)
+			if _attack_held() and _zc_start < 0: # button still down: this is a charge, not a tap
+				_zc_start = Time.get_ticks_msec()
+				_zc_item = str(eq.get("id", ""))
+			elif _zc_start < 0:
+				_attack_combo(id, eq)
 
 ## Roll-cancel: once the swing passes its roll_cancel point, a pending or pressed roll may cut the recovery short.
 ## Only the "busy" lock is lifted; the roll's own movement, cost and timing are player.gd's and untouched.
@@ -1355,7 +1422,7 @@ func _strike_tick(player: Node3D) -> void:
 	ov["skip"] = _sw["hits"]
 	ov["no_ring"] = true
 	if fin:
-		ov["dmg_mult"] = finisher_damage_mult
+		ov["dmg_mult"] = finisher_damage_mult * (zweihander_charge_damage_mult if bool(_sw.get("charged", false)) else 1.0)
 		ov["weight_bonus"] = float(mgr.weight_system.get("finisher_weight_steps"))
 	var d: Dictionary = mgr.call("get_archetype", id)
 	var eff_mode := str(ov.get("hitbox", d.get("hitbox", "arc")))

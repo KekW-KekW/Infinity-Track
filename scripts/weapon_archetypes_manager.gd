@@ -213,7 +213,7 @@ func _build_table() -> void:
 	# Dec 16: split from the Greatsword (user's tier list: Zweihander tier 3, Greatsword tier 4). Longer, narrower, quicker.
 	_add("zweihander", 1, 21, "Zweihander", "Greatsword", "Extra-long melee reach", TIER_BIG,
 		"Long-reach two-hander", "Long straight two-handed thrusts that keep enemies at a blade's length", [CYAN, VIOLET],
-		{"hitbox": "thrust", "reach": 3.8, "width": 1.0, "cooldown": 1.15, "windup": 0.36, "damage": 2.0, "stamina": 9.0,
+		{"hitbox": "thrust", "reach": 3.8, "width": 1.6, "cooldown": 1.15, "windup": 0.36, "damage": 2.0, "stamina": 9.0,
 		"tier_scale": 0.85, "stagger": 0.4, "two_handed": true})
 	# Dec 16 axes. Fire axe: tier 3 (1.15 s), any element. Battleaxe: tier 4 (1.8 s), Rare+, Bleed or Chill only (weapon_drops.gd).
 	_add("fire_axe", 1, 22, "Fire Axe", "Tech axe", "Medium reach", TIER_MEDIUM,
@@ -612,13 +612,14 @@ func swing_index(id: String) -> int:
 ## Starts an attack: drains Over Charge, applies the weapon's lunge and guard window. `clip_drains_baseline` = the swing plays a
 ## "sword..." clip, which health_hud.gd already charges blade_attack_stamina_cost for (only the difference is drained here).
 ## Returns {"windup", "cooldown", "anim_speed", "swing"}.
-func begin_attack(id: String, player: Node3D, facing: Vector3, clip_drains_baseline: bool = false, finisher: bool = false, lunge_override: float = -1.0) -> Dictionary:
+func begin_attack(id: String, player: Node3D, facing: Vector3, clip_drains_baseline: bool = false, finisher: bool = false, lunge_override: float = -1.0, cost_mult: float = 1.0) -> Dictionary:
 	var d := _def(id)
 	if d.is_empty():
 		return {}
 	var cost := stamina_of(id)
 	if clip_drains_baseline:
 		cost = maxf(cost - PlayerOvercharge.blade_attack_stamina_cost, 0.0)
+	cost *= cost_mult
 	if finisher:
 		PlayerOvercharge.drain_finisher(cost) # combo finisher: +50% Over Charge
 	else:
