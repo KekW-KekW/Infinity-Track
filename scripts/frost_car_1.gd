@@ -11,6 +11,9 @@ extends Node3D
 ##      then the wide LORD OF SNOW bar appears top centre. Dec 15 moveset (frost_boss.gd): cleave, 360 sweep, slam + shockwave,
 ##      spike burst, permafrost pillars, frost nova, ice-skate lunge; no floor markers; each hit Chills and Slows.
 ##   4. At 0 HP: the bar goes, CONDUCTOR SLAIN (RunManager, for any *_boss.gd), frost_boss_chip_reward_min..max Data Chips,
+##   Dec 20 cinematics (frost_car_cinematics.gd, groups "Cinematics" + "Blizzard Phase"): letterboxed entrance cutscene as he
+##      wakes, and at half health he slams the halberd, the windows shatter and a blizzard blows through: ceiling icicles
+##      drop (glint + creak first) and leave slowing frost patches. His moves, damage and rewards are unchanged.
 ##      frost_boss_relic_drop_count Lord of Snow totems (relics_live.gd), a Rare or
 ##      better Rime Dagger (luck scaled, see _drop_dagger) and EXIT unlocks.
 
@@ -30,6 +33,7 @@ const Mats := preload("res://scripts/broken_car_materials.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
 const ItemPickup := preload("res://scripts/item_pickup.gd")
 const FrozenLook := preload("res://scripts/frozen_look.gd")
+const FrostCinematics := preload("res://scripts/frost_car_cinematics.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const DAGGER_ICON := "res://assets/items/rime_dagger.png"
 
@@ -192,6 +196,46 @@ const KIND_BRUTE := 2
 @export var outside_scroll_speed: float = 34.0
 ## Amount of trees/drifts in the outside scenery.
 @export_range(0.0, 2.0, 0.1) var outside_scenery_density: float = 1.0
+@export_group("Cinematics")
+## Entrance cutscene when the last guard falls: push in on the frozen throne, he rises, walks down the dais, roars; name card.
+## Skip with Space / Enter / Escape. Off = he wakes in normal play as before.
+@export var intro_cinematic_enabled: bool = true
+## Seconds the camera pushes in on the sealed throne before the ice cracks.
+@export var intro_wake_delay: float = 2.2
+## Safety cap in seconds (the cutscene normally ends when his roar does).
+@export var intro_max_duration: float = 16.0
+@export var intro_title: String = "THE LORD OF SNOW"
+@export var intro_subtitle: String = "SOVEREIGN OF THE FROZEN THRONE"
+@export_range(40.0, 160.0, 1.0) var cutscene_letterbox_height: float = 86.0
+## Rimed braziers by the dais and gate and icicle clusters under the vault ribs.
+@export var hall_dressing_enabled: bool = true
+@export var brazier_light_energy: float = 1.6
+@export_group("Blizzard Phase")
+## Phase 2: at phase2_health_fraction of his health he slams the halberd, the windows shatter and the blizzard blows in.
+@export var phase2_enabled: bool = true
+@export_range(0.05, 0.95, 0.05) var phase2_health_fraction: float = 0.5
+@export var phase2_cutscene_duration: float = 5.4
+@export var phase2_banner: String = "THE BLIZZARD BREAKS IN"
+@export var blizzard_fog_density: float = 0.03
+@export_range(50, 2000) var blizzard_snow_amount: int = 700
+@export var blizzard_wind_speed: float = 13.0
+@export var blizzard_wind_volume_db: float = -13.0
+## Ceiling icicles: every icicle_interval seconds icicle_volley of them form (one near Space Nomad), glint and creak for
+## icicle_warn_time, then drop. A hit costs icicle_damage_fraction of max HP and Chills; rolling dodges it.
+@export var icicle_hazards_enabled: bool = true
+@export var icicle_interval: float = 2.8
+@export_range(1, 6) var icicle_volley: int = 2
+@export var icicle_warn_time: float = 1.15
+@export var icicle_fall_time: float = 0.42
+@export var icicle_radius: float = 1.35
+@export_range(0.0, 0.5, 0.01) var icicle_damage_fraction: float = 0.08
+@export_range(0, 10) var icicle_chill_stacks: int = 1
+## Frost patches left where an icicle lands (and three that creep in from the windward wall): standing in one slows.
+@export var frost_patches_enabled: bool = true
+@export var frost_patch_radius: float = 2.1
+@export var frost_patch_lifetime: float = 10.0
+@export_range(1, 20) var frost_patch_max: int = 6
+@export_range(0.1, 1.0, 0.05) var frost_patch_slow_multiplier: float = 0.6
 @export_group("Flow")
 @export var hub_scene_path: String = "res://scenes/hub.tscn"
 ## Car entered from the unlocked EXIT (RunManager overrides this). Empty returns to the hub station.
@@ -231,6 +275,7 @@ var _wake_timer: float = -1.0
 var _shake: float = 0.0
 var _time: float = 0.0
 var _pack: Array[Node3D] = []
+var cinematics: Node3D
 
 func _ready() -> void:
 	BladeSfx.configure(slash_sound_volume, hit_marker_volume, slash_pitch_variation)
@@ -253,6 +298,7 @@ func _ready() -> void:
 	Elements.car_elements["frost_car_1"] = frost_boss_element
 	_spawn_boss()
 	_spawn_guard()
+	_setup_cinematics()
 	_set_prompt("LEFT CLICK TO SLASH // " + CheatState.display_name("THE LORD OF SNOW") + " SLEEPS")
 	entry_flash.color = Color(0.02, 0.05, 0.08, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.8)
@@ -533,9 +579,26 @@ func _wake_boss() -> void:
 	_show_banner(CheatState.display_name("THE LORD OF SNOW") + " AWAKENS")
 	_set_prompt("GET CLEAR OF THE THRONE")
 	BossMusic.play()
-	boss.call("wake")
+	var lead := float(cinematics.call("start_intro")) if cinematics != null else 0.0
+	if lead > 0.0:
+		# The cutscene camera pushes in on the sealed throne first, then the ice cracks.
+		get_tree().create_timer(lead).timeout.connect(func() -> void:
+			if boss != null and is_instance_valid(boss):
+				boss.call("wake"))
+	else:
+		boss.call("wake")
 	var tw := create_tween()
 	tw.tween_method(func(v: float) -> void: room.call("set_awake", v), 0.0, 1.0, 4.0).set_trans(Tween.TRANS_SINE)
+
+## Entrance + blizzard phase live in frost_car_cinematics.gd; its tunables are this car's exports of the same name.
+func _setup_cinematics() -> void:
+	boss.set("phase2_threshold", phase2_health_fraction)
+	cinematics = FrostCinematics.new()
+	cinematics.name = "FrostCinematics"
+	for v: String in FrostCinematics.TUNABLES:
+		cinematics.set(v, get(v))
+	add_child(cinematics)
+	cinematics.call("setup", self)
 
 func _on_boss_awakened() -> void:
 	phase = Phase.BOSS
@@ -919,6 +982,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_slash()
 
 func _try_slash() -> void:
+	if cinematics != null and bool(cinematics.get("active")):
+		return # no blade during a cutscene
 	if preload("res://scripts/weapon_archetype_combat.gd").intercept(self): # archetype weapons (weapon_archetypes_manager.gd) fight their own way
 		return
 	if player == null or is_exiting:

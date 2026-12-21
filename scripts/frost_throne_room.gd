@@ -132,7 +132,7 @@ func _materials() -> Dictionary:
 
 ## Opaque geometry casts shadows from both sides (the vault and walls are single sheets), ice and lights do not, glass is apart.
 func _commit() -> void:
-	for a: String in ["hall", "fx", "glass"]:
+	for a: String in ["hall", "fx", "glass", "window_glass"]: # window panes apart (ThroneWindowGlass) so the blizzard cutscene can shatter them
 		var mi := MeshInstance3D.new()
 		mi.name = "Throne" + a.capitalize()
 		mi.mesh = _m.commit(a, _mats)
@@ -364,7 +364,7 @@ func _window(s: float, zc: float, za: float, zb: float, r: float, ys: float, yc:
 	_m.beam(Vector3(xg, yc, zc - r), Vector3(xg, yc, zc + r), 0.07, 0.09, 0.01)
 	_m.beam(Vector3(xg, ys + (yc - ys) * 0.5, zc - r), Vector3(xg, ys + (yc - ys) * 0.5, zc + r), 0.05, 0.06, 0.01)
 	# Glass: a fan from the middle, frost thick at the rim (vertex red = clear).
-	_use("glass", "glass")
+	_use("window_glass", "glass")
 	var cpt := Vector3(xg + s * 0.01, (ys + yc + r) * 0.5, zc)
 	var c_mid := Color(1.0, 1.0, 1.0, 1.0)
 	var c_rim := Color(0.0, 1.0, 1.0, 1.0)

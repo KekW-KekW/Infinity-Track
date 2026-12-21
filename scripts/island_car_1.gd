@@ -16,6 +16,7 @@ const CheatState := preload("res://scripts/cheats.gd")
 const IslandEnemyScript := preload("res://scripts/island_enemy.gd")
 const CrewScript := preload("res://scripts/pirate_crew_enemy.gd")
 const World := preload("res://scripts/pirate_world.gd")
+const PirateCinematics := preload("res://scripts/pirate_boss_cinematics.gd")
 
 @export_group("Pirate Map")
 ## Optional BlendSwap key for the asset fetcher (scripts/tools/blendswap_fetch.gd). Leave it EMPTY here: the fetcher also reads the
@@ -136,6 +137,47 @@ const World := preload("res://scripts/pirate_world.gd")
 ## Data Chips paid out when he dies (random between min and max). Replaces boss_chip_reward.
 @export_range(0, 500) var pirate_boss_chip_reward_min: int = 35
 @export_range(0, 500) var pirate_boss_chip_reward_max: int = 45
+@export_group("Boss Cinematics")
+## When the Captain spawns, Space Nomad is put at the fight start in the Corsair Camp clearing (fight_start_distance from its centre).
+@export var teleport_player_to_fight: bool = true
+@export var fight_start_distance: float = 8.0
+## Entrance cutscene: he bellows on the deck, leaps the channel, lands and roars under a name card. Skip: Space / Enter / Escape.
+@export var boss_intro_cinematic_enabled: bool = true
+@export var boss_intro_deck_time: float = 2.8
+@export var boss_intro_landing_hold: float = 4.2
+@export var boss_intro_title: String = "CYBORG PIRATE CAPTAIN"
+@export var boss_intro_subtitle: String = "SCOURGE OF THE NEON LAGOON"
+@export_range(40.0, 160.0, 1.0) var cutscene_letterbox_height: float = 86.0
+@export_group("Wave Barrier")
+## During the boss fight a ring of high waves stands off the fight island's shore. Entering it throws Space Nomad back to the
+## beach and costs wave_barrier_damage HP. wave_barrier_offset = how far past the shoreline you can wade (m).
+@export var wave_barrier_enabled: bool = true
+@export var wave_barrier_damage: float = 5.0
+@export var wave_barrier_offset: float = 1.5
+@export var wave_barrier_height: float = 6.5
+@export var wave_barrier_push_time: float = 0.55
+@export_group("Tide Phase")
+## Phase 2 at pirate_rage_hp_threshold: broadside cutscene, shells leave burning ground, then sea surges cross the clearing.
+@export var tide_phase_enabled: bool = true
+@export var tide_cutscene_duration: float = 5.6
+@export var tide_banner: String = "BROADSIDE // THE TIDE TURNS"
+@export_range(1, 12) var broadside_shell_count: int = 5
+@export var fire_patch_radius: float = 2.2
+@export var fire_patch_lifetime: float = 14.0
+## Burn damage per fire_tick seconds while standing in a fire (fraction of max HP).
+@export_range(0.0, 0.5, 0.01) var fire_damage_fraction: float = 0.04
+@export var fire_tick: float = 0.6
+## Seconds between sea surges (0 = none). A surge shoves (surge_push_speed) unless you jump it or roll through; it douses fires.
+@export var surge_interval: float = 7.0
+@export var surge_speed: float = 10.0
+@export var surge_push_speed: float = 13.0
+@export var surge_height: float = 1.5
+@export var surge_warn_time: float = 1.4
+## Lit powder kegs each surge carries in; they blow keg_fuse_time after grounding (keg_damage_fraction of max HP in keg_blast_radius).
+@export_range(0, 6) var surge_keg_count: int = 2
+@export var keg_fuse_time: float = 2.4
+@export var keg_blast_radius: float = 3.2
+@export_range(0.0, 0.5, 0.01) var keg_damage_fraction: float = 0.1
 @export_group("Crab Bubbles")
 ## Seconds between a Tide Crab's bubble shots (0 = crabs never shoot).
 @export var crab_bubble_interval: float = 4.0
@@ -195,6 +237,7 @@ var world: World
 var islands: Array = []
 var boss: Node3D
 var boss_spawned: bool = false
+var cinematics: Node3D
 var boss_bar_box: Control
 var boss_bar_fill: ColorRect
 var boss_bar_trail: ColorRect
@@ -849,6 +892,16 @@ func _spawn_pirate_boss() -> void:
 	boss.connect("hit_player", _on_boss_hit_player)
 	boss.connect("hp_changed", _on_boss_hp_changed)
 	boss.connect("attack_started", _on_boss_attack_started)
+	# Entrance cutscene, teleport to the fight start, wave barrier and tide phase (pirate_boss_cinematics.gd).
+	if cinematics != null and is_instance_valid(cinematics):
+		cinematics.queue_free()
+	cinematics = PirateCinematics.new()
+	cinematics.name = "PirateCinematics"
+	for v: String in PirateCinematics.TUNABLES:
+		cinematics.set(v, get(v))
+	add_child(cinematics)
+	cinematics.call("setup", self)
+	cinematics.call("start_intro")
 	BossMusic.play()
 	if boss_bar_box != null:
 		create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8)

@@ -25,6 +25,8 @@ signal hp_changed(hp: float, max_hp: float)
 signal attack_started(attack_name: String)
 signal shake(strength: float)
 signal awakened
+## Dec 20 cinematics: fired once when his health first drops to phase2_threshold (frost_car_cinematics.gd runs the cutscene).
+signal half_health
 
 enum State { DORMANT, WAKING, RISING, DESCEND, ROAR, PACE, WINDUP, GLIDE, STRIKE, RECOVER, DEAD }
 enum Atk { CLEAVE, SWEEP, SLAM, SPIKES, PILLARS, NOVA, LUNGE }
@@ -250,6 +252,11 @@ var relic_drop_count: int = 1
 var last_hit_knockback: float = 7.0
 
 var state: int = State.DORMANT
+## Share of max HP at which half_health fires (once).
+var phase2_threshold: float = 0.5
+## True while a car cutscene poses him: his own state machine waits (no moves, no hazards).
+var cinematic_hold: bool = false
+var _half_done: bool = false
 var _t: float = 0.0
 var _atk: int = Atk.CLEAVE
 var _last_atk: int = -1
@@ -804,6 +811,8 @@ func _process(delta: float) -> void:
 		_holder.rotation.y = lerpf(_holder.rotation.y, _pose_yaw, pk)
 		_holder.rotation.z = lerpf(_holder.rotation.z, _pose_roll, pk)
 		_holder.position.y = lerpf(_holder.position.y, _base_holder_y - _pose_dip, pk)
+	if cinematic_hold:
+		return
 	match state:
 		State.DORMANT:
 			pass
@@ -1444,6 +1453,9 @@ func take_hit(damage: float) -> void:
 	hp_changed.emit(hp, max_hp)
 	_flash()
 	Look.burst(get_parent(), get_hit_center(), false)
+	if hp > 0.0 and not _half_done and hp <= max_hp * phase2_threshold:
+		_half_done = true
+		half_health.emit()
 	if hp <= 0.0:
 		_die()
 
@@ -1515,6 +1527,36 @@ func _shatter() -> void:
 		ft.tween_callback(frag.queue_free)
 
 ## Called by the car after a player respawn so nothing is mid-swing.
+## Cutscene hooks (frost_car_cinematics.gd). cinematic_begin stops whatever he was doing, clears his hazards and plays `clip`;
+## cinematic_play swaps the clip; cinematic_end hands him back to the fight. Returns the clip's hit moment in seconds.
+func cinematic_begin(clip: StringName, speed: float = 1.0) -> float:
+	if not alive:
+		return 0.0
+	cinematic_hold = true
+	_stop_left = 0.0
+	_clear_hazards()
+	if _fx != null:
+		_fx.stop_all()
+	if _mark != null:
+		_mark.visible = false
+	_reset_windup_pose()
+	_set_charge(0.0)
+	_gather.emitting = false
+	return cinematic_play(clip, speed)
+
+func cinematic_play(clip: StringName, speed: float = 1.0) -> float:
+	if not alive or _lib == null or not _lib.has_animation(clip):
+		return 0.5
+	_play(clip, speed, 0.3)
+	return _hit_of(clip) / maxf(speed, 0.05)
+
+func cinematic_end() -> void:
+	if not cinematic_hold:
+		return
+	cinematic_hold = false
+	if alive and not dormant:
+		_enter_pace()
+
 func reset_to_idle() -> void:
 	if alive and not dormant:
 		_stop_left = 0.0

@@ -22,6 +22,8 @@ signal defeated(enemy: Node3D)
 signal hit_player(source: Node3D, damage_fraction: float)
 signal hp_changed(hp: float, max_hp: float)
 signal attack_started(attack_name: String)
+## Dec 20 cinematics: fired once as he drops under pirate_rage_hp_threshold (pirate_boss_cinematics.gd runs the broadside cutscene).
+signal rage_started
 
 enum State { INTRO, LEAP, PACE, TELEGRAPH, ACT, RECOVER, DEAD }
 enum Atk { FLURRY, BROADSIDE, HARPOON, SLAM, CANISTER }
@@ -196,6 +198,9 @@ func _telegraph_attack() -> void:
 			_fx.windup_sfx(global_position, "fuse_sizzle", 1.22, -2.5)
 
 var state: int = State.INTRO
+## True while a car cutscene poses him: he holds `cinematic_clip` and his state machine waits.
+var cinematic_hold: bool = false
+var cinematic_clip: StringName = &"cry"
 var _t: float = 0.0
 var _time: float = 0.0
 var _atk: int = Atk.FLURRY
@@ -802,6 +807,11 @@ func _process(delta: float) -> void:
 		_rig.rotation.y = lerpf(_rig.rotation.y, _pose_yaw, pk)
 		_rig.rotation.z = lerpf(_rig.rotation.z, _pose_roll, pk)
 		_rig.position.y = lerpf(_rig.position.y, -_pose_dip, pk)
+	if cinematic_hold:
+		if _anim != null:
+			_play(cinematic_clip if _lib != null and _lib.has_animation(cinematic_clip) else &"idle", 1.0)
+			_anim.advance(delta)
+		return
 	_think(delta)
 	_animate(delta)
 
@@ -1549,11 +1559,39 @@ func take_hit(damage: float) -> void:
 		_die()
 	elif not _raged and hp <= max_hp * pirate_rage_hp_threshold:
 		_raged = true # faster recovery + energy arcs on the last swing of each flurry set
+		rage_started.emit()
 		if _eye_mat != null:
 			_eye_mat.emission_energy_multiplier = 6.0
 		_shockwave_fx(global_position, 2.5)
 
 const DataChips := preload("res://scripts/data_chips.gd")
+
+## Cutscene hooks (pirate_boss_cinematics.gd): stop the current move, clear his hazards and hold `clip`; cinematic_end resumes the fight.
+func cinematic_begin(clip: StringName = &"cry") -> void:
+	if not alive:
+		return
+	cinematic_hold = true
+	cinematic_clip = clip
+	_clear_tele()
+	_reset_windup_pose()
+	if _fx != null:
+		_fx.stop_all()
+	_clear_hazards()
+	for b in _balls:
+		if is_instance_valid(b["node"]):
+			(b["node"] as Node).queue_free()
+	_balls.clear()
+	if state == State.TELEGRAPH or state == State.ACT:
+		_end_attack()
+
+func cinematic_end() -> void:
+	if not cinematic_hold:
+		return
+	cinematic_hold = false
+	if alive and state != State.INTRO and state != State.LEAP:
+		state = State.PACE
+		_t = 0.0
+		_pace_time = 1.0
 
 func _flash() -> void:
 	if _flash_tween != null and _flash_tween.is_valid():
