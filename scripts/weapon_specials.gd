@@ -158,6 +158,9 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 @export_subgroup("Sniper Rifle")
 ## Hold right click to scope in: camera field of view while scoped, how fast it zooms, aim sensitivity x FOV ratio.
 @export var sniper_zoom_fov: float = 18.0
+## Right click toggles zoom steps: x this multiple of the base zoom (1st click, 2nd click); 3rd click returns to hip fire.
+@export var sniper_zoom_step1_mult: float = 1.5
+@export var sniper_zoom_step2_mult: float = 2.2
 @export var sniper_zoom_speed: float = 12.0
 @export var sniper_scaled_sensitivity: bool = true
 ## Headshot damage multiplier (sniper only). Every enemy gets a rough head zone: the top of its model.
