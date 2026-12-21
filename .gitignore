@@ -45,3 +45,6 @@ Desktop.ini
 *~
 .vscode/
 .idea/
+
+# Cloud-thread temp staging
+_cloud_stage*/
