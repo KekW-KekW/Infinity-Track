@@ -32,12 +32,15 @@ signal hp_changed(hp: float, max_hp: float)
 signal attack_started(attack_name: String, dodge_tip: String)
 signal awakened()
 signal enraged()
+## Dec 20 cinematics (conductor_cinematics.gd): fired once at the enrage threshold when rage_cinematic is on; the car's
+## boiler-rupture cutscene then calls cinematic_end(), which overheats it (enraged) and resumes the fight.
+signal rage_started()
 
 const Kit := preload("res://scripts/conductor_kit.gd")
 const Mats := preload("res://scripts/conductor_materials.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 
-enum State { SLEEP, INTRO, PACE, WINDUP, ACT, RECOVER, DEAD }
+enum State { SLEEP, INTRO, PACE, WINDUP, ACT, RECOVER, DEAD, STUN }
 enum Atk { CLAW, BREATH, STOMP, CHARGE, LEGSHOT }
 enum Hz { WAVE, SCORCH }
 
@@ -242,6 +245,17 @@ var last_hit_knockback: float = 0.0
 # ---------------------------------------------------------------- state
 
 var state: int = State.SLEEP
+## Cutscene hooks (Dec 20). cinematic_hold: the state machine waits while the car's cutscene poses it (tucked on its wheels,
+## roaring, wheel sparks). rage_cinematic: the enrage waits for the car's rupture cutscene.
+var cinematic_hold: bool = false
+var cinematic_tucked: bool = false
+var cinematic_roar: bool = false
+var cinematic_sparks: bool = false
+var rage_cinematic: bool = false
+var _rage_pending: bool = false
+var _rage_cut: bool = false
+var _stun_time: float = 0.0
+var _stun_stars: Node3D
 var is_enraged: bool = false
 var _t: float = 0.0
 var _atk: int = Atk.CLAW
@@ -921,6 +935,7 @@ func _build_fx() -> void:
 	_p_embers.emission_box_extents = Vector3(1.6, 1.4, 4.2)
 	_p_embers.emitting = false
 	_build_daze_ring(spark_ramp)
+	_build_stun_stars()
 
 ## Stunned cue: a ring of white-hot rivets and sparks circling over the skull.
 func _build_daze_ring(spark_ramp: Gradient) -> void:
@@ -945,6 +960,32 @@ func _build_daze_ring(spark_ramp: Gradient) -> void:
 	dl.light_energy = 1.6
 	dl.omni_range = 3.5 * model_scale
 	_daze_ring.add_child(dl)
+
+## Circling yellow stun stars (the Hivemind car's star mesh), sized for the engine and shown whenever it is dazed.
+func _build_stun_stars() -> void:
+	var hive: Script = load("res://scripts/hivemind_enemy.gd") if ResourceLoader.exists("res://scripts/hivemind_enemy.gd") else null
+	if hive == null:
+		return
+	if hive.get("_star_mesh") == null:
+		hive.call("_make_star")
+	var mesh := hive.get("_star_mesh") as Mesh
+	if mesh == null:
+		return
+	_stun_stars = Node3D.new()
+	_stun_stars.name = "StunStars"
+	_stun_stars.position = Vector3(0.0, BOILER_Y + 3.0, 4.2)
+	_stun_stars.visible = false
+	_body.add_child(_stun_stars)
+	for i in 5:
+		var a := TAU * float(i) / 5.0
+		var star := MeshInstance3D.new()
+		star.mesh = mesh
+		star.material_override = hive.get("_star_mat") as Material
+		star.position = Vector3(cos(a) * 1.5, sin(a * 2.0) * 0.12, sin(a) * 1.5)
+		star.rotation.y = -a + PI * 0.5
+		star.scale = Vector3.ONE * 3.2
+		star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_stun_stars.add_child(star)
 
 func _burst(pos: Vector3, amount: int, speed: float, sparks: bool = true) -> void:
 	var ramp := _ramp([Color(1.0, 0.95, 0.7, 1.0), Color(1.0, 0.5, 0.1, 1.0), Color(0.8, 0.15, 0.02, 0.0)]) if sparks \
@@ -1187,6 +1228,9 @@ func _process(delta: float) -> void:
 		return
 	_t += delta
 	_impact_kick = move_toward(_impact_kick, 0.0, delta * 3.2)
+	if _stun_stars != null: # standing rule: anything stunned shows the Hivemind car's circling yellow stars
+		_stun_stars.visible = _daze > 0.05
+		_stun_stars.rotate_y(delta * 3.4)
 	if _daze_ring != null:
 		_daze_ring.visible = _daze > 0.05
 		_daze_ring.rotate_y(delta * 4.2)
@@ -1202,7 +1246,20 @@ func _process(delta: float) -> void:
 	_stack_light.light_energy = 2.0 * _awake * flick
 	_wheel_ang += delta * (_charge_v / 0.8 if state == State.ACT and _atk == Atk.CHARGE else 1.6 * _awake)
 	var to_p := _flat_to_player()
-	if not (state == State.ACT and _atk == Atk.LEGSHOT) and state != State.WINDUP:
+	if cinematic_hold:
+		_update_cinematic(delta)
+		_apply_awake()
+		_update_gait(delta)
+		_pose(delta)
+		return
+	if _rage_pending and not ((state == State.WINDUP or state == State.ACT) and _atk == Atk.LEGSHOT):
+		_rage_pending = false
+		_rage_cut = true
+		_abort_attack()
+		cinematic_begin(false)
+		rage_started.emit()
+		return
+	if not (state == State.ACT and _atk == Atk.LEGSHOT) and state != State.WINDUP and state != State.STUN:
 		var k := clampf(6.0 * delta, 0.0, 1.0)
 		_slump_pitch = lerpf(_slump_pitch, 0.0, k)
 		_slump_roll = lerpf(_slump_roll, 0.0, k)
@@ -1227,9 +1284,125 @@ func _process(delta: float) -> void:
 			_fire_power = lerpf(_fire_power, 2.0, clampf(3.0 * delta, 0.0, 1.0))
 			if _t >= recover_time / _rage_speed():
 				_enter_pace()
+		State.STUN:
+			_update_stun(delta)
 	_apply_awake()
 	_update_gait(delta)
 	_pose(delta)
+
+# ---------------------------------------------------------------- cutscene hooks and stun (Dec 20)
+
+## The car's cutscene takes over: the state machine waits. tucked = legs folded, riding the rails on its wheels.
+func cinematic_begin(tucked: bool = false) -> void:
+	cinematic_hold = true
+	cinematic_tucked = tucked
+	cinematic_roar = false
+	cinematic_sparks = false
+	if tucked:
+		_tuck = 1.0
+		_ride = 0.0
+
+func _update_cinematic(delta: float) -> void:
+	_awake = move_toward(_awake, 1.0, delta * 3.0)
+	_tuck = move_toward(_tuck, 1.0 if cinematic_tucked else 0.0, delta * 1.5)
+	_ride = move_toward(_ride, 0.0 if cinematic_tucked else 0.45, delta * 0.8)
+	_jaw_target = 0.74 if cinematic_roar else 0.14
+	_fire_power = lerpf(_fire_power, 4.6 if cinematic_roar else 2.3, clampf(4.0 * delta, 0.0, 1.0))
+	_wheel_ang += delta * _vel.length() / 0.8
+	for i in 2:
+		var side := -1.0 if i == 0 else 1.0
+		_hand_goal[i] = Vector3(side * 4.6, 5.2, 4.2) if cinematic_roar else (HAND_SLEEP[i] if cinematic_tucked else HAND_IDLE[i])
+		_grip_goal[i] = 0.0 if cinematic_roar else 0.3
+	for p in _p_wheel:
+		p.direction = global_basis * Vector3(0.0, 0.5, 1.0)
+		p.emitting = cinematic_sparks
+
+## The cutscene is over (or was skipped): on its legs, awake and fighting. After the rupture cutscene it overheats here.
+func cinematic_end() -> void:
+	if not cinematic_hold:
+		return
+	cinematic_hold = false
+	cinematic_roar = false
+	cinematic_sparks = false
+	for p in _p_wheel:
+		p.emitting = false
+	if not alive:
+		return
+	_awake = 1.0
+	_tuck = 0.0
+	_ride = 0.45
+	_hit_done = false
+	if _rage_cut:
+		_rage_cut = false
+		_enter_rage()
+	_enter_pace()
+
+func _enter_rage() -> void:
+	if is_enraged:
+		return
+	is_enraged = true
+	_sfx("whistle")
+	for s in [1.0, -1.0]:
+		_burst(_body.to_global(_shell(s, 20.0, 1.0, 0.4)), 50, 9.0)
+	enraged.emit()
+
+## Drops whatever move is running (not the Leg Shot cycle, which has its own collapse) so a stun or cutscene can take over.
+func _abort_attack() -> void:
+	var charging := state == State.ACT and _atk == Atk.CHARGE
+	_tele.visible = false
+	_set_glow(0.0)
+	_p_breath.emitting = false
+	for p in _p_wheel:
+		p.emitting = false
+	if _fx != null:
+		_fx.stop_all()
+	_chain_left = 0
+	_charge_v = 0.0
+	_impact_done = false
+	if charging:
+		_eject_player()
+	_set_hull(true)
+	for i in 6:
+		_leg_hold[i] = false
+	for i in 2:
+		_hand_goal[i] = HAND_IDLE[i]
+		_grip_goal[i] = 0.3
+
+## Environment stun (steam valve blast, coal hopper): it sags dazed under circling stars for `duration` seconds, then fights
+## on. Returns false when it cannot be stunned right now (asleep, dead, in a cutscene, or already collapsed by a Leg Shot).
+func stun(duration: float) -> bool:
+	if not alive or cinematic_hold or state == State.SLEEP or state == State.INTRO or duration <= 0.0:
+		return false
+	if (state == State.WINDUP or state == State.ACT) and _atk == Atk.LEGSHOT:
+		return false
+	if state == State.STUN:
+		_stun_time = maxf(_stun_time, _t + duration)
+		return true
+	_abort_attack()
+	state = State.STUN
+	_t = 0.0
+	_stun_time = duration
+	_sfx("hiss")
+	return true
+
+func _update_stun(delta: float) -> void:
+	var d := minf(clampf(_t / 0.3, 0.0, 1.0), clampf((_stun_time - _t) / 0.45, 0.0, 1.0))
+	_tuck = move_toward(_tuck, 0.0, delta * 2.5)
+	_ride = lerpf(0.45, 0.02, d)
+	_slump_pitch = 0.08 * d
+	_slump_roll = 0.05 * d * sin(_clock * 2.3)
+	_daze = d
+	_jaw_target = lerpf(0.16, 0.6, d)
+	_fire_power = lerpf(_fire_power, lerpf(2.0, 0.8, d), clampf(4.0 * delta, 0.0, 1.0))
+	for a in 2:
+		var sa := -1.0 if a == 0 else 1.0
+		_hand_goal[a] = HAND_IDLE[a].lerp(Vector3(sa * 2.9, 0.55, 6.0), d)
+		_grip_goal[a] = lerpf(0.3, 0.0, d)
+	if _t >= _stun_time:
+		_daze = 0.0
+		_slump_pitch = 0.0
+		_slump_roll = 0.0
+		_enter_pace()
 
 func _wake() -> void:
 	if state != State.SLEEP:
@@ -2002,7 +2175,7 @@ func get_hit_center() -> Vector3:
 	return best
 
 func take_hit(damage: float) -> void:
-	if not alive:
+	if not alive or cinematic_hold:
 		return
 	if state == State.SLEEP:
 		_wake()
@@ -2012,12 +2185,11 @@ func take_hit(damage: float) -> void:
 	_burst(get_hit_center(), 8, 5.0)
 	if hp <= 0.0:
 		_die()
-	elif not is_enraged and hp <= max_hp * enrage_hp_fraction:
-		is_enraged = true
-		_sfx("whistle")
-		for s in [1.0, -1.0]:
-			_burst(_body.to_global(_shell(s, 20.0, 1.0, 0.4)), 50, 9.0)
-		enraged.emit()
+	elif not is_enraged and not _rage_pending and hp <= max_hp * enrage_hp_fraction:
+		if rage_cinematic:
+			_rage_pending = true # _process hands over to the car's rupture cutscene as soon as no Leg Shot is mid-cycle
+		else:
+			_enter_rage()
 
 func _flash() -> void:
 	if _flash_tween != null and _flash_tween.is_valid():
@@ -2079,6 +2251,9 @@ func _die() -> void:
 	_p_embers.emitting = false
 	_socket_light.light_energy = 0.0
 	_daze_ring.visible = false
+	if _stun_stars != null:
+		_stun_stars.visible = false
+	_rage_pending = false
 	_sfx("roar")
 	_reanchor()
 	_last_pos = global_position

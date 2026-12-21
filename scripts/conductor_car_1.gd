@@ -12,6 +12,11 @@ extends Node3D
 ## totems (Relics Slot on pickup). Room-entry banner comes from the Elements autoload. Dec 15: moveset dials live in the
 ## "Cindermaw // Engine 13" group (pushed into the boss by name, CINDERMAW_MOVESET_VARS); old dial names still work as aliases.
 ## Contains one hidden chest (hidden_chest.gd). Same laser light blade as the other cars.
+## Dec 20 "runaway engine" fight (conductor_cinematics.gd, child node "ConductorCinematics"): entrance cutscene (dark shed,
+## headlamp, whistle, Cindermaw bursts in through the far doors in steam, name card), phase 2 at the enrage threshold (boiler
+## rupture cutscene, ridge skylights blow out, ember rain, the turntable starts turning), slashable steam valves that scald and
+## stun it, a one-use hanging coal hopper, live side rails with a runaway burning wagon, and burning coal beds. Dials: groups
+## "Cinematics", "Rupture Phase", "Steam Valves", "Coal Hopper", "Live Rails", "Coal Beds" (pushed by name, Cinematics.TUNABLES).
 
 const CheatState := preload("res://scripts/cheats.gd")
 const BladeSfx := preload("res://scripts/blade_sfx.gd")
@@ -24,6 +29,7 @@ const HiddenChest := preload("res://scripts/hidden_chest.gd")
 const Shed := preload("res://scripts/conductor_shed.gd")
 const Kit := preload("res://scripts/conductor_kit.gd")
 const Mats := preload("res://scripts/conductor_materials.gd")
+const Cinematics := preload("res://scripts/conductor_cinematics.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 ## "Cindermaw // Engine 13" exports pushed into conductor_boss.gd by name.
 const CINDERMAW_MOVESET_VARS := ["show_attack_destination_indicators", "auto_bind_best_available_animations", "cindermaw_tracking_turn_rate", "track_lock_lead", "cindermaw_enrage_speed_multiplier", "enrage_followup_chance", "rail_charge_align_speed", "claw_stagger_knockback", "leg_shot_cycle_duration", "leg_shot_launch_ratio", "leg_stun_duration_ratio", "leg_projectile_speed", "leg_projectile_range", "leg_projectile_hit_radius", "leg_shot_damage"]
@@ -156,6 +162,104 @@ const AMBER := Color(2.4, 1.1, 0.25)
 @export var spark_interval: float = 2.6
 ## The furnace in the engine's mouth casts shadows (the legs throw long shadows across the shed).
 @export var boss_fire_casts_shadows: bool = true
+@export_group("Cinematics")
+## Entrance cutscene (skip with Space / Enter / Escape). Off = the engine sleeps on the centre track like before.
+@export var boss_intro_cinematic_enabled: bool = true
+## Seconds of dark, quiet shed before the headlamp snaps on at the far end.
+@export_range(0.2, 6.0, 0.1) var intro_dark_time: float = 1.7
+## Seconds from the headlamp (and whistle) to the moment it bursts through the far doors.
+@export_range(0.3, 6.0, 0.1) var intro_headlamp_time: float = 1.5
+## Seconds it takes to run in on the rails and brake to a stop at boss_start.
+@export_range(0.4, 6.0, 0.1) var intro_run_time: float = 1.7
+## How far behind boss_start the run begins (metres, outside the far wall).
+@export_range(8.0, 60.0, 1.0) var intro_run_start_distance: float = 26.0
+## Seconds it stands, unfolds its legs and roars under the name card.
+@export_range(1.5, 10.0, 0.1) var intro_name_hold: float = 3.8
+@export var boss_intro_title: String = "CINDERMAW"
+@export var boss_intro_subtitle: String = "ENGINE 13 // THE RUNAWAY"
+## Height of the black cutscene bars (pixels).
+@export_range(0.0, 200.0, 1.0) var cutscene_letterbox_height: float = 86.0
+## How dark the shed is before the entrance (share of the normal daylight; 0 = pitch black).
+@export_range(0.0, 1.0, 0.01) var intro_darkness: float = 0.1
+## Brightness of the headlamp on its smokebox (lit from the entrance on; 0 = off).
+@export_range(0.0, 20.0, 0.5) var headlamp_energy: float = 5.0
+@export_group("Rupture Phase")
+## Phase 2 at cindermaw_enrage_hp_threshold: boiler rupture cutscene, skylights blow out, ember rain, turntable.
+@export var rupture_phase_enabled: bool = true
+@export_range(2.0, 12.0, 0.1) var rupture_cutscene_duration: float = 5.6
+@export var rupture_banner: String = "BOILER RUPTURE // THE TURNTABLE TURNS"
+## Embers falling through the broken roof in phase 2 (0 = none).
+@export_range(0, 400) var ember_rain_amount: int = 140
+## Glazed skylights under the roof ridge (they blow out in the rupture).
+@export var roof_glass_enabled: bool = true
+@export_subgroup("Turntable")
+@export var turntable_enabled: bool = true
+## Centre of the turntable along the shed (z) and its deck radius (metres).
+@export var turntable_center_z: float = -3.0
+@export_range(3.0, 7.5, 0.1) var turntable_radius: float = 6.2
+## Height of the deck above the shed floor (a ramped skirt leads up to it).
+@export_range(0.22, 0.5, 0.01) var turntable_deck_height: float = 0.28
+## Turning speed in degrees per second once phase 2 starts.
+@export_range(0.0, 90.0, 1.0) var turntable_speed_degrees: float = 16.0
+## Seconds between direction changes (0 = it never reverses).
+@export_range(0.0, 60.0, 0.5) var turntable_reverse_interval: float = 9.0
+## The turning deck carries Space Nomad round with it.
+@export var turntable_carries_player: bool = true
+@export_group("Steam Valves")
+## Slashable steam valves on standpipes along the walls.
+@export var steam_valves_enabled: bool = true
+## Reach of the steam jet across the shed (metres).
+@export_range(4.0, 22.0, 0.5) var valve_jet_length: float = 17.0
+## Half width of the jet for putting out coal beds (metres).
+@export_range(0.5, 6.0, 0.1) var valve_jet_half_width: float = 2.2
+## The engine is caught if its centre is within this distance of the valve's line across the shed (metres).
+@export_range(1.0, 10.0, 0.1) var valve_boss_hit_half_width: float = 4.5
+## Seconds a valve blows after it is slashed.
+@export_range(0.3, 5.0, 0.1) var valve_blast_time: float = 1.4
+## Scald damage as a share of the engine's max health.
+@export_range(0.0, 0.5, 0.01) var valve_damage_fraction: float = 0.04
+## Seconds the engine is stunned (circling yellow stars) by a steam blast.
+@export_range(0.0, 8.0, 0.1) var valve_stun_duration: float = 1.8
+## Seconds before a used valve builds pressure again.
+@export_range(1.0, 60.0, 0.5) var valve_recharge_time: float = 12.0
+@export_group("Coal Hopper")
+## One-use hanging coal hopper over the centre track (slash its release lever by the left wall).
+@export var coal_hopper_enabled: bool = true
+## Where it hangs along the shed (z).
+@export var hopper_position_z: float = 7.5
+## The engine is hit if its centre is within this distance of the spot under the hopper (metres).
+@export_range(1.0, 10.0, 0.1) var hopper_hit_radius: float = 4.6
+## Damage of a direct hit as a share of the engine's max health.
+@export_range(0.0, 1.0, 0.01) var hopper_damage_fraction: float = 0.12
+## Seconds the engine lies buried and stunned after a direct hit.
+@export_range(0.0, 10.0, 0.1) var hopper_stun_duration: float = 3.2
+@export_group("Live Rails")
+## Side-track rails glow and crackle, then a runaway burning wagon thunders through on that track.
+@export var live_rails_enabled: bool = true
+## Seconds between wagons (random around this), before and after the rupture.
+@export_range(2.0, 60.0, 0.5) var train_interval: float = 11.0
+@export_range(2.0, 60.0, 0.5) var train_interval_phase2: float = 7.5
+## Seconds the rails glow before the wagon arrives.
+@export_range(0.3, 6.0, 0.1) var live_rail_warn_time: float = 2.0
+## Wagon speed in m/s.
+@export_range(10.0, 80.0, 1.0) var train_speed: float = 38.0
+## Damage of being run down, as a share of Space Nomad's max health.
+@export_range(0.0, 1.0, 0.01) var train_damage_fraction: float = 0.3
+## Sideways knockback of the hit (m/s).
+@export_range(0.0, 30.0, 0.5) var train_knockback: float = 14.0
+## Half width of the danger strip along the track (metres).
+@export_range(0.5, 3.0, 0.05) var train_lane_half_width: float = 1.5
+@export_group("Coal Beds")
+## Spilled coal beds that burn until a steam jet puts them out.
+@export var coal_beds_enabled: bool = true
+@export_range(0.8, 4.0, 0.1) var coal_bed_radius: float = 1.9
+## How many of the four beds already burn when the fight starts (the rest catch fire in phase 2).
+@export_range(0, 4) var coal_beds_lit_at_start: int = 2
+## Burn damage per tick as a share of Space Nomad's max health, and seconds between ticks.
+@export_range(0.0, 0.5, 0.01) var coal_burn_damage_fraction: float = 0.04
+@export_range(0.1, 3.0, 0.05) var coal_burn_tick: float = 0.6
+## Seconds before falling embers relight a doused bed (phase 2 only).
+@export_range(1.0, 120.0, 1.0) var coal_bed_relight_time: float = 16.0
 @export_group("Laser Light Blade")
 @export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
@@ -206,6 +310,7 @@ var project_font: Font
 var arc_shader: Shader
 var boss: Node3D
 var shed: RefCounted
+var cinematics: Node3D
 var exit_locked: bool = true
 var is_exiting: bool = false
 var next_slash_time_msec: int = 0
@@ -253,6 +358,7 @@ func _ready() -> void:
 		if player.has_method("set_controls_enabled"):
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
 	_spawn_boss()
+	_setup_cinematics()
 	create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8).set_delay(0.6)
 	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE CONDUCTOR"))
 	entry_flash.color = Color(0.06, 0.02, 0.01, 1.0)
@@ -612,6 +718,18 @@ func _spawn_boss() -> void:
 	boss.connect("awakened", _on_boss_awakened)
 	boss.connect("enraged", _on_boss_enraged)
 	BossMusic.play()
+
+## Entrance cutscene, rupture phase and the arena's valves / hopper / live rails / coal beds (conductor_cinematics.gd).
+func _setup_cinematics() -> void:
+	if boss == null or player == null:
+		return
+	cinematics = Cinematics.new()
+	cinematics.name = "ConductorCinematics"
+	for v: String in Cinematics.TUNABLES:
+		cinematics.set(v, get(v))
+	add_child(cinematics)
+	cinematics.call("setup", self, {"hw": SHED_HALF_WIDTH, "z0": Z_MIN, "z1": Z_MAX, "eave": EAVE_H, "ridge": RIDGE_H, "boss_start": boss_start})
+	cinematics.call("start_intro")
 
 func _on_boss_hp_changed(hp: float, max_hp: float) -> void:
 	var f := clampf(hp / maxf(max_hp, 1.0), 0.0, 1.0)
