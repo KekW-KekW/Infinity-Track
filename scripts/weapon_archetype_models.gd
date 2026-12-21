@@ -1521,12 +1521,13 @@ static func _machine_gun(r: Node3D) -> void:
 	for i in 3:
 		box(r, Vector3(0.008, 0.04, 0.012), Vector3(-0.715 - float(i) * 0.016, 0.083, 0), poly())
 	tube(r, Vector3(-0.5, 0.062, 0), Vector3(-0.62, 0.062, 0), 0.006, dark()) # gas tube
-	# Drum magazine with a lit hub.
-	tube(r, Vector3(-0.1, -0.03, -0.03), Vector3(-0.1, -0.03, 0.03), 0.07, dark(), -1.0, 24)
-	tube(r, Vector3(-0.1, -0.03, -0.034), Vector3(-0.1, -0.03, 0.034), 0.03, steel(), -1.0, 16)
-	tor(r, 0.05, 0.004, Vector3(-0.1, -0.03, 0.031), neon(1), Vector3(0, 0, 1))
-	tor(r, 0.05, 0.004, Vector3(-0.1, -0.03, -0.031), neon(1), Vector3(0, 0, 1))
-	box(r, Vector3(0.05, 0.04, 0.036), Vector3(-0.1, 0.03, 0), dark())
+	# Long curved box magazine in a magazine well: ribbed body, lit witness strip, steel base plate.
+	box(r, Vector3(0.066, 0.034, 0.038), Vector3(-0.1, 0.03, 0), dark()) # magazine well
+	B(r, P([-0.072, 0.03, -0.128, 0.03, -0.136, -0.045, -0.166, -0.128, -0.114, -0.146, -0.088, -0.055]), 0.026, steel(), 0.005)
+	for i in 4:
+		box(r, Vector3(0.05, 0.005, 0.03), Vector3(-0.107 - float(i) * 0.0085, -0.012 - float(i) * 0.03, 0), dark(), Vector3(0, 0, 0.1 + float(i) * 0.07))
+	rib(r, P([-0.106, 0.0, -0.112, -0.05, -0.136, -0.125]), 0.005, 0.0136, neon(1))
+	B(r, P([-0.171, -0.126, -0.111, -0.148, -0.108, -0.158, -0.174, -0.136]), 0.032, dark(), 0.004) # base plate
 	_stock(r, 0.09, 0.08, 0.22, dark())
 	rib(r, P([0.12, 0.09, 0.28, 0.09]), 0.006, 0.0156, neon(2))
 	# Optic.

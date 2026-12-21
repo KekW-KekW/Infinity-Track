@@ -247,9 +247,10 @@ static func roll_tier(max_tier: int = -1) -> int:
 	return 0
 
 ## Rolls a rarity for `item` (type "armor" or "weapon") and writes "rarity" + "stats" into it. Returns the item.
-## max_tier caps the rolled rarity (-1 = no cap), see roll_tier().
-static func roll_item(item: Dictionary, max_tier: int = -1) -> Dictionary:
-	var tier := roll_tier(max_tier)
+## max_tier caps the rolled rarity (-1 = no cap), see roll_tier(). forced_tier >= 0 skips the roll and uses that rarity
+## (the Armory's full armor set gives every piece the same one).
+static func roll_item(item: Dictionary, max_tier: int = -1, forced_tier: int = -1) -> Dictionary:
+	var tier := clampi(forced_tier, 0, 4) if forced_tier >= 0 else roll_tier(max_tier)
 	item["rarity"] = tier
 	var stats := {}
 	if str(item.get("type", "")) == "armor":

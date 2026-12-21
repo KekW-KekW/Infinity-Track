@@ -38,6 +38,8 @@ class Surf:
 class Batch:
 	var surfs: Dictionary = {}
 	var prims: Dictionary = {}
+	## Optional frame every primitive is placed in (identity = the parent's own space).
+	var base := Transform3D.IDENTITY
 
 	func _prim(key: String) -> Surf:
 		if prims.has(key):
@@ -47,6 +49,13 @@ class Batch:
 			mesh = BoxMesh.new()
 		elif key == "quad":
 			mesh = QuadMesh.new()
+		elif key == "sph": # unit-diameter sphere, scaled per use
+			var sm := SphereMesh.new()
+			sm.radius = 0.5
+			sm.height = 1.0
+			sm.radial_segments = 18
+			sm.rings = 9
+			mesh = sm
 		elif key == "cyl" or key == "cyl8":
 			var cm := CylinderMesh.new()
 			cm.top_radius = 0.5
@@ -77,14 +86,19 @@ class Batch:
 			surfs[mat] = Surf.new()
 		var d: Surf = surfs[mat]
 		var p := _prim(key)
-		var base := d.v.size()
-		var nb := xf.basis.inverse().transposed()
+		var first := d.v.size()
+		var x := base * xf
+		var nb := x.basis.inverse().transposed()
 		for k in range(p.v.size()):
-			d.v.append(xf * p.v[k])
+			d.v.append(x * p.v[k])
 			d.n.append((nb * p.n[k]).normalized())
 			d.uv.append(p.uv[k])
 		for idx in p.i:
-			d.i.append(base + idx)
+			d.i.append(first + idx)
+
+	## Ellipsoid: centre and full size along each axis.
+	func s(mat: Material, pos: Vector3, size: Vector3, rot: Vector3 = Vector3.ZERO) -> void:
+		add(mat, "sph", Transform3D(Basis.from_euler(rot) * Basis.from_scale(size), pos))
 
 	## Box: centre, size, optional euler rotation.
 	func b(mat: Material, pos: Vector3, size: Vector3, rot: Vector3 = Vector3.ZERO) -> void:

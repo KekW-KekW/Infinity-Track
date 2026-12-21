@@ -11,9 +11,11 @@ extends Node3D
 const HealthHUDScript := preload("res://scripts/health_hud.gd")
 const VendingMenu := preload("res://scripts/vending_machine_menu.gd")
 const AmmoMenu := preload("res://scripts/ammo_crate_menu.gd")
+const ArmorMenu := preload("res://scripts/armor_wall_menu.gd") # armor wall: full set / refill screen
 const WeaponDrops := preload("res://scripts/weapon_drops.gd") # WeaponDrops.manager().build_model = the real weapon models
 const WeaponModels := preload("res://scripts/weapon_archetype_models.gd")
 const TechnoSurfaces := preload("res://scripts/techno_surfaces.gd")
+const Dressing := preload("res://scripts/armory_dressing.gd") # dressing pass: rack surrounds, sculpted armor, bench, reserve rack
 const STATUE_MODEL := "res://assets/hub/techno_statue.glb"
 const FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf" # same plain sign font as the Station Shop
 
@@ -124,6 +126,23 @@ const WALK_HALF := 1.2 # half width of the grated walkway
 @export var hanging_armor_enabled: bool = true
 @export var crates_enabled: bool = true
 @export var crate_color: Color = Color(0.27, 0.31, 0.17)
+@export_group("Armor Wall")
+## Press E at the BODY ARMOR // HELMETS wall: buy a full armor set or refill health + Stim-Packs (armor_wall_menu.gd).
+@export var armor_wall_menu_enabled: bool = true
+@export var armor_wall_interact_range: float = 1.7
+## Data Chips for the full set (helmet, necklace, body, gauntlet, boots; the whole set shares one rarity).
+@export var armor_set_cost: int = 300
+## Chances that the set is Rare / Epic / Legendary.
+@export var armor_set_rare_chance: float = 70.0
+@export var armor_set_epic_chance: float = 20.0
+@export var armor_set_legendary_chance: float = 10.0
+## Data Chips to refill health and every Stim-Pack.
+@export var armor_refill_cost: int = 50
+@export var armor_refill_overshield: bool = true
+@export var armor_wall_title: String = "BODY ARMOR"
+@export_group("Props")
+## Detail pass (armory_dressing.gd): framed racks, sculpted armor, optics case, caged reserve rack, gunsmith bench.
+@export var armory_dressing_enabled: bool = true
 
 var player: CharacterBody3D
 var font: Font
@@ -535,6 +554,8 @@ func _build_room() -> void:
 		_build_crates(root)
 	if ceiling_hooks_enabled:
 		_build_ceiling_hooks(root)
+	if armory_dressing_enabled:
+		Dressing.build(self, root)
 
 ## Steel deck plates either side of a grated walkway; under the grate a service trench with pipes and cyan light.
 func _build_floor(root: Node3D) -> void:
@@ -815,6 +836,9 @@ func _build_hanging_armor(root: Node3D) -> void:
 
 ## A plate carrier on a hanger: chest and belly plates, shoulder guards, collar, side straps, lit trim; greaves hang below.
 func _armor_set(parent: Node3D, pos: Vector3, trim: Color, variant: int) -> void:
+	if armory_dressing_enabled:
+		Dressing.armor_set(parent, pos, trim, variant)
+		return
 	var n := Node3D.new()
 	n.position = pos
 	n.rotation_degrees.y = -6.0 + variant * 3.0
@@ -851,6 +875,9 @@ func _armor_set(parent: Node3D, pos: Vector3, trim: Color, variant: int) -> void
 
 ## A combat helmet on the shelf: shell, brim, ear guards, lit visor.
 func _helmet(parent: Node3D, pos: Vector3, trim: Color, variant: int) -> void:
+	if armory_dressing_enabled:
+		Dressing.helmet(parent, pos, trim, variant)
+		return
 	var n := Node3D.new()
 	n.position = pos
 	n.rotation_degrees.y = -12.0 + variant * 7.0
@@ -1431,7 +1458,11 @@ func _process(delta: float) -> void:
 			best = wd
 			_prompt_target = "rack"
 			_prompt_rack_i = i
-	for t in [["vendor", vd, vendor_interact_range], ["ammo", cd, ammo_station_interact_range], ["grenade", gd, grenade_machine_interact_range]]:
+	# armor wall (right wall, 6.4 m wide round z 5.0): distance to the strip of floor in front of it
+	var ad := INF
+	if armor_wall_menu_enabled and hanging_armor_enabled:
+		ad = pp.distance_to(Vector2(HALF_W - 1.3, clampf(pp.y, 5.0 - 3.0, 5.0 + 3.0)))
+	for t in [["vendor", vd, vendor_interact_range], ["ammo", cd, ammo_station_interact_range], ["grenade", gd, grenade_machine_interact_range], ["armor", ad, armor_wall_interact_range]]:
 		if float(t[1]) <= float(t[2]) and float(t[1]) < best:
 			best = float(t[1])
 			_prompt_target = str(t[0])
@@ -1440,6 +1471,7 @@ func _process(delta: float) -> void:
 	match _prompt_target:
 		"ammo": prompt_label.text = "%s // PRESS E TO REFILL" % ammo_station_title
 		"grenade": prompt_label.text = "%s // PRESS E TO BUY" % grenade_machine_title
+		"armor": prompt_label.text = "%s // PRESS E FOR ARMOR SETS + REFILL" % armor_wall_title
 		"rack": prompt_label.text = "GUN RACK // PRESS E TO INSPECT"
 		_: prompt_label.text = ("%s // PRESS E TO BROWSE THE GUNS" if _next_unsold(-1, 1) >= 0 else "%s // GUNS SOLD OUT") % vendor_title
 	if exit_trigger != null and exit_trigger.overlaps_body(player):
@@ -1460,6 +1492,16 @@ func _open_shop() -> void:
 	if _prompt_target == "ammo":
 		_shop = AmmoMenu.new()
 		_shop.name = "AmmoStationMenu"
+	elif _prompt_target == "armor":
+		_shop = ArmorMenu.new()
+		_shop.name = "ArmorWallMenu"
+		_shop.set("set_cost", armor_set_cost)
+		_shop.set("rare_chance", armor_set_rare_chance)
+		_shop.set("epic_chance", armor_set_epic_chance)
+		_shop.set("legendary_chance", armor_set_legendary_chance)
+		_shop.set("refill_cost", armor_refill_cost)
+		_shop.set("refill_overshield", armor_refill_overshield)
+		_shop.set("title_text", armor_wall_title)
 	elif _prompt_target == "grenade":
 		_shop = VendingMenu.new()
 		_shop.name = "GrenadeVendingMenu"
