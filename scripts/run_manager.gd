@@ -18,6 +18,8 @@ const DoorCutscene := preload("res://scripts/door_cutscene.gd")
 const ItemPickup := preload("res://scripts/item_pickup.gd")
 const RUN_START_SCENE := "res://scenes/level_plane_1.tscn"
 const RouteMap := preload("res://scripts/route_map.gd")
+const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
+const DataChips := preload("res://scripts/data_chips.gd")
 
 ## Pool of car scenes the generator draws from. Add any registered car scene here.
 @export var car_pool: Array[String] = [
@@ -37,6 +39,7 @@ const RouteMap := preload("res://scripts/route_map.gd")
 	"res://scenes/conductor_car_1.tscn",
 	"res://scenes/knight_car_1.tscn",
 	"res://scenes/lost_city_car_1.tscn",
+	"res://scenes/you_boss_car_1.tscn",
 	"res://scenes/hivemind_car_1.tscn",
 	"res://scenes/cat_car_1.tscn",
 	"res://scenes/blocky_car_1.tscn",
@@ -71,7 +74,7 @@ signal run_won
 ## Boss car (Surge boss).
 @export var boss_car_scene: String = "res://scenes/reactor_car_1.tscn"
 ## Further boss cars (Lord of Snow, Conductor, Knight, Lost City). Boss slots draw from boss_car_scene + these, each at most once per loop.
-@export var extra_boss_scenes: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn"]
+@export var extra_boss_scenes: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/you_boss_car_1.tscn"]
 ## A boss car appears on every Nth car (3 = 3rd, 6th, ...). 0 = boss is just a normal pool car.
 ## Only used when use_car_car_car_boss_shop_pattern (Car Cycle) is off.
 @export var boss_car_interval: int = 3
@@ -134,14 +137,46 @@ const UNLIMITED_HP_POOL := 1.0e8
 ## Special (non-boss) enemies that also get the 25% bonus weapon roll on death; every *_boss.gd gets it too. (The Treasure
 ## Car Mimic is left out: beating it pays out as a chest, which already rolls the bonus.)
 @export var bonus_weapon_enemy_scripts: PackedStringArray = PackedStringArray(["forest_monster.gd"])
-const BOSS_CAR_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd"]
+const BOSS_CAR_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "you_boss.gd"]
 ## Every boss fight that drops a reward item (the Boss Cars plus the Island car's Pirate Captain).
-const REWARD_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd"]
+const REWARD_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd", "you_boss.gd"]
 
 ## Shown when a boss dies. Bosses = the *_boss.gd scripts: the characters with their own large named health bar.
 const BOSS_SLAIN_TEXT := "CONDUCTOR SLAIN"
 
 var boss_cars_cleared: int = 0
+
+@export_group("Post-Boss Specialization")
+## Dec 21: every Boss / Miniboss you beat offers a 4-way choice; the pick boosts damage of every weapon in that category.
+@export var post_boss_choice_enabled: bool = true
+## Damage bonus per pick (0.15 = +15%). Picks stack additively (3 picks of one category = +45%) and reset on a new run.
+@export var post_boss_damage_bonus: float = 0.15
+## Minibosses (script file names) that also offer the choice; every *_boss.gd boss does already.
+@export var post_boss_miniboss_scripts: PackedStringArray = PackedStringArray(["forest_monster.gd"])
+## Seconds after the kill before the popup opens (lets the death + reward drops play first).
+@export var post_boss_popup_delay: float = 1.6
+## Pause the game while the choice is open.
+@export var post_boss_popup_pauses: bool = true
+@export var post_boss_popup_font_size: int = 26
+## Category ids -> button titles / what each one covers (weapon_archetype_combat.gd category_of decides membership).
+const SPEC_CATEGORIES: Array[String] = ["light", "heavy", "ranged", "automatic"]
+const SPEC_TITLES := {"light": "LIGHT WEAPONS", "heavy": "HEAVY WEAPONS", "ranged": "RANGED WEAPONS", "automatic": "AUTOMATIC WEAPONS"}
+const SPEC_INFO := {
+	"light": "Tier 1 & 2 melee, Laser Light Blade",
+	"heavy": "Tier 3 & 4 melee, Chainsaw",
+	"ranged": "Bow, thrown, Whip, Staves & Scrolls",
+	"automatic": "Pistol, Machine Gun, Shotgun, Launcher, Sniper",
+}
+## Picks this run per category (reset by _reset_progression).
+var spec_stacks: Dictionary = {"light": 0, "heavy": 0, "ranged": 0, "automatic": 0}
+var _spec_pending: int = 0
+var _spec_layer: CanvasLayer
+var _spec_prev_mouse: int = Input.MOUSE_MODE_VISIBLE
+var _base_blade_cost: float = -1.0
+
+## Damage multiplier of the post-boss picks for a category (1.0 when none).
+func spec_damage_multiplier(category: String) -> float:
+	return 1.0 + post_boss_damage_bonus * float(int(spec_stacks.get(category, 0)))
 var enemy_stat_multiplier: float = 1.0
 var _notice_layer: CanvasLayer
 
@@ -197,6 +232,8 @@ func _process_scene_change() -> void:
 		return # Same scene already handled (several nodes entered the root this frame): never count a room twice.
 	_last_scene_id = scene.get_instance_id()
 	var path := scene.scene_file_path
+	if path != HUB_SCENE and path != RouteMap.SCENE:
+		_snapshot_previous_car_build()
 	var teleported := skip_cutscenes # the car read it in its _ready; consume it now
 	skip_cutscenes = false
 	if path == HUB_SCENE:
@@ -225,6 +262,19 @@ func _process_scene_change() -> void:
 			cars_entered += 1
 		if not teleported:
 			_play_door_cutscene(_pos == 0) # first car of the run = just left the tutorial
+
+## The player's build as the car before this one was cleared: taken the moment a car is entered, when the inventory still is
+## what the last car ended with. The You Boss Car (you_boss_car_1) arms its boss from it. Launched directly (no car before),
+## it holds the current build, or nothing yet, and the boss then reads the live inventory.
+var previous_car_build: Dictionary = {}
+func _snapshot_previous_car_build() -> void:
+	var st: Variant = Engine.get_meta(ItemRarity.INVENTORY_META_KEY) if Engine.has_meta(ItemRarity.INVENTORY_META_KEY) else {}
+	var inv: Dictionary = st if st is Dictionary else {}
+	previous_car_build = {
+		"equipped_weapon": (inv.get("equipped_weapon", {}) as Dictionary).duplicate(true) if inv.get("equipped_weapon", {}) is Dictionary else {},
+		"offhand": (inv.get("offhand", {}) as Dictionary).duplicate(true) if inv.get("offhand", {}) is Dictionary else {},
+		"character": CharacterRoster.get_selected_character().duplicate(true),
+	}
 
 ## Door-into-the-light transition shown on entering a car (scripts/door_cutscene.gd). Off by default (KekW, 2026-12-13).
 ## True = bring the door cutscene back after each car loads.
@@ -374,6 +424,7 @@ func start_new_run() -> void:
 	sequence = generate_sequence()
 	run_active = true
 	_start_age()
+	_apply_class_start()
 	_refresh_age_label()
 	_pos = -1
 	if debug_log:
@@ -639,8 +690,26 @@ func assign_item_age_bonus(item: Dictionary) -> void:
 		_: return
 	stats[ItemRarity.RARITY_MAX_AGE_KEY] = float(randi_range(mini(years_range.x, years_range.y), maxi(years_range.x, years_range.y)))
 
+## Dec 21: the selected class's Over Charge max, starting Data Chips and Small Weapons "+1" Laser Light Blade cut.
+func _apply_class_start() -> void:
+	var prof := CharacterRoster.get_selected_character()
+	if prof.is_empty():
+		return
+	PlayerOvercharge.overcharge_max = float(prof.get("overcharge", PlayerOvercharge.overcharge_max))
+	var chips := int(prof.get("starting_chips", 0))
+	if chips > 0:
+		DataChips.add(chips)
+	if _base_blade_cost < 0.0:
+		_base_blade_cost = PlayerOvercharge.blade_attack_stamina_cost
+	var spec: Dictionary = prof.get("specialization", {})
+	var cut := float(spec.get("stamina_reduction", 0.0)) if str(spec.get("id", "")) == "small" else 0.0
+	PlayerOvercharge.blade_attack_stamina_cost = maxf(_base_blade_cost - cut, 0.25)
+
 func _reset_progression() -> void:
 	boss_cars_cleared = 0
+	for k in spec_stacks.keys():
+		spec_stacks[k] = 0
+	_spec_pending = 0
 	_apply_progression()
 
 func _apply_progression() -> void:
@@ -664,6 +733,9 @@ func _on_node_added(node: Node) -> void:
 	if scr != null and BOSS_CAR_BOSS_SCRIPTS.has(scr.resource_path.get_file()) and node.has_signal("defeated") \
 			and not node.is_connected("defeated", _on_boss_car_cleared):
 		node.connect("defeated", _on_boss_car_cleared, CONNECT_ONE_SHOT)
+	if scr != null and (scr.resource_path.ends_with("_boss.gd") or post_boss_miniboss_scripts.has(scr.resource_path.get_file())) \
+			and node.has_signal("defeated") and not node.is_connected("defeated", _on_boss_defeated_spec):
+		node.connect("defeated", _on_boss_defeated_spec, CONNECT_ONE_SHOT)
 	if scr != null and scr.resource_path.ends_with("_boss.gd") and node.has_signal("defeated") \
 			and not node.is_connected("defeated", _show_boss_slain):
 		node.connect("defeated", _show_boss_slain, CONNECT_ONE_SHOT)
@@ -827,3 +899,74 @@ func _show_notice(text: String, col: Color) -> void:
 	tw.tween_interval(1.6)
 	tw.tween_property(l, "modulate:a", 0.0, 0.5)
 	tw.tween_callback(l.queue_free)
+
+# ---------------------------------------------------------------- post-boss specialization choice
+
+func _on_boss_defeated_spec(_boss: Node = null) -> void:
+	if not post_boss_choice_enabled or not run_active or PlayerHealth.is_dead:
+		return
+	_spec_pending += 1
+	if _spec_layer == null:
+		get_tree().create_timer(post_boss_popup_delay).timeout.connect(_open_spec_popup)
+
+func _open_spec_popup() -> void:
+	if _spec_layer != null or _spec_pending <= 0 or PlayerHealth.is_dead or not run_active:
+		_spec_pending = 0 if not run_active else _spec_pending
+		return
+	_spec_layer = CanvasLayer.new()
+	_spec_layer.layer = 60
+	_spec_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_spec_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.02, 0.72)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_spec_layer.add_child(dim)
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	box.add_theme_constant_override("separation", 14)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_spec_layer.add_child(box)
+	var font: Font = load("res://fonts/frosty_ui.tres") if ResourceLoader.exists("res://fonts/frosty_ui.tres") else null
+	var title := Label.new()
+	title.text = "CHOOSE A SPECIALIZATION  +%d%% DAMAGE" % int(round(post_boss_damage_bonus * 100.0))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", post_boss_popup_font_size + 8)
+	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	title.add_theme_color_override("font_outline_color", Color.BLACK)
+	title.add_theme_constant_override("outline_size", 8)
+	if font != null:
+		title.add_theme_font_override("font", font)
+	box.add_child(title)
+	for i in SPEC_CATEGORIES.size():
+		var cat := SPEC_CATEGORIES[i]
+		var b := Button.new()
+		b.text = "%d   %s   (now +%d%%)\n%s" % [i + 1, SPEC_TITLES[cat], int(round((spec_damage_multiplier(cat) - 1.0) * 100.0)), SPEC_INFO[cat]]
+		b.custom_minimum_size = Vector2(620.0, 74.0)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		b.add_theme_font_size_override("font_size", post_boss_popup_font_size)
+		if font != null:
+			b.add_theme_font_override("font", font)
+		b.pressed.connect(_pick_spec.bind(cat))
+		box.add_child(b)
+		if i == 0:
+			b.grab_focus.call_deferred() # keyboard / pad: arrows + Enter also work
+	_spec_prev_mouse = Input.mouse_mode
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if post_boss_popup_pauses:
+		get_tree().paused = true
+
+func _pick_spec(cat: String) -> void:
+	if _spec_layer == null:
+		return
+	spec_stacks[cat] = int(spec_stacks.get(cat, 0)) + 1
+	_spec_pending = maxi(_spec_pending - 1, 0)
+	_spec_layer.queue_free()
+	_spec_layer = null
+	if post_boss_popup_pauses:
+		get_tree().paused = false
+	Input.mouse_mode = _spec_prev_mouse as Input.MouseMode
+	_show_notice("%s +%d%%" % [SPEC_TITLES[cat], int(round((spec_damage_multiplier(cat) - 1.0) * 100.0))], Color(1.0, 0.85, 0.3))
+	if _spec_pending > 0:
+		get_tree().create_timer(0.3).timeout.connect(_open_spec_popup)

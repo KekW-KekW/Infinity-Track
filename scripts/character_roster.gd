@@ -16,6 +16,12 @@ const CHARACTERS: Array[Dictionary] = [
 		"id": "armored_astronaut",
 		"name": "Nomad",
 		"age": 20,
+		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
+		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
+		"hp": 100.0,
+		"overcharge": 100.0,
+		"starting_chips": 0,
+		"specialization": {"id": "small", "label": "SMALL WEAPONS +1", "desc": "Laser Light Blade, Cleaver, Tonfa, Nunchaku, Claws", "stamina_reduction": 1.0, "damage_mult": 1.75},
 		# Dec 20: class portrait (black background, shown as it is) + the matching 3D look (class_gear.gd builds the outfit)
 		"portrait_path": "res://assets/ui/class_portrait_space_nomad.jpg",
 		"portrait_plain": true,
@@ -38,6 +44,12 @@ const CHARACTERS: Array[Dictionary] = [
 		"id": "bow_class",
 		"name": "Arrow Head",
 		"age": 20,
+		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
+		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
+		"hp": 100.0,
+		"overcharge": 100.0,
+		"starting_chips": 0,
+		"specialization": {"id": "bow_thrown", "label": "BOW & THROWN +1", "desc": "Bow, Whip, Kusarigama, Harpoon, Boomerang, thrown weapons (not Caltrops)", "stamina_reduction": 1.0, "damage_mult": 1.75},
 		# Dec 20: class portrait (black background, shown as it is)
 		"portrait_path": "res://assets/ui/class_portrait_bow.jpg",
 		"portrait_plain": true,
@@ -62,6 +74,12 @@ const CHARACTERS: Array[Dictionary] = [
 		"id": "zweihander_class",
 		"name": "Train Runner",
 		"age": 20,
+		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
+		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
+		"hp": 100.0,
+		"overcharge": 100.0,
+		"starting_chips": 0,
+		"specialization": {"id": "heavy", "label": "HEAVY WEAPONS +1", "desc": "Tier 3 & 4 melee, Chainsaw", "stamina_reduction": 1.0, "damage_mult": 1.75},
 		# Dec 20: class portrait (black background, shown as it is)
 		"portrait_path": "res://assets/ui/class_portrait_zweihander.jpg",
 		"portrait_plain": true,
@@ -84,6 +102,12 @@ const CHARACTERS: Array[Dictionary] = [
 		"id": "wizard_class",
 		"name": "Merlin",
 		"age": 20,
+		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
+		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
+		"hp": 100.0,
+		"overcharge": 100.0,
+		"starting_chips": 0,
+		"specialization": {"id": "staves_scrolls", "label": "STAVES & SCROLLS +1", "desc": "All Staves and Scrolls", "stamina_reduction": 1.0, "damage_mult": 1.9},
 		# Dec 20: class portrait (black background, shown as it is)
 		"portrait_path": "res://assets/ui/class_portrait_mage.jpg",
 		"portrait_plain": true,
@@ -106,6 +130,11 @@ const CHARACTERS: Array[Dictionary] = [
 		"starting_items": [{"archetype": "cleaver", "rarity": 0, "element": ""}],
 	},
 ]
+
+## Dec 21: the selected class's starting Weapon Specialization ({} when none is selected).
+static func get_selected_specialization() -> Dictionary:
+	var sp: Variant = get_selected_character().get("specialization", {})
+	return sp if sp is Dictionary else {}
 
 static func get_characters() -> Array[Dictionary]:
 	return CHARACTERS

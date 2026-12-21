@@ -17,6 +17,7 @@ extends Node
 
 const StaffModels := preload("res://scripts/staff_models.gd")
 const CrosshairScript := preload("res://scripts/weapon_crosshair.gd")
+const CharacterRoster := preload("res://scripts/character_roster.gd")
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
 const ORBS_META_KEY := "infinity_train_spell_orbs"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
@@ -113,6 +114,9 @@ static var scroll_colors: Dictionary = {"fire": Color(1.0, 0.45, 0.1), "water": 
 @export_group("Staff Rarity")
 ## Spell damage multiplier of a Common, Uncommon, Rare, Epic and Legendary staff.
 @export var staff_rarity_damage: Array[float] = [1.0, 1.15, 1.3, 1.5, 1.75]
+@export_group("Class Specialization")
+## Dec 21: Wizard "Staves & Scrolls +1" (damage_mult in character_roster.gd, 1.9) applies from this staff rarity up (2 = Rare).
+@export var wizard_spec_min_rarity: int = 2
 @export_group("Staff Aiming")
 ## Show the crosshair whenever a staff is held.
 @export var staff_crosshair: bool = true
@@ -615,7 +619,21 @@ func _staff_rarity_mult() -> float:
 func _staff_power_mult() -> float:
 	var n := _usable_orbs().size()
 	var power := float(orb_count_power[clampi(n, 1, orb_count_power.size()) - 1]) if not orb_count_power.is_empty() else 1.0
-	return power * _staff_rarity_mult()
+	return power * _staff_rarity_mult() * _class_spec_mult() * _post_boss_mult()
+
+## Dec 21: Wizard class specialization multiplier (Rare+ staves). Spells cost no Over Charge, so only the damage part applies.
+func _class_spec_mult() -> float:
+	var sp := CharacterRoster.get_selected_specialization()
+	if str(sp.get("id", "")) != "staves_scrolls":
+		return 1.0
+	if int(_slot_item("equipped_weapon").get("rarity", 0)) < wizard_spec_min_rarity:
+		return 1.0
+	return float(sp.get("damage_mult", 1.0))
+
+## Dec 21: the run's post-boss Ranged Weapons picks (+15% each) also boost Staves & Scrolls.
+func _post_boss_mult() -> float:
+	var rm := get_node_or_null("/root/RunManager")
+	return float(rm.call("spec_damage_multiplier", "ranged")) if rm != null and rm.has_method("spec_damage_multiplier") else 1.0
 
 func _match_mult(scroll_id: String) -> float:
 	return matching_staff_multiplier if staff_power(_staff_element, scroll_id) >= 2 else sister_staff_multiplier

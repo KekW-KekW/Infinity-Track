@@ -84,6 +84,10 @@ const ICE := Color(0.65, 0.92, 1.0)
 @export var weapon_damage_multiplier: float = 1.0
 ## Multiplies every weapon's Over Charge cost.
 @export var weapon_stamina_multiplier: float = 1.0
+## Dec 21: class Weapon Specialization "+1": Over Charge points cut from every attack of the weapon (normal, finisher and charged
+## costs alike), never below stamina_cost_floor. Set per weapon by weapon_archetype_combat.gd; 0 = no cut.
+@export var stamina_reduction: float = 0.0
+@export var stamina_cost_floor: float = 0.25
 ## Cooldown multiplier while Over Charge is exhausted (heavy swings drag when the suit is empty).
 @export var exhausted_cooldown_penalty: float = 1.5
 ## Multiplies every explosion / zone radius.
@@ -234,7 +238,7 @@ func _build_table() -> void:
 		"moving_bonus": 1.25})
 	_add("cleaver", 1, 5, "Cleaver", "Heavy chopper", "Short reach", TIER_MEDIUM,
 		"Armor / stagger pressure", "Heavy close-range chopping blows", [CYAN, ORANGE],
-		{"hitbox": "arc", "reach": 1.6, "half_angle": 60.0, "cooldown": 0.65, "windup": 0.14, "damage": 1.9, "stamina": 6.0,
+		{"hitbox": "arc", "reach": 1.6, "half_angle": 60.0, "cooldown": 0.65, "windup": 0.14, "damage": 1.9, "stamina": 4.0, "finisher_stamina": 5.0, "charged_stamina": 10.0,
 		"tier_scale": 1.1, "stagger": 0.35})
 	_add("machete", 1, 6, "Machete", "Utility blade", "Short-medium reach", TIER_MEDIUM,
 		"Steady crowd / brush clearing", "Balanced, durable hacking swings", [ORANGE, Color(1.0, 0.75, 0.3)],
@@ -477,6 +481,9 @@ func windup_of(id: String) -> float:
 func stamina_of(id: String) -> float:
 	return float(_def(id).get("stamina", 4.0)) * weapon_stamina_multiplier
 
+func _cut(cost: float) -> float:
+	return cost if stamina_reduction <= 0.0 else maxf(cost - stamina_reduction, minf(cost, stamina_cost_floor))
+
 func damage_of(id: String) -> float:
 	return float(_def(id).get("damage", 1.0)) * weapon_damage_multiplier * _rscale(rarity_damage_scale, active_rarity)
 
@@ -619,8 +626,13 @@ func begin_attack(id: String, player: Node3D, facing: Vector3, clip_drains_basel
 	var cost := stamina_of(id)
 	if clip_drains_baseline:
 		cost = maxf(cost - PlayerOvercharge.blade_attack_stamina_cost, 0.0)
-	cost *= cost_mult
-	if finisher:
+	cost = _cut(cost * cost_mult) # class specialization: a flat cut, after the charged multiplier
+	# Optional per-weapon absolute costs: "finisher_stamina" (last combo hit) and "charged_stamina" (hold-attack move).
+	if finisher and cost_mult != 1.0 and d.has("charged_stamina"):
+		PlayerOvercharge.drain(_cut(float(d["charged_stamina"]) * weapon_stamina_multiplier))
+	elif finisher and cost_mult == 1.0 and d.has("finisher_stamina"):
+		PlayerOvercharge.drain(_cut(float(d["finisher_stamina"]) * weapon_stamina_multiplier))
+	elif finisher:
 		PlayerOvercharge.drain_finisher(cost) # combo finisher: +50% Over Charge
 	else:
 		PlayerOvercharge.drain(cost)

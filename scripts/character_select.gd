@@ -75,6 +75,11 @@ var _profile_placeholder: Label
 var _profile_content: VBoxContainer
 var _name_value: Label
 var _age_value: Label
+var _hp_value: Label
+var _oc_value: Label
+var _chips_value: Label
+var _spec_value: Label
+var _spec_desc: Label
 var _weapon_name_value: Label
 var _weapon_icon: TextureRect
 var _play_btn: Button
@@ -248,6 +253,8 @@ func _make_character_card(c: Dictionary) -> Button:
 		pm.set_shader_parameter("glow_a", pal.get("glow_a", Color.BLACK))
 		pm.set_shader_parameter("seam", pal.get("seam", Color.WHITE))
 		portrait.material = pm
+	if bool(c.get("portrait_plain", false)): # Dec 20 class portraits: black background art, shown as it is (no white key)
+		portrait.material = null
 	var tex := CharacterRoster.load_texture(str(c.get("portrait_path", "")))
 	if tex != null and c.has("portrait_region"):
 		var atlas := AtlasTexture.new()
@@ -343,6 +350,25 @@ func _build_profile_panel() -> PanelContainer:
 	_age_value.add_theme_color_override("font_color", TEXT_MAIN)
 	age_row.add_child(_age_value)
 	_profile_content.add_child(age_row)
+	# Dec 21: class stats (HP, Over Charge, starting Data Chips) and the starting Weapon Specialization "+1"
+	_hp_value = _add_stat_row("HEALTH (HP)")
+	_oc_value = _add_stat_row("OVER CHARGE")
+	_chips_value = _add_stat_row("STARTING DATA CHIPS")
+	_profile_content.add_child(_make_divider())
+	var spec_hdr := Label.new()
+	spec_hdr.text = "WEAPON SPECIALIZATION"
+	spec_hdr.add_theme_font_size_override("font_size", 17)
+	spec_hdr.add_theme_color_override("font_color", CYAN)
+	_profile_content.add_child(spec_hdr)
+	_spec_value = Label.new()
+	_spec_value.add_theme_font_size_override("font_size", 22)
+	_spec_value.add_theme_color_override("font_color", Color(1.0, 0.82, 0.97))
+	_profile_content.add_child(_spec_value)
+	_spec_desc = Label.new()
+	_spec_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_spec_desc.add_theme_font_size_override("font_size", 14)
+	_spec_desc.add_theme_color_override("font_color", TEXT_DIM)
+	_profile_content.add_child(_spec_desc)
 
 	_profile_content.add_child(_make_divider())
 
@@ -390,6 +416,22 @@ func _build_profile_panel() -> PanelContainer:
 	slot_row.add_child(_weapon_name_value)
 
 	return panel
+
+## One "LABEL ........ value" row in the profile panel; returns the value label.
+func _add_stat_row(label_text: String) -> Label:
+	var row := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", 17)
+	lbl.add_theme_color_override("font_color", CYAN)
+	row.add_child(lbl)
+	var val := Label.new()
+	val.add_theme_font_size_override("font_size", 22)
+	val.add_theme_color_override("font_color", TEXT_MAIN)
+	row.add_child(val)
+	_profile_content.add_child(row)
+	return val
 
 func _make_divider() -> ColorRect:
 	var d := ColorRect.new()
@@ -478,6 +520,12 @@ func _show_profile(c: Dictionary) -> void:
 	var weapon: Dictionary = c.get("starting_weapon", {})
 	_name_value.text = str(c.get("name", "???")).to_upper()
 	_age_value.text = str(c.get("age", "--"))
+	_hp_value.text = str(int(c.get("hp", 100)))
+	_oc_value.text = str(int(c.get("overcharge", 100)))
+	_chips_value.text = str(int(c.get("starting_chips", 0)))
+	var spec: Dictionary = c.get("specialization", {})
+	_spec_value.text = str(spec.get("label", "NONE"))
+	_spec_desc.text = str(spec.get("desc", ""))
 	_weapon_name_value.text = str(weapon.get("name", "NONE")).to_upper()
 	_weapon_icon.texture = CharacterRoster.load_texture(str(weapon.get("icon_path", "")))
 

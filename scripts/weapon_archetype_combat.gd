@@ -44,6 +44,69 @@ const FOCUS_WEAPONS := ["bow", "pistol", "machine_gun", "shotgun", "grenade_laun
 @export var shotgun_headshot_multiplier: float = 1.3
 ## Grenade launcher headshot: an extra impact hit of this much damage before the grenade does its normal thing.
 @export var launcher_headshot_impact_damage: float = 0.5
+
+## Dec 21: class Weapon Specialization "+1" and the post-boss category picks (RunManager.spec_stacks).
+## The class cuts Over Charge per attack (normal + charged) and multiplies damage of its weapons from spec_min_rarity up
+## (Rare); the thrown weapons of the Bow class count from spec_thrown_min_rarity (Uncommon, they never roll higher).
+## Numbers per class (reduction, damage_mult) sit in character_roster.gd "specialization".
+@export_group("Class Specialization")
+@export var spec_min_rarity: int = 2
+@export var spec_thrown_min_rarity: int = 1
+@export var spec_stamina_floor: float = 0.25
+const CharacterRoster := preload("res://scripts/character_roster.gd")
+const SPEC_SMALL := ["cleaver", "tonfa", "nunchaku", "claws"]
+const SPEC_BOW_THROWN := ["bow", "whip", "kusarigama", "harpoon", "boomerang", "throwing_knife", "shuriken", "kunai", "tomahawk", "javelin",
+	"pilum", "chakram", "bolas", "dart", "throwing_club"] # thrown non-grenades (no Caltrops)
+const SPEC_THROWN_ONLY := ["throwing_knife", "shuriken", "kunai", "tomahawk", "javelin", "pilum", "chakram", "bolas", "dart", "throwing_club"]
+const SPEC_HEAVY_EXTRA := ["chainsaw"]
+const CAT_LIGHT_EXTRA := ["katar"]
+const CAT_RANGED_EXTRA := ["frag_grenade", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "pipe_bomb", "dynamite", "caltrops"]
+const CAT_AUTOMATIC := ["pistol", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
+
+## Post-boss category of an archetype weapon: "light" (tier 1-2 melee), "heavy" (tier 3-4 melee + chainsaw),
+## "ranged" (bow, thrown, whip, kusarigama, harpoon, boomerang, explosives), "automatic" (guns) or "".
+static func category_of(id: String) -> String:
+	if CAT_AUTOMATIC.has(id):
+		return "automatic"
+	if SPEC_BOW_THROWN.has(id) or CAT_RANGED_EXTRA.has(id):
+		return "ranged"
+	if SPEC_HEAVY_EXTRA.has(id) or (COMBO_TIER.has(id) and int(COMBO_TIER[id]) >= 2):
+		return "heavy"
+	if COMBO_TIER.has(id) or CAT_LIGHT_EXTRA.has(id):
+		return "light"
+	return ""
+
+## Does the selected class's specialization cover weapon `id` (rarity `rarity`)? Returns the spec dictionary or {}.
+static func class_spec_for(id: String, _rarity: int) -> Dictionary:
+	var sp := CharacterRoster.get_selected_specialization()
+	var group := str(sp.get("id", ""))
+	var inside := false
+	match group:
+		"small":
+			inside = SPEC_SMALL.has(id)
+		"bow_thrown":
+			inside = SPEC_BOW_THROWN.has(id)
+		"heavy":
+			inside = category_of(id) == "heavy"
+	if not inside:
+		return {}
+	return sp
+
+## Damage multiplier of the class specialization for an archetype weapon (1.0 = none).
+func class_damage_mult(id: String, rarity: int) -> float:
+	var sp := class_spec_for(id, rarity)
+	if sp.is_empty():
+		return 1.0
+	var need := spec_thrown_min_rarity if (str(sp.get("id", "")) == "bow_thrown" and SPEC_THROWN_ONLY.has(id)) else spec_min_rarity
+	return float(sp.get("damage_mult", 1.0)) if rarity >= need else 1.0
+
+## Post-boss picks: the damage multiplier for the weapon's category.
+func run_damage_mult(id: String) -> float:
+	var rm := get_node_or_null("/root/RunManager")
+	var cat := category_of(id)
+	if rm == null or cat == "" or not rm.has_method("spec_damage_multiplier"):
+		return 1.0
+	return float(rm.call("spec_damage_multiplier", cat))
 ## Hold the attack button to keep firing auto weapons (machine gun).
 @export var auto_fire_on_hold: bool = true
 ## Whip lash clip (baked Animation on Space Nomad's rig). The first file that exists is used.
@@ -103,6 +166,7 @@ var _scope_rmb_prev: bool = false
 var _scope_stage_fov: float = -1.0
 # harpoon thrown last (its hit is resolved here, see on_projectile_hit)
 var _harpoon: Dictionary = {}
+var _base_damage_mult: float = -1.0
 
 ## The equipped weapon dictionary if it is an archetype item, else {}.
 static func equipped_archetype() -> Dictionary:
@@ -176,6 +240,14 @@ func _sync(eq: Dictionary) -> String:
 	var id := str(eq.get("archetype", ""))
 	mgr.set("active_rarity", clampi(int(eq.get("rarity", 0)), 0, 4))
 	mgr.set("active_element", str(eq.get("element", "")))
+	# Dec 21: class specialization (stamina cut + damage) and post-boss category picks
+	if _base_damage_mult < 0.0:
+		_base_damage_mult = float(mgr.get("weapon_damage_multiplier"))
+	var rar := int(eq.get("rarity", 0))
+	var sp := class_spec_for(id, rar)
+	mgr.set("weapon_damage_multiplier", _base_damage_mult * class_damage_mult(id, rar) * run_damage_mult(id))
+	mgr.set("stamina_reduction", float(sp.get("stamina_reduction", 0.0)))
+	mgr.set("stamina_cost_floor", spec_stamina_floor)
 	return id if bool(mgr.call("has_weapon", id)) else ""
 
 func _can_act(player: Node3D) -> bool:
