@@ -69,6 +69,18 @@ var _saw_t: float = 0.0
 var _saw_tick_t: float = 0.0
 var _saw_item: String = ""
 var _saw_engine: AudioStreamPlayer
+## Gunshot one-shots (sliced from the pistol compilation, sounds/gunshots/).
+const GUNSHOT_SOUNDS := {
+	"pistol": "res://sounds/gunshots/pistol.ogg",
+	"machine_gun": "res://sounds/gunshots/machine_gun.ogg",
+	"shotgun": "res://sounds/gunshots/shotgun.ogg",
+	"grenade_launcher": "res://sounds/gunshots/grenade_launcher.ogg",
+	"sniper_rifle": "res://sounds/gunshots/sniper_rifle.ogg",
+}
+@export var gunshot_volume_db: float = 0.0
+## Extra level for the machine gun only (-3.1 dB = 30% quieter).
+@export var machine_gun_volume_db: float = -3.1
+var _gunshot_cache: Dictionary = {}
 # crosshair for aimed weapons (bow, guns)
 var _crosshair: Control
 var _arc: MultiMeshInstance3D
@@ -86,6 +98,9 @@ var _reload_key_was: bool = false
 var _scope_k: float = 0.0
 var _scope_base_fov: float = -1.0
 var _scope_base_sens: float = -1.0
+var _scope_stage: int = 0 # sniper toggle: 0 hip, 1 first zoom, 2 second zoom
+var _scope_rmb_prev: bool = false
+var _scope_stage_fov: float = -1.0
 # harpoon thrown last (its hit is resolved here, see on_projectile_hit)
 var _harpoon: Dictionary = {}
 
@@ -189,6 +204,8 @@ func try_attack() -> bool:
 		return false
 	if id == "chainsaw":
 		return _saw_press(eq)
+	if COMBO_TIER.has(id): # Dec 20: tier 1-4 melee combo (hit windows, buffer, finisher)
+		return _combo_press(eq, id, now)
 	if now < _next_msec:
 		return false
 	var gun := WeaponDrops.gun_of(eq)
@@ -297,6 +314,7 @@ func _attack(id: String, extra: Dictionary) -> bool:
 func _process(delta: float) -> void:
 	if car == null:
 		return
+	_step_combo(delta)
 	if _charge_id != "":
 		_step_charge()
 	if _saw != 0:
@@ -371,12 +389,28 @@ func _resolve(id: String, swing: int, extra: Dictionary = {}) -> void:
 		if base_spread != null and _focusing(): # focus: tighter spread for this shot only
 			mgr.call("set_archetype_value", id, "spread", float(base_spread) * focus_spread_scale)
 		mgr.call("fire", id, car, player, muzzle, dir)
+		_play_gunshot(id)
 		if base_spread != null:
 			mgr.call("set_archetype_value", id, "spread", base_spread)
 		mgr.set("next_projectile_overrides", {})
 		mgr.set("next_launcher_payload", {})
 		if id in BULLET_GUNS:
 			_kick(id)
+
+func _play_gunshot(id: String) -> void:
+	if not GUNSHOT_SOUNDS.has(id):
+		return
+	if not _gunshot_cache.has(id):
+		_gunshot_cache[id] = load(str(GUNSHOT_SOUNDS[id]))
+	var stream := _gunshot_cache[id] as AudioStream
+	if stream == null:
+		return
+	var sp := AudioStreamPlayer.new()
+	sp.stream = stream
+	sp.volume_db = gunshot_volume_db + (machine_gun_volume_db if id == "machine_gun" else 0.0)
+	sp.finished.connect(sp.queue_free)
+	add_child(sp)
+	sp.play()
 
 # ---------------------------------------------------------------- whip / kusarigama charge
 
@@ -705,16 +739,42 @@ func _step_scope(delta: float) -> void:
 	if player == null or cam == null:
 		return
 	var click_scheme := Engine.has_meta("infinity_train_control_scheme") and str(Engine.get_meta("infinity_train_control_scheme")) == "click"
-	var want := not click_scheme and str(equipped_archetype().get("archetype", "")) in FOCUS_WEAPONS \
-		and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _can_act(player)
-	var sniper := str(equipped_archetype().get("archetype", "")) == "sniper_rifle"
+	var wid := str(equipped_archetype().get("archetype", ""))
+	var sniper := wid == "sniper_rifle"
+	var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	var can := not click_scheme and wid in FOCUS_WEAPONS and _can_act(player)
+	var want: bool
+	if sniper:
+		# Right click toggles: hip -> zoom 1 -> zoom 2 -> hip.
+		if not can:
+			_scope_stage = 0
+		elif rmb and not _scope_rmb_prev:
+			_scope_stage = (_scope_stage + 1) % 3
+		want = _scope_stage > 0
+	else:
+		_scope_stage = 0
+		want = can and rmb
+	_scope_rmb_prev = rmb
 	if want and _scope_k <= 0.0:
 		_scope_base_fov = cam.fov
 		_scope_base_sens = float(player.get("mouse_sensitivity")) if player.get("mouse_sensitivity") != null else -1.0
+		_scope_stage_fov = _scope_base_fov
 	if _scope_k <= 0.0 and not want:
 		return
 	_scope_k = move_toward(_scope_k, 1.0 if want else 0.0, delta * float(specials.get("sniper_zoom_speed")) * 0.25)
-	var fov := lerpf(_scope_base_fov, float(specials.get("sniper_zoom_fov")) if sniper else _scope_base_fov * focus_fov_scale, ease(_scope_k, -1.8))
+	var fov: float
+	if sniper:
+		var target := float(specials.get("sniper_zoom_fov"))
+		if _scope_stage == 1:
+			target /= maxf(float(specials.get("sniper_zoom_step1_mult")), 0.01)
+		elif _scope_stage == 2:
+			target /= maxf(float(specials.get("sniper_zoom_step2_mult")), 0.01)
+		_scope_stage_fov = lerpf(_scope_stage_fov, target if want else _scope_base_fov, 1.0 - exp(-float(specials.get("sniper_zoom_speed")) * delta))
+		fov = lerpf(_scope_base_fov, _scope_stage_fov, ease(_scope_k, -1.8)) if not want else _scope_stage_fov
+		if not want:
+			fov = lerpf(_scope_base_fov, _scope_stage_fov, ease(_scope_k, -1.8))
+	else:
+		fov = lerpf(_scope_base_fov, _scope_base_fov * focus_fov_scale, ease(_scope_k, -1.8))
 	cam.fov = fov
 	if _scope_base_sens > 0.0:
 		player.set("mouse_sensitivity", _scope_base_sens * (fov / _scope_base_fov if bool(specials.get("sniper_scaled_sensitivity")) else 1.0))
@@ -1052,6 +1112,7 @@ func _on_weapon_hit(id: String, target: Node3D, damage: float, info: Dictionary)
 	car.set("hit_tween", nt)
 
 func _exit_tree() -> void:
+	_scope_stage = 0
 	if _scope_k > 0.0: # leave the camera as we found it
 		var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 		if cam != null and _scope_base_fov > 0.0:
@@ -1060,3 +1121,465 @@ func _exit_tree() -> void:
 		if p != null and _scope_base_sens > 0.0:
 			p.set("mouse_sensitivity", _scope_base_sens)
 	_saw_engine_stop()
+
+# ---------------------------------------------------------------- Dec 20 melee combo system (tiers 1-4)
+## The 19 melee weapons of tiers 1-4 swing as a 3-hit combo (hit 3 = finisher) with clip-driven hit windows. Every number below is
+## adjustable. Other melee weapons (katar, whip, kusarigama, chainsaw) and the Laser Light Blade keep their old behaviour.
+@export_group("Melee Combo Timing")
+## Per tier (index 0 = tier 1 .. 3 = tier 4), seconds at Common speed (higher rarity / Over Charge exhaustion scale them).
+@export var tier_total: PackedFloat32Array = PackedFloat32Array([0.65, 0.80, 1.15, 1.80])
+@export var tier_strike_start: PackedFloat32Array = PackedFloat32Array([0.10, 0.16, 0.30, 0.55])
+@export var tier_strike_end: PackedFloat32Array = PackedFloat32Array([0.28, 0.38, 0.55, 0.80])
+## From this point of a swing a dodge roll may cancel the recovery (the roll itself is untouched).
+@export var tier_roll_cancel: PackedFloat32Array = PackedFloat32Array([0.45, 0.55, 0.80, 1.25])
+## Total length of the finisher swing (its recovery included).
+@export var tier_finisher_recovery: PackedFloat32Array = PackedFloat32Array([0.85, 1.00, 1.40, 2.10])
+## The chain restarts at hit 1 after this long without a swing.
+@export var chain_reset_idle: float = 0.5
+## A click during the recovery of a swing starts the next hit as soon as it ends.
+@export var combo_buffer: bool = true
+@export var finisher_damage_mult: float = 1.25
+## Where the clip should end, as a share of the recovery after the strike window (0 = at strike end, 1 = at swing end).
+@export_range(0.0, 1.0, 0.05) var clip_end_in_recovery: float = 0.35
+@export_group("Melee Combo Feel")
+@export var hit_stop_enabled: bool = true
+@export var hit_stop_time_scale: float = 0.05
+@export var shake_enabled: bool = true
+## Tier 4 (weight 5): dust + spark ring where the hit lands.
+@export var tier4_impact_ring: bool = true
+@export var impact_ring_radius: float = 1.7
+@export var impact_spark_count: int = 22
+@export var impact_dust_count: int = 14
+@export var impact_dust_color: Color = Color(0.62, 0.55, 0.48, 0.8)
+@export var puff_ring_radius: float = 1.0
+## Lance finisher: pushes the player this far forward along the lane, over this long.
+@export var lance_finisher_lunge_m: float = 1.5
+@export var lance_finisher_lunge_time: float = 0.22
+@export_group("Melee Combo Trail")
+## Trail follows the weapon's real tip (the far end of its held model) instead of a fixed arc.
+@export var tip_trail_enabled: bool = true
+@export var tip_trail_fade_time: float = 0.22
+@export var tip_trail_body_fraction: float = 0.45 # the ribbon's inner edge sits this far up the weapon model
+@export var tip_trail_alpha: float = 0.85
+
+const COMBO_TIER := {
+	"cleaver": 0, "tonfa": 0, "nunchaku": 0, "claws": 0,
+	"katana": 1, "rapier": 1, "scimitar": 1, "machete": 1, "club": 1,
+	"zweihander": 2, "fire_axe": 2, "scythe": 2, "trident": 2, "glaive": 2, "morning_star": 2,
+	"greatsword": 3, "battleaxe": 3, "lance": 3, "sledgehammer": 3,
+}
+## Hit chains. Per hit: "clip" = candidate clip names, first one found wins (Space Nomad's own clips, animations/item_anims,
+## then animations/mixamo_baked: drop a baked Mixamo clip there with the first name and it is picked up automatically);
+## "speed" clip playback x; "lunge" velocity lunge (-1 = the weapon's own); "ov" hitbox override for this hit (see resolve_melee);
+## "window" strike window length override (s); "rehit" = hit again at this share of the window; "trail" trail length x;
+## "fx" finisher impact effect ("burst" element-coloured sparks, "puff" small shock puff, "ring" shock ring); "push" metres of forward push.
+const CHAINS := {
+	"cleaver": [{"clip": ["chop"]}, {"clip": ["sword_inward_slash"]}, {"clip": ["chop"]}],
+	"tonfa": [{"clip": ["punch_cross"]}, {"clip": ["punch_cross"]}, {"clip": ["tonfa_spin", "melee_hook"]}],
+	"nunchaku": [{"clip": ["melee_horizontal"]}, {"clip": ["melee_horizontal"]}, {"clip": ["nunchaku_whirl", "melee_hook"]}],
+	"claws": [{"clip": ["claw_scratch"], "speed": 1.15}, {"clip": ["claw_scratch"], "speed": 1.15}, {"clip": ["claw_cross", "claw_scratch"], "speed": 1.15}],
+	"katana": [{"clip": ["sword_inward_slash"]}, {"clip": ["sword_outward_slash"]}, {"clip": ["katana_draw_cut", "one_hand_sword_combo"], "trail": 1.6}],
+	"rapier": [{"clip": ["rapier_lunge", "sword_dash"]}, {"clip": ["sword_outward_slash"], "lunge": 0.0, "ov": {"hitbox": "arc", "reach": 2.2, "half_angle": 45.0}},
+		{"clip": ["rapier_lunge", "sword_dash"]}],
+	"scimitar": [{"clip": ["sword_outward_slash"]}, {"clip": ["sword_inward_slash"]},
+		{"clip": ["scimitar_spin", "melee_hook"], "ov": {"half_angle": 180.0}, "trail": 1.5}],
+	"machete": [{"clip": ["chop"]}, {"clip": ["melee_downward"]}, {"clip": ["sword_inward_slash"]}],
+	"club": [{"clip": ["melee_horizontal"], "speed": 0.9}, {"clip": ["melee_horizontal"], "speed": 0.9}, {"clip": ["melee_downward"]}],
+	"zweihander": [{"clip": ["two_hand_stab", "sword_dash"], "lunge": 2.2}, {"clip": ["two_hand_stab", "sword_dash"], "lunge": 2.2},
+		{"clip": ["great_sword_slash"], "ov": {"hitbox": "arc", "reach": 3.4, "half_angle": 90.0}}],
+	"fire_axe": [{"clip": ["melee_downward"]}, {"clip": ["great_sword_slash"]}, {"clip": ["melee_downward"], "fx": "burst"}],
+	"scythe": [{"clip": ["reaper_sweep", "melee_hook"]}, {"clip": ["reaper_sweep", "melee_hook"]},
+		{"clip": ["scythe_spin", "great_sword_slash"], "ov": {"half_angle": 180.0}, "window": 0.15}],
+	"trident": [{"clip": ["spear_thrust", "sword_dash"]}, {"clip": ["spear_thrust", "sword_dash"]},
+		{"clip": ["spear_double_thrust", "sword_dash"], "rehit": 0.5}],
+	"glaive": [{"clip": ["spear_thrust", "sword_dash"], "ov": {"hitbox": "thrust"}},
+		{"clip": ["great_sword_slash"], "ov": {"hitbox": "arc", "reach": 3.2}},
+		{"clip": ["glaive_spin", "melee_hook"], "ov": {"hitbox": "arc", "reach": 3.0, "half_angle": 180.0}}],
+	"morning_star": [{"clip": ["great_sword_slash"]}, {"clip": ["melee_horizontal"]}, {"clip": ["melee_downward"], "fx": "puff"}],
+	"greatsword": [{"clip": ["great_sword_slash"]}, {"clip": ["great_sword_reverse", "melee_horizontal"]},
+		{"clip": ["great_sword_jump_attack"], "ov": {"hitbox": "overhead", "reach": 2.4, "core_radius": 1.1, "shock_radius": 2.6, "shock_damage": 1.8}, "fx": "ring"}],
+	"battleaxe": [{"clip": ["melee_downward"]}, {"clip": ["melee_horizontal"]}, {"clip": ["whirlwind", "melee_hook"], "ov": {"half_angle": 180.0}}],
+	"lance": [{"clip": ["charge_thrust", "sword_dash"]}, {"clip": ["charge_thrust", "sword_dash"]}, {"clip": ["charge_thrust", "sword_dash"], "push": 1.5}],
+	"sledgehammer": [{"clip": ["melee_downward"]}, {"clip": ["melee_downward"]}, {"clip": ["two_hand_slam", "great_sword_jump_attack"], "fx": "ring"}],
+}
+
+var _sw: Dictionary = {} # the swing in progress
+var _chain_id: String = ""
+var _chain_i: int = 0
+var _chain_end_msec: int = 0
+var _combo_side: float = 1.0
+var _buffered: bool = false
+var _push_left: float = 0.0
+var _push_dir: Vector3 = Vector3.ZERO
+var _push_rate: float = 0.0
+var _shake_cam: Camera3D
+var _shake_base: Vector2 = Vector2.ZERO
+var _shake_t: float = 0.0
+var _shake_total: float = 0.1
+var _shake_amp: float = 0.0
+var _hitstop_saved: float = -1.0
+var _trail_mi: MeshInstance3D
+var _trail_im: ImmediateMesh
+var _trail_pts: Array = []
+var _trail_aabb: Dictionary = {}
+
+## A click on a tier 1-4 melee weapon: start the next hit, or buffer it while the current swing recovers.
+func _combo_press(eq: Dictionary, id: String, now: int) -> bool:
+	if not _sw.is_empty() or now < _next_msec:
+		if combo_buffer and (_sw.is_empty() or now >= int(_sw["t0"]) + int(_sw["s1"])):
+			_buffered = true
+		return false
+	_buffered = false
+	return _attack_combo(id, eq)
+
+func _combo_clip(cands: Array) -> StringName:
+	var ap := _player().get("anim_player") as AnimationPlayer
+	if ap == null:
+		return &""
+	for c in cands:
+		if ap.has_animation(StringName(str(c))):
+			return StringName(str(c))
+		var n := _clip(str(c), PackedStringArray(["res://animations/mixamo_baked/%s.res" % str(c), "res://animations/item_anims/%s.res" % str(c)]))
+		if n != &"":
+			return n
+	return &""
+
+func _attack_combo(id: String, eq: Dictionary) -> bool:
+	var player := _player()
+	var now := Time.get_ticks_msec()
+	var tier: int = COMBO_TIER[id]
+	var chain: Array = CHAINS[id]
+	if _chain_id != id or now - _chain_end_msec > int(chain_reset_idle * 1000.0):
+		_chain_id = id
+		_chain_i = 0
+	var idx := _chain_i
+	var step: Dictionary = chain[idx]
+	var fin := idx == chain.size() - 1
+	_chain_i = 0 if fin else idx + 1
+	player.call("face_camera_forward")
+	var facing: Vector3 = player.call("get_facing_direction")
+	var el := get_node_or_null("/root/Elements")
+	var cd_mult: float = el.call("attack_cooldown_mult") if el != null else 1.0
+	var sc: float = float(mgr.call("cooldown_of", id)) / maxf(float(mgr.call("get_archetype", id).get("cooldown", 0.65)), 0.01) * cd_mult
+	var total := (tier_finisher_recovery[tier] if fin else tier_total[tier]) * sc
+	var s0 := tier_strike_start[tier] * sc
+	var s1 := s0 + (float(step["window"]) * sc if step.has("window") else (tier_strike_end[tier] - tier_strike_start[tier]) * sc)
+	var rc := tier_roll_cancel[tier] * sc
+	if fin:
+		rc = maxf(rc, s1 + 0.05)
+	var t: Dictionary = mgr.call("begin_attack", id, player, facing, false, fin, float(step.get("lunge", -1.0)))
+	_next_msec = now + int(total * 1000.0)
+	# animation: mirror left/right each hit, fit the clip so it ends shortly after the strike window
+	_combo_side = -_combo_side
+	player.set("slash_direction", _combo_side)
+	var clip := _combo_clip(step["clip"])
+	if clip != &"":
+		var ap := player.get("anim_player") as AnimationPlayer
+		var target_len := maxf(s1 + (total - s1) * clip_end_in_recovery, 0.2)
+		player.call("play_action_clip", clip, clampf(ap.get_animation(clip).length / target_len, 0.5, 3.5) * float(step.get("speed", 1.0)))
+	else:
+		var anims: PackedStringArray = car.get("blade_anim_names") if car.get("blade_anim_names") != null else fallback_anim_names
+		player.call("play_action_clip", StringName(anims[idx % anims.size()]), float(t["anim_speed"]))
+	BladeSfx.play_slash(car)
+	var ov: Dictionary = (step["ov"] as Dictionary).duplicate() if step.has("ov") else {}
+	_sw = {"id": id, "idx": idx, "t0": now, "s0": int(s0 * 1000.0), "s1": int(s1 * 1000.0), "rc": int(rc * 1000.0), "end": int(total * 1000.0),
+		"ov": ov, "fin": fin, "hits": [], "stopped": false, "rehit": float(step.get("rehit", -1.0)), "rehit_done": false,
+		"fx": str(step.get("fx", "")), "tier": tier, "ring": false, "trail": float(step.get("trail", 1.0)), "closed": false}
+	if step.has("push") and fin:
+		_push_dir = facing
+		_push_left = lance_finisher_lunge_m
+		_push_rate = _push_left / maxf(lance_finisher_lunge_time, 0.05)
+	_trail_start(id, facing, tier, idx, ov)
+	return true
+
+func _step_combo(delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	var player := _player()
+	if not _sw.is_empty() and player != null:
+		var t0: int = _sw["t0"]
+		var rel := now - t0
+		if str(equipped_archetype().get("archetype", "")) != str(_sw["id"]):
+			_sw = {}
+			_chain_end_msec = now
+		else:
+			if rel >= int(_sw["rc"]) and rel < int(_sw["end"]):
+				_roll_cancel_check(player, now)
+			if not _sw.is_empty():
+				if rel >= int(_sw["s0"]) and rel <= int(_sw["s1"]):
+					_strike_tick(player)
+				elif rel > int(_sw["s1"]) and not bool(_sw["closed"]):
+					_close_swing(player)
+				if float(_sw["rehit"]) >= 0.0 and not bool(_sw["rehit_done"]):
+					var at := int(_sw["s0"]) + int(float(int(_sw["s1"]) - int(_sw["s0"])) * float(_sw["rehit"]))
+					if rel >= at:
+						_sw["rehit_done"] = true
+						_sw["hits"] = []
+				if rel >= int(_sw["end"]):
+					_chain_end_msec = t0 + int(_sw["end"])
+					_sw = {}
+	if _push_left > 0.0 and player is CharacterBody3D:
+		var stp := minf(_push_rate * delta, _push_left)
+		(player as CharacterBody3D).move_and_collide(_push_dir * stp)
+		_push_left -= stp
+	_step_shake(delta)
+	_trail_step(delta)
+	if _buffered and _sw.is_empty() and now >= _next_msec:
+		_buffered = false
+		var eq := equipped_archetype()
+		var id := _sync(eq)
+		if COMBO_TIER.has(id) and _can_act(player):
+			_attack_combo(id, eq)
+
+## Roll-cancel: once the swing passes its roll_cancel point, a pending or pressed roll may cut the recovery short.
+## Only the "busy" lock is lifted; the roll's own movement, cost and timing are player.gd's and untouched.
+func _roll_cancel_check(player: Node3D, now: int) -> void:
+	if int(player.get("action_clip_until_msec")) <= now or bool(player.get("is_rolling")):
+		return
+	var pressed := int(player.get("_roll_buffer_until_msec")) > now
+	if not pressed:
+		var rk: Variant = player.get("roll_key")
+		pressed = rk != null and Input.is_physical_key_pressed(int(rk))
+	if pressed:
+		player.set("action_clip_until_msec", now)
+		_chain_end_msec = now
+		_next_msec = now
+		_sw = {}
+		_buffered = false
+
+func _strike_tick(player: Node3D) -> void:
+	var id: String = _sw["id"]
+	var fin: bool = _sw["fin"]
+	var facing: Vector3 = player.call("get_facing_direction")
+	var origin := player.global_position + Vector3(0.0, 1.0, 0.0)
+	var ov: Dictionary = (_sw["ov"] as Dictionary).duplicate()
+	ov["skip"] = _sw["hits"]
+	ov["no_ring"] = true
+	if fin:
+		ov["dmg_mult"] = finisher_damage_mult
+		ov["weight_bonus"] = float(mgr.weight_system.get("finisher_weight_steps"))
+	var d: Dictionary = mgr.call("get_archetype", id)
+	var eff_mode := str(ov.get("hitbox", d.get("hitbox", "arc")))
+	if eff_mode == "overhead" and not bool(_sw["ring"]):
+		_sw["ring"] = true
+		var reach := float(ov.get("reach", d.get("reach", 1.9))) * float(mgr.get("weapon_reach_multiplier"))
+		var rpos := origin + facing * reach - Vector3(0.0, origin.y - (player.global_position.y + 0.03), 0.0)
+		Fx.fx_shock_ring(car as Node3D, rpos, float(ov.get("shock_radius", d.get("shock_radius", 2.6))) * float(mgr.get("weapon_reach_multiplier")), mgr.call("trail_color", id))
+	var res: Dictionary = mgr.call("resolve_melee", id, car, player, origin, facing, int(_sw["idx"]), ov)
+	var hits: Array = res.get("hits", [])
+	if hits.is_empty():
+		return
+	(_sw["hits"] as Array).append_array(hits)
+	if id == "battleaxe":
+		var eq := equipped_archetype()
+		if str(eq.get("status", "")) == "bleed":
+			var r := int(eq.get("rarity", 3))
+			var amount := float(specials.get("battleaxe_bleed_per_hit")) + float(specials.get("bleed_buildup_per_rarity")) * float(maxi(r - int(specials.get("battleaxe_base_rarity")), 0))
+			for t in hits:
+				specials.call("add_bleed", t, amount, specials.call("bleed_burst", r))
+	var ws: Node = mgr.weight_system
+	for t in hits:
+		if is_instance_valid(t) and t.get("alive") != false:
+			var sg := float(ws.call("stagger_seconds", id, t, fin))
+			if sg > 0.0:
+				mgr.call("apply_hold", t, 0.0, sg)
+	if bool(_sw["stopped"]):
+		return
+	_sw["stopped"] = true
+	var first := hits[0] as Node3D
+	var hp: Vector3 = first.call("get_hit_center") if first != null and first.has_method("get_hit_center") else origin + facing * 1.5
+	if hit_stop_enabled:
+		_hit_stop(float(ws.call("hit_stop_seconds", id, fin)))
+	if shake_enabled:
+		_start_shake(float(ws.call("shake_amplitude", id, fin)), float(ws.call("shake_seconds", id, fin)))
+	var ground := Vector3(hp.x, player.global_position.y + 0.03, hp.z)
+	if int(_sw["tier"]) == 3 and tier4_impact_ring:
+		_impact_burst(ground, mgr.call("trail_color", id), impact_ring_radius, true)
+	match str(_sw["fx"]):
+		"burst":
+			_impact_burst(hp, mgr.call("trail_color", id), 0.0, false)
+		"puff":
+			_impact_burst(ground, impact_dust_color, puff_ring_radius, true)
+
+func _close_swing(player: Node3D) -> void:
+	_sw["closed"] = true
+	if not (_sw["hits"] as Array).is_empty():
+		return
+	var id: String = _sw["id"]
+	var facing: Vector3 = player.call("get_facing_direction")
+	var origin := player.global_position + Vector3(0.0, 1.0, 0.0)
+	if BladeWall.try_bounce(car, player, origin, facing, minf(float(mgr.call("reach_of", id)), 3.0)):
+		_next_msec = maxi(_next_msec, Time.get_ticks_msec() + int(BladeWall.bounce_lockout * 1000.0))
+
+# ---- hit-stop / shake / impact effects
+
+func _hit_stop(seconds: float) -> void:
+	if seconds <= 0.0 or _hitstop_saved >= 0.0:
+		return
+	_hitstop_saved = Engine.time_scale
+	Engine.time_scale = hit_stop_time_scale
+	get_tree().create_timer(seconds, true, false, true).timeout.connect(_end_hit_stop)
+
+func _end_hit_stop() -> void:
+	if _hitstop_saved >= 0.0:
+		Engine.time_scale = _hitstop_saved
+		_hitstop_saved = -1.0
+
+func _start_shake(amp: float, seconds: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or amp <= 0.0:
+		return
+	if _shake_cam != cam or _shake_t <= 0.0:
+		_end_shake()
+		_shake_cam = cam
+		_shake_base = Vector2(cam.h_offset, cam.v_offset)
+	_shake_amp = amp
+	_shake_total = maxf(seconds, 0.05)
+	_shake_t = _shake_total
+
+func _step_shake(delta: float) -> void:
+	if _shake_t <= 0.0:
+		return
+	if _shake_cam == null or not is_instance_valid(_shake_cam):
+		_shake_t = 0.0
+		return
+	_shake_t -= delta / maxf(Engine.time_scale, 0.2) # unscaled enough that hit-stop does not freeze the shake
+	if _shake_t <= 0.0:
+		_end_shake()
+		return
+	var a := _shake_amp * (_shake_t / _shake_total)
+	_shake_cam.h_offset = _shake_base.x + randf_range(-a, a)
+	_shake_cam.v_offset = _shake_base.y + randf_range(-a, a)
+
+func _end_shake() -> void:
+	if _shake_cam != null and is_instance_valid(_shake_cam):
+		_shake_cam.h_offset = _shake_base.x
+		_shake_cam.v_offset = _shake_base.y
+	_shake_cam = null
+	_shake_t = 0.0
+
+func _spark_burst(pos: Vector3, col: Color, count: int, speed: float, size: float, up: bool) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.amount = maxi(count, 1)
+	p.lifetime = 0.5
+	p.explosiveness = 1.0
+	p.direction = Vector3.UP
+	p.spread = 75.0 if up else 180.0
+	p.initial_velocity_min = speed * 0.5
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0.0, -9.0, 0.0)
+	var mesh := SphereMesh.new()
+	mesh.radius = size
+	mesh.height = size * 2.0
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mesh.material = mat
+	p.mesh = mesh
+	(car as Node3D).add_child(p)
+	p.global_position = pos
+	p.emitting = true
+	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
+
+## Tier 4 impact / finisher flourish: shock ring + sparks (element / rarity colour) + ground dust.
+func _impact_burst(pos: Vector3, col: Color, ring_radius: float, with_dust: bool) -> void:
+	if car == null or not (car is Node3D):
+		return
+	if ring_radius > 0.0:
+		Fx.fx_shock_ring(car as Node3D, pos, ring_radius, col, 0.36)
+	_spark_burst(pos + Vector3(0.0, 0.1, 0.0), Color(col.r, col.g, col.b, 1.0).lightened(0.25), impact_spark_count, 6.5, 0.045, true)
+	if with_dust:
+		_spark_burst(pos + Vector3(0.0, 0.05, 0.0), impact_dust_color, impact_dust_count, 2.6, 0.13, false)
+
+# ---- weapon-tip trail (follows the real tip of the held model)
+
+func _weapon_local_aabb(v: Node3D) -> AABB:
+	var key := v.get_instance_id()
+	if _trail_aabb.has(key):
+		return _trail_aabb[key]
+	var out := AABB()
+	var first := true
+	var inv := v.global_transform.affine_inverse()
+	var stack: Array = [v]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			var bb := (inv * (n as MeshInstance3D).global_transform) * (n as MeshInstance3D).get_aabb()
+			out = bb if first else out.merge(bb)
+			first = false
+		stack.append_array(n.get_children())
+	_trail_aabb[key] = out
+	return out
+
+## [inner point, tip point] in world space, or [] when no weapon model is held.
+func _tip_points() -> Array:
+	var v := _player().get("equipped_weapon_visual") as Node3D if _player() != null else null
+	if v == null or not is_instance_valid(v) or not v.is_inside_tree():
+		return []
+	var ab := _weapon_local_aabb(v)
+	if ab.size.length_squared() < 0.0001:
+		return []
+	var c := ab.get_center()
+	var gt := v.global_transform
+	return [gt * Vector3(c.x, ab.position.y + ab.size.y * tip_trail_body_fraction, c.z), gt * Vector3(c.x, ab.end.y, c.z)]
+
+func _trail_start(id: String, facing: Vector3, tier: int, idx: int, ov: Dictionary) -> void:
+	if not (bool(mgr.get("show_swing_trails")) and tip_trail_enabled):
+		return
+	if _tip_points().is_empty(): # no model in hand: the old fixed-arc swing effect
+		var hb: Dictionary = mgr.call("hitbox_of", id, idx)
+		var player := _player()
+		Fx.fx_swing(car as Node3D, player.global_position + Vector3(0.0, 1.0, 0.0), facing, hb, mgr.call("trail_color", id),
+			float(player.call("get_slash_arc_roll")), float(player.get("slash_direction")), 0.3, false)
+		return
+	_trail_pts.clear()
+
+func _trail_step(delta: float) -> void:
+	if not tip_trail_enabled or car == null or not (car is Node3D):
+		return
+	var now := Time.get_ticks_msec()
+	var sampling := false
+	var fade := tip_trail_fade_time
+	if not _sw.is_empty():
+		var rel := now - int(_sw["t0"])
+		fade *= float(_sw["trail"])
+		sampling = rel >= int(maxf(float(_sw["s0"]) * 0.5, 0.0)) and rel <= int(_sw["s1"]) + 60
+	if sampling:
+		var tp := _tip_points()
+		if not tp.is_empty():
+			_trail_pts.append({"a": tp[0], "b": tp[1], "age": 0.0})
+	for p in _trail_pts:
+		p["age"] = float(p["age"]) + delta
+	while not _trail_pts.is_empty() and float(_trail_pts[0]["age"]) > fade:
+		_trail_pts.remove_at(0)
+	if _trail_mi == null:
+		_trail_im = ImmediateMesh.new()
+		_trail_mi = MeshInstance3D.new()
+		_trail_mi.mesh = _trail_im
+		_trail_mi.top_level = true
+		_trail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.vertex_color_use_as_albedo = true
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.no_depth_test = false
+		_trail_mi.material_override = mat
+		add_child(_trail_mi)
+	_trail_im.clear_surfaces()
+	if _trail_pts.size() < 2:
+		return
+	var eq := equipped_archetype()
+	var col: Color = mgr.call("trail_color", str(eq.get("archetype", _chain_id)))
+	_trail_im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for p in _trail_pts:
+		var a := clampf(1.0 - float(p["age"]) / maxf(fade, 0.01), 0.0, 1.0) * tip_trail_alpha
+		_trail_im.surface_set_color(Color(col.r, col.g, col.b, a * 0.25))
+		_trail_im.surface_add_vertex(p["a"])
+		_trail_im.surface_set_color(Color(col.r, col.g, col.b, a))
+		_trail_im.surface_add_vertex(p["b"])
+	_trail_im.surface_end()

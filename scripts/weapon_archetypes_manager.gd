@@ -167,6 +167,9 @@ var next_slug_damage_scale: float = -1.0
 ## the weapon and the enemy have one; otherwise the tier knockback above is used.
 var weight_system: Node
 
+## Extra weapon weight for the knockback of the hit being resolved (combo finisher), set inside resolve_melee.
+var _kb_weight_bonus: float = 0.0
+
 func _init() -> void:
 	process_priority = 900 # after every enemy has moved, before the EnemyBody solver (1000) separates overlaps
 	_build_table()
@@ -231,7 +234,7 @@ func _build_table() -> void:
 		"moving_bonus": 1.25})
 	_add("cleaver", 1, 5, "Cleaver", "Heavy chopper", "Short reach", TIER_MEDIUM,
 		"Armor / stagger pressure", "Heavy close-range chopping blows", [CYAN, ORANGE],
-		{"hitbox": "arc", "reach": 1.6, "half_angle": 50.0, "cooldown": 0.65, "windup": 0.14, "damage": 1.9, "stamina": 6.0,
+		{"hitbox": "arc", "reach": 1.6, "half_angle": 60.0, "cooldown": 0.65, "windup": 0.14, "damage": 1.9, "stamina": 6.0,
 		"tier_scale": 1.1, "stagger": 0.35})
 	_add("machete", 1, 6, "Machete", "Utility blade", "Short-medium reach", TIER_MEDIUM,
 		"Steady crowd / brush clearing", "Balanced, durable hacking swings", [ORANGE, Color(1.0, 0.75, 0.3)],
@@ -260,7 +263,7 @@ func _build_table() -> void:
 	_add("club", 1, 12, "Club / Bat", "Blunt", "Short reach", TIER_MEDIUM,
 		"Raw kinetic knock-back", "Bludgeoning swings that knock back and stagger", [CYAN, ORANGE],
 		{"hitbox": "arc", "reach": 1.8, "half_angle": 70.0, "cooldown": 0.8, "windup": 0.22, "damage": 1.3, "stamina": 5.0,
-		"tier_scale": 1.2, "stagger": 0.3})
+		"tier_scale": 1.2, "stagger": 0.3, "knockback_mult": 1.25})
 	_add("sledgehammer", 1, 13, "Sledgehammer", "Heavy crusher", "Medium-short reach", TIER_BIG,
 		"Area shock and launch", "Two-handed overhead crushes with an AoE shockwave", [MAGENTA, CYAN],
 		{"hitbox": "overhead", "reach": 1.9, "core_radius": 1.1, "shock_radius": 2.6, "shock_damage": 1.2, "cooldown": 1.8,
@@ -268,7 +271,7 @@ func _build_table() -> void:
 	_add("tonfa", 1, 14, "Tonfa", "Light baton", "Very short reach", TIER_LOW,
 		"Close guard and counter", "Rapid baton flurries with a guard / parry window", [MAGENTA, CYAN],
 		{"hitbox": "arc", "reach": 1.4, "half_angle": 80.0, "cooldown": 0.65, "windup": 0.1, "damage": 0.5, "stamina": 2.2,
-		"hits_per_swing": 2, "guard_window": 0.3})
+		"hits_per_swing": 2, "guard_window": 0.3, "guard_finisher_only": true})
 	_add("nunchaku", 1, 15, "Nunchaku", "Light flail", "Short reach", TIER_LOW,
 		"Combo cadence / momentum", "Fast multi-hit flurries that build momentum", [CYAN, MAGENTA],
 		{"hitbox": "arc", "reach": 1.7, "half_angle": 90.0, "cooldown": 0.65, "windup": 0.1, "damage": 0.4, "stamina": 1.8,
@@ -609,28 +612,36 @@ func swing_index(id: String) -> int:
 ## Starts an attack: drains Over Charge, applies the weapon's lunge and guard window. `clip_drains_baseline` = the swing plays a
 ## "sword..." clip, which health_hud.gd already charges blade_attack_stamina_cost for (only the difference is drained here).
 ## Returns {"windup", "cooldown", "anim_speed", "swing"}.
-func begin_attack(id: String, player: Node3D, facing: Vector3, clip_drains_baseline: bool = false) -> Dictionary:
+func begin_attack(id: String, player: Node3D, facing: Vector3, clip_drains_baseline: bool = false, finisher: bool = false, lunge_override: float = -1.0) -> Dictionary:
 	var d := _def(id)
 	if d.is_empty():
 		return {}
 	var cost := stamina_of(id)
 	if clip_drains_baseline:
 		cost = maxf(cost - PlayerOvercharge.blade_attack_stamina_cost, 0.0)
-	PlayerOvercharge.drain(cost)
+	if finisher:
+		PlayerOvercharge.drain_finisher(cost) # combo finisher: +50% Over Charge
+	else:
+		PlayerOvercharge.drain(cost)
 	var swing := int(_combo.get(id, 0))
 	_combo[id] = swing + 1
-	var lunge := float(d.get("lunge", 0.0))
+	var lunge := float(d.get("lunge", 0.0)) if lunge_override < 0.0 else lunge_override
 	if lunge > 0.0 and player is CharacterBody3D and facing.length_squared() > 0.0001:
 		(player as CharacterBody3D).velocity += facing.normalized() * lunge
-	if d.has("guard_window"):
+	if d.has("guard_window") and (finisher or not bool(d.get("guard_finisher_only", false))):
 		guard_until_msec = Time.get_ticks_msec() + int(float(d["guard_window"]) * 1000.0)
 	var wind := windup_of(id)
 	return {"windup": wind, "cooldown": cooldown_of(id), "swing": swing,
 		"anim_speed": clampf(0.14 / maxf(wind, 0.05), 0.45, 2.2) * maxf(weapon_speed_multiplier, 0.05)}
 
 ## Resolves one melee hit window. `car` is any Node3D in the room (wall checks, FX parent). Returns {"hit_any", "hits", "mode"}.
-func resolve_melee(id: String, car: Node3D, player: Node3D, origin: Vector3, facing: Vector3, swing: int = -1) -> Dictionary:
+## `ov` (Dec 20 combo system) overrides the weapon's hitbox for this one hit: any def key ("hitbox", "reach", "half_angle", "width",
+## "core_radius", "shock_radius", "shock_damage") plus "skip" (targets already hit this swing), "dmg_mult", "weight_bonus", "no_ring".
+func resolve_melee(id: String, car: Node3D, player: Node3D, origin: Vector3, facing: Vector3, swing: int = -1, ov: Dictionary = {}) -> Dictionary:
 	var d := _def(id)
+	if not ov.is_empty() and not d.is_empty():
+		d = d.duplicate()
+		d.merge(ov, true)
 	var out := {"hit_any": false, "hits": [], "mode": "arc"}
 	if d.is_empty() or not is_melee(id) or not is_inside_tree():
 		return out
@@ -665,6 +676,9 @@ func resolve_melee(id: String, car: Node3D, player: Node3D, origin: Vector3, fac
 		_:
 			picks = _pick_arc(car, player, origin, facing, reach, float(d.get("half_angle", 70.0)))
 	out["mode"] = mode
+	var skip: Array = ov.get("skip", [])
+	if not skip.is_empty():
+		picks = picks.filter(func(p): return not skip.has(p["target"]))
 	var max_targets := int(d.get("max_targets", 0))
 	if max_targets > 0 and picks.size() > max_targets:
 		picks.resize(max_targets)
@@ -672,7 +686,7 @@ func resolve_melee(id: String, car: Node3D, player: Node3D, origin: Vector3, fac
 		_momentum.erase(id)
 		return out
 	# Shared per-swing modifiers.
-	var mult := 1.0
+	var mult := float(ov.get("dmg_mult", 1.0))
 	var info := {"crit": false, "mode": mode, "tier": str(d["tier"])}
 	if d.has("crit_chance") and randf() < float(d["crit_chance"]):
 		mult *= float(d["crit_mult"])
@@ -693,6 +707,7 @@ func resolve_melee(id: String, car: Node3D, player: Node3D, origin: Vector3, fac
 		info["momentum"] = stacks
 		_momentum[id] = {"stacks": mini(stacks + 1, int(d["momentum_max"])), "until": now + 800}
 	var hits: Array = []
+	_kb_weight_bonus = float(ov.get("weight_bonus", 0.0))
 	for p in picks:
 		var t: Node3D = p["target"]
 		if not is_instance_valid(t):
@@ -734,9 +749,10 @@ func resolve_melee(id: String, car: Node3D, player: Node3D, origin: Vector3, fac
 			apply_hold(t, 0.0, float(d["pin"]))
 		if d.has("grind"):
 			apply_hold(t, float(d["grind"]), 0.2)
+	_kb_weight_bonus = 0.0
 	out["hits"] = hits
 	out["hit_any"] = not hits.is_empty()
-	if mode == "overhead" and show_swing_trails and car != null:
+	if mode == "overhead" and show_swing_trails and car != null and not bool(d.get("no_ring", false)):
 		Projectile.fx_shock_ring(car, origin + facing * reach - Vector3(0.0, origin.y - _floor_y(player, origin), 0.0),
 			float(d["shock_radius"]) * weapon_reach_multiplier, trail_color(id))
 	# Follow-up hits of a multi-hit swing (tonfa double tap, claw double slash).
@@ -1140,9 +1156,11 @@ func apply_pull(enemy: Node3D, toward: Node3D, tier: String, scale: float = 1.0)
 func _weighted_distance(enemy: Node3D, weapon_id: String, scale: float) -> float:
 	if weight_system == null or enemy == null or not is_instance_valid(enemy) or not knockback_enabled:
 		return -1.0
-	var m := float(weight_system.call("knockback_meters", weapon_id, enemy))
+	var m := float(weight_system.call("knockback_meters", weapon_id, enemy, _kb_weight_bonus))
 	if m < 0.0:
 		return -1.0
+	if weapon_id != "" and has_weapon(weapon_id):
+		m *= float(_def(weapon_id).get("knockback_mult", 1.0))
 	if _hard_immovable(enemy):
 		return 0.0
 	var falloff := 1.0

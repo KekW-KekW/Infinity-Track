@@ -64,6 +64,12 @@ static func apply_regen_multiplier(mult: float, duration: float) -> void:
 	regen_multiplier = clampf(mult, 0.0, 1.0)
 	regen_multiplier_until_msec = Time.get_ticks_msec() + int(duration * 1000.0)
 
+## Dec 20: the last hit of a melee combo (the finisher) costs this much more Over Charge (1.5 = +50%).
+static var combo_finisher_cost_multiplier: float = 1.5
+
+static func drain_finisher(amount: float) -> void:
+	drain(amount * combo_finisher_cost_multiplier)
+
 static func drain(amount: float) -> void:
 	if amount <= 0.0:
 		return

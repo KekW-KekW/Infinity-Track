@@ -85,6 +85,21 @@ extends Node
 	"sledgehammer": 5.0, "greatsword": 5.0, "lance": 5.0, "battleaxe": 5.0, "grenade_launcher": 5.0, "sniper_rifle": 5.0,
 }
 
+@export_group("Weight Feel (melee combos, Dec 20)")
+## Extra weight steps a combo finisher adds to the weapon's weight (knockback only).
+@export var finisher_weight_steps: float = 1.0
+## Hit-stop in milliseconds by weapon weight 1..5 (the Laser Light Blade has no weight, so no hit-stop).
+@export var hit_stop_ms_by_weight: PackedFloat32Array = PackedFloat32Array([30.0, 45.0, 60.0, 80.0, 110.0])
+## Camera shake amplitude (metres of camera offset) by weapon weight 1..5, and how long it lasts (seconds).
+@export var shake_by_weight: PackedFloat32Array = PackedFloat32Array([0.008, 0.014, 0.022, 0.034, 0.055])
+@export var shake_time_by_weight: PackedFloat32Array = PackedFloat32Array([0.08, 0.10, 0.13, 0.17, 0.24])
+## Enemy stagger (seconds held still) by weapon weight 1..5, before the weight comparison below.
+@export var stagger_by_weight: PackedFloat32Array = PackedFloat32Array([0.0, 0.12, 0.2, 0.3, 0.45])
+## Stagger / shake scale per weight class the weapon is heavier (+) or lighter (-) than the enemy.
+@export var stagger_scale_per_weight_diff: float = 0.2
+## Extra weight on a finisher for hit-stop, shake and stagger lookups (the +1 step).
+@export var finisher_feel_weight_bonus: int = 1
+
 @export_group("Lookup (script -> table entry)")
 ## Which table entry an enemy uses: "<script file>:<Kind name or kind string>" or just "<script file>" -> [room, enemy name].
 ## Lookup is by the enemy's own script, so an enemy brought into the Testing Room keeps its home-room weight.
@@ -225,7 +240,7 @@ func spell_can_move(enemy: Node, spell_weight: float, inclusive: bool = true) ->
 	return ew <= spell_weight if inclusive else ew < spell_weight
 
 ## Feet `weapon_id` shoves `enemy`. Negative = the weight rules don't apply (use the old tier knockback).
-func knockback_feet(weapon_id: String, enemy: Node) -> float:
+func knockback_feet(weapon_id: String, enemy: Node, weight_bonus: float = 0.0) -> float:
 	if not weight_knockback_enabled:
 		return -1.0
 	var ew := enemy_weight(enemy)
@@ -236,7 +251,7 @@ func knockback_feet(weapon_id: String, enemy: Node) -> float:
 	var ww := weapon_weight(weapon_id)
 	if ww < 0.0:
 		return -1.0
-	return feet_for_weights(ww, ew)
+	return feet_for_weights(ww + weight_bonus, ew)
 
 ## The weight table itself: feet for a weapon weight against an enemy weight.
 func feet_for_weights(weapon_w: float, enemy_w: float) -> float:
@@ -255,9 +270,38 @@ func feet_for_weights(weapon_w: float, enemy_w: float) -> float:
 		return maxf(knockback_step_distances[steps - 1], 0.0)
 	return maxf(knockback_step_distances[n - 1] + feet_per_step_past_table * float(steps - n), 0.0)
 
+func _by_weight(arr: PackedFloat32Array, weight: float) -> float:
+	if arr.is_empty() or weight < 1.0:
+		return 0.0
+	return arr[clampi(int(round(weight)) - 1, 0, arr.size() - 1)]
+
+## Hit-stop (seconds) for a weapon; 0 when it has no weight.
+func hit_stop_seconds(weapon_id: String, finisher: bool = false) -> float:
+	var w := weapon_weight(weapon_id)
+	return _by_weight(hit_stop_ms_by_weight, w + (float(finisher_feel_weight_bonus) if finisher and w >= 1.0 else 0.0)) / 1000.0
+
+func shake_amplitude(weapon_id: String, finisher: bool = false) -> float:
+	var w := weapon_weight(weapon_id)
+	return _by_weight(shake_by_weight, w + (float(finisher_feel_weight_bonus) if finisher and w >= 1.0 else 0.0))
+
+func shake_seconds(weapon_id: String, finisher: bool = false) -> float:
+	var w := weapon_weight(weapon_id)
+	return _by_weight(shake_time_by_weight, w + (float(finisher_feel_weight_bonus) if finisher and w >= 1.0 else 0.0))
+
+## Stagger seconds on `enemy`, scaled by weapon weight vs enemy weight.
+func stagger_seconds(weapon_id: String, enemy: Node, finisher: bool = false) -> float:
+	var w := weapon_weight(weapon_id)
+	if w < 1.0:
+		return 0.0
+	var base := _by_weight(stagger_by_weight, w + (float(finisher_feel_weight_bonus) if finisher else 0.0))
+	var ew := enemy_weight(enemy)
+	if ew < 0.0:
+		return base
+	return base * clampf(1.0 + (w - ew) * stagger_scale_per_weight_diff, 0.0, 1.6)
+
 ## Same as knockback_feet, in metres (negative = not weight-based).
-func knockback_meters(weapon_id: String, enemy: Node) -> float:
-	var ft := knockback_feet(weapon_id, enemy)
+func knockback_meters(weapon_id: String, enemy: Node, weight_bonus: float = 0.0) -> float:
+	var ft := knockback_feet(weapon_id, enemy, weight_bonus)
 	return ft if ft < 0.0 else ft * meters_per_foot
 
 # ---------------------------------------------------------------- helpers

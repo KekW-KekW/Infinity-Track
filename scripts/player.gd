@@ -1168,8 +1168,43 @@ func get_facing_direction() -> Vector3:
 	f.y = 0.0
 	return f.normalized() if f.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
 
+## Dec 20: Laser Light Blade 3-hit chain: slash (right to left), slash (left to right), then a sword_dash lunge finisher
+## (+50% Over Charge on the finisher). The chain restarts after laser_combo_reset_idle seconds without a swing. The cars'
+## own slash (hit marker, flash + flinch, blade_grip_fix clips a/b) is unchanged; this only swaps which clip plays.
+@export_group("Laser Light Blade Combo")
+@export var laser_combo_enabled: bool = true
+@export var laser_combo_reset_idle: float = 0.5
+@export var laser_finisher_clip: StringName = &"sword_dash"
+@export var laser_finisher_clip_path: String = "res://animations/item_anims/sword_dash.res"
+var _laser_hit: int = 0
+var _laser_last_msec: int = 0
+
+func _laser_combo_clip(clip_name: StringName) -> StringName:
+	if not laser_combo_enabled or equipped_weapon_id != "laser_light_blade" or not SLASH_CLIP_DIRECTIONS.has(clip_name) or anim_player == null:
+		return clip_name
+	var now := Time.get_ticks_msec()
+	if now - _laser_last_msec > int(laser_combo_reset_idle * 1000.0):
+		_laser_hit = 0
+	_laser_last_msec = now
+	var n := _laser_hit
+	_laser_hit = (_laser_hit + 1) % 3
+	if n == 0:
+		return &"sword_regular_a" if anim_player.has_animation(&"sword_regular_a") else clip_name
+	if n == 1:
+		return &"sword_regular_b" if anim_player.has_animation(&"sword_regular_b") else clip_name
+	if not anim_player.has_animation(laser_finisher_clip) and ResourceLoader.exists(laser_finisher_clip_path):
+		var lib := anim_player.get_animation_library(&"")
+		var a := load(laser_finisher_clip_path) as Animation
+		if lib != null and a != null:
+			lib.add_animation(laser_finisher_clip, a)
+	if not anim_player.has_animation(laser_finisher_clip):
+		return clip_name
+	PlayerOvercharge.drain(PlayerOvercharge.blade_attack_stamina_cost * (PlayerOvercharge.combo_finisher_cost_multiplier - 1.0))
+	return laser_finisher_clip
+
 ## Plays a one-shot clip (e.g. a blade slash) over locomotion. Returns its duration in seconds, or 0.0 if the clip is missing.
 func play_action_clip(clip_name: StringName, speed: float = 1.0) -> float:
+	clip_name = _laser_combo_clip(clip_name)
 	if anim_player == null or not anim_player.has_animation(clip_name):
 		return 0.0
 	var spd := maxf(speed, 0.05)
