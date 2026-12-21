@@ -378,6 +378,10 @@ const TESTING_ROOM_SCENE := "res://scenes/testing_room_1.tscn"
 static var tp_boss_font_color: Color = Color(1.0, 0.16, 0.18)
 static var tp_testing_room_font_color: Color = Color(0.24, 0.94, 1.0)
 static var tp_car_font_color: Color = Color(0.88, 0.97, 1.0)
+## The SHOP row (blue): picking it opens a choice of every shop car instead of teleporting straight away.
+static var tp_shop_font_color: Color = Color(0.3, 0.55, 1.0)
+static var tp_shop_row_text: String = "SHOP (CHOOSE WHICH)"
+static var tp_shop_choice_title: String = "CHOOSE A SHOP"
 ## TP ROOM pick list size: height cap (pixels) before it scrolls, minimum width, row height and font size.
 static var tp_list_max_height: float = 640.0
 static var tp_list_min_width: float = 520.0
@@ -403,6 +407,7 @@ static func _tp_room_section(font: Font, on_changed: Callable) -> Control:
 	row.add_theme_constant_override("separation", 10)
 	row.visible = cheat_tp_room
 	# Rows: [text, scene path ("" = reload current room, "#" = header), font colour].
+	var shops: Array = []
 	var entries: Array = [["RELOAD CURRENT ROOM (RESET MOBS / DROPS / MIMIC)", "", tp_car_font_color]]
 	if ResourceLoader.exists(TESTING_ROOM_SCENE):
 		entries.append(["TESTING ROOM", TESTING_ROOM_SCENE, tp_testing_room_font_color])
@@ -431,10 +436,15 @@ static func _tp_room_section(font: Font, on_changed: Callable) -> Control:
 				bosses.append(b)
 		var sm := tree.root.get_node_or_null("ShopManager")
 		var shop := str(sm.get("shop_car_scene")) if sm != null else ""
-		if shop != "" and ResourceLoader.exists(shop) and not regular.has(shop) and not bosses.has(shop):
-			regular.append(shop)
+		# every shop car that exists: [button text, scene]; listed as one blue SHOP row ("@shop") that opens a choice
+		for sd in [["GENERAL STORE", shop], ["ARMORY", str(sm.get("armory_scene")) if sm != null and sm.get("armory_scene") != null else ""], ["MAGIC SHOP", str(sm.get("magic_shop_scene")) if sm != null and sm.get("magic_shop_scene") != null else ""]]:
+			if str(sd[1]) != "" and ResourceLoader.exists(str(sd[1])):
+				shops.append(sd)
+				regular.erase(str(sd[1]))
 		for p in regular:
 			entries.append([_tp_car_label(p), p, tp_car_font_color])
+		if not shops.is_empty():
+			entries.append([tp_shop_row_text, "@shop", tp_shop_font_color])
 		if not bosses.is_empty():
 			entries.append(["BOSS ROOMS", "#", tp_boss_font_color])
 			for p in bosses:
@@ -465,6 +475,38 @@ static func _tp_room_section(font: Font, on_changed: Callable) -> Control:
 	list.add_theme_constant_override("separation", 0)
 	scroll.add_child(list)
 	pop.add_child(scroll)
+	# shop choice: second popup with one blue button per shop car, shown when the SHOP row is picked
+	var shop_pop := PopupPanel.new()
+	shop_pop.add_theme_stylebox_override("panel", bg)
+	shop_pop.transparent_bg = false
+	var shop_list := VBoxContainer.new()
+	shop_list.add_theme_constant_override("separation", 6)
+	shop_pop.add_child(shop_list)
+	var shop_title := Label.new()
+	shop_title.text = tp_shop_choice_title
+	shop_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	shop_title.add_theme_color_override("font_color", tp_shop_font_color.lightened(0.3))
+	shop_title.add_theme_font_size_override("font_size", tp_row_font_size)
+	if font != null:
+		shop_title.add_theme_font_override("font", font)
+	shop_list.add_child(shop_title)
+	for sd in shops:
+		var sb := Button.new()
+		sb.text = str(sd[0])
+		sb.custom_minimum_size = Vector2(300.0, tp_row_height * 1.3)
+		sb.add_theme_font_size_override("font_size", tp_row_font_size + 2)
+		sb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		sb.add_theme_color_override("font_color", tp_shop_font_color.lightened(0.2))
+		sb.add_theme_color_override("font_hover_color", Color.WHITE)
+		if font != null:
+			sb.add_theme_font_override("font", font)
+		var shop_path := str(sd[1])
+		sb.pressed.connect(func() -> void:
+			shop_pop.hide()
+			if rm != null:
+				rm.call("teleport_to_car", shop_path)
+		)
+		shop_list.add_child(sb)
 	for e in entries:
 		var txt: String = e[0]
 		var path: String = e[1]
@@ -496,7 +538,11 @@ static func _tp_room_section(font: Font, on_changed: Callable) -> Control:
 			b.add_theme_font_override("font", font)
 		b.pressed.connect(func() -> void:
 			pop.hide()
-			if rm != null:
+			if path == "@shop": # blue SHOP row: ask which shop first
+				var sz := shop_list.get_combined_minimum_size() + Vector2(16.0, 16.0)
+				var vp2 := pick.get_viewport_rect().size
+				shop_pop.popup(Rect2i(Vector2i((vp2 - sz) * 0.5), Vector2i(sz)))
+			elif rm != null:
 				rm.call("teleport_to_car", path)
 		)
 		list.add_child(b)
@@ -513,6 +559,7 @@ static func _tp_room_section(font: Font, on_changed: Callable) -> Control:
 	)
 	row.add_child(pick)
 	row.add_child(pop)
+	row.add_child(shop_pop)
 	section.add_child(_toggle(font, "TP ROOM", "PICK ANY TRAIN CAR FROM A LIST AND TELEPORT INTO IT (DURING A RUN). BOSS ROOMS IN RED AT THE BOTTOM", cheat_tp_room, func(on: bool) -> void:
 		cheat_tp_room = on
 		row.visible = on

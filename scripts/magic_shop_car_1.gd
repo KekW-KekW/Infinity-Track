@@ -70,7 +70,10 @@ const COUNTER_TOP := 1.0
 @export_range(0.15, 0.45, 0.01) var scroll_card_height: float = 0.3
 
 @export_group("Merchant")
-@export_range(1.0, 2.6, 0.01) var merchant_height: float = 1.8
+@export_range(1.0, 2.6, 0.01) var merchant_height: float = 2.25
+## Where he stands behind the counter: sideways shift along it (so he shows between two totems) and the height of his wooden riser.
+@export var merchant_side_shift: float = 0.38
+@export_range(0.0, 0.6, 0.01) var merchant_riser_height: float = 0.22
 @export var merchant_title: String = "MAGIC SHOP"
 ## Scale of the hood + goggles on the merchant's head (1 = fits a 1.8 m Mixamo character).
 @export_range(0.5, 2.0, 0.01) var merchant_hood_scale: float = 1.0
@@ -84,7 +87,7 @@ const COUNTER_TOP := 1.0
 @export_range(0.8, 4.0, 0.05) var scroll_interact_range: float = 2.0
 @export_range(0.8, 4.0, 0.05) var counter_interact_range: float = 2.3
 ## Camera distance from a staff / scroll / totem while inspecting it.
-@export_range(0.8, 5.0, 0.05) var inspect_distance_staff: float = 2.8
+@export_range(0.8, 5.0, 0.05) var inspect_distance_staff: float = 3.3
 @export_range(0.4, 3.0, 0.05) var inspect_distance_scroll: float = 1.15
 @export_range(0.4, 3.0, 0.05) var inspect_distance_totem: float = 1.25
 ## How far the ware sits left of centre (fraction of the distance) so the card on the right doesn't cover it.
@@ -1203,7 +1206,9 @@ func _build_tent_counter(root: Node3D, stock: Array) -> void:
 func _build_merchant(root: Node3D) -> void:
 	_keeper = Node3D.new()
 	_keeper.name = "MagicMerchant"
-	_keeper.position = Vector3(COUNTER_X + 1.05, 0.0, COUNTER_Z)
+	_keeper.position = Vector3(COUNTER_X + 1.05, merchant_riser_height, COUNTER_Z + merchant_side_shift)
+	if merchant_riser_height > 0.0:
+		_box(root, Vector3(COUNTER_X + 1.05, merchant_riser_height * 0.5, COUNTER_Z + merchant_side_shift), Vector3(0.9, merchant_riser_height, 1.2), _wood(Color(0.3, 0.19, 0.1)))
 	_keeper.rotation_degrees.y = -90.0 # faces the aisle
 	root.add_child(_keeper)
 	var lib: AnimationLibrary = load(MERCHANT_LIB) as AnimationLibrary if ResourceLoader.exists(MERCHANT_LIB) else null
