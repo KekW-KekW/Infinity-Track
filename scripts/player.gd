@@ -10,6 +10,7 @@ const BladeGripFix := preload("res://scripts/blade_grip_fix.gd")
 const WeaponDropsScript := preload("res://scripts/weapon_drops.gd") # archetype weapon items (built in code)
 const ItemRarityScript := preload("res://scripts/item_rarity.gd")
 const HoldPosesScript := preload("res://scripts/weapon_hold_poses.gd")
+const ClassGear := preload("res://scripts/class_gear.gd") # sculpted class outfits + body repaint (Dec 20)
 const SpellSystemScript := preload("res://scripts/spell_system.gd") # staves, scrolls, orbs (Staff & Scroll spells)
 
 const INVENTORY_META_KEY :="infinity_train_inventory_state"
@@ -363,6 +364,15 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 					"items": [],
 				}
 				Engine.set_meta(INVENTORY_META_KEY, inv_state.duplicate(true))
+		# Dec 21: extra starting items (e.g. Cleaver) go into the bag, built like the starting weapon
+		if not inv_state.is_empty():
+			for si: Variant in profile.get("starting_items", []):
+				var extra: Dictionary = WeaponDropsScript.make_item(str((si as Dictionary).get("archetype", "")), str((si as Dictionary).get("element", "")))
+				if not extra.is_empty():
+					ItemRarityScript.roll_item(extra, int((si as Dictionary).get("rarity", 0)))
+					extra["rarity"] = int((si as Dictionary).get("rarity", 0))
+					(inv_state["items"] as Array).append(extra)
+			Engine.set_meta(INVENTORY_META_KEY, inv_state.duplicate(true))
 	if inv_state.is_empty():
 		var sw: Dictionary = profile.get("starting_weapon", {})
 		var w_id := str(sw.get("id", "laser_light_blade"))
@@ -392,20 +402,24 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 var _palette_class_id: String = ""
 func _apply_class_palette(profile: Dictionary) -> void:
 	var pal = profile.get("palette", null)
+	var look = profile.get("look", null) # Dec 20: classes with a "look" get a body repaint + the class outfit (class_gear.gd)
 	var cid := str(profile.get("id", ""))
-	if cid == _palette_class_id or (not (pal is Dictionary) and _palette_class_id == ""):
+	if cid == _palette_class_id or (not (pal is Dictionary) and not (look is Dictionary) and _palette_class_id == ""):
 		return
 	_palette_class_id = cid
 	_apply_class_hat(profile)
+	ClassGear.apply(visual, profile)
 	for n in visual.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
-		if mi.mesh == null:
-			continue
+		if mi.mesh == null or mi.name.begins_with("ClassGear") or mi.get_parent().name == "Rest":
+			continue # outfit pieces keep their own materials
+		if look is Dictionary and mi.skin == null:
+			continue # the body repaint is for the skinned suit only
 		for s in mi.mesh.get_surface_count():
 			var key := "pal_%d" % s
 			if not mi.has_meta(key): # remember Space Nomad's own material so it can be restored
 				mi.set_meta(key, mi.get_surface_override_material(s))
-			if pal is Dictionary:
+			if pal is Dictionary or look is Dictionary:
 				var tex: Texture2D = null
 				var orig := mi.get_active_material(s)
 				if mi.has_meta("pal_tex_%d" % s):
@@ -413,7 +427,7 @@ func _apply_class_palette(profile: Dictionary) -> void:
 				elif orig is StandardMaterial3D:
 					tex = (orig as StandardMaterial3D).albedo_texture
 					mi.set_meta("pal_tex_%d" % s, tex)
-				mi.set_surface_override_material(s, CharacterRoster.make_split_material(pal, tex))
+				mi.set_surface_override_material(s, ClassGear.make_body_material(look, tex) if look is Dictionary else CharacterRoster.make_split_material(pal, tex))
 			else:
 				mi.set_surface_override_material(s, mi.get_meta(key))
 

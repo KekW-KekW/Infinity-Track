@@ -65,6 +65,8 @@ static var scroll_colors: Dictionary = {"fire": Color(1.0, 0.45, 0.1), "water": 
 @export var load_symbol_interval: float = 0.45
 ## Seconds of burning at the end of the load.
 @export var load_burn_time: float = 0.6
+## Dec 21: once all 4 symbols are lit, the rest of the load (burn + finish) plays by itself, no more holding needed.
+@export var auto_finish_when_lit: bool = true
 ## Keep loading further scrolls while orbs are already up (holding right-click then both charges and loads).
 @export var load_while_orbs_active: bool = true
 @export_group("Orbs")
@@ -199,6 +201,7 @@ var _orbit_root: Node3D
 var _orbit_phase: float = 0.0
 var _load_t: float = 0.0
 var _load_scroll: String = ""
+var _load_auto: bool = false # all 4 symbols lit: the load runs to the end without holding
 var _load_lock: bool = false # right-click must be released after a load before the next one starts
 var _charge: float = 0.0
 var _next_shot_msec: int = 0
@@ -389,12 +392,20 @@ func _process(delta: float) -> void:
 	var off := _slot_item("offhand")
 	var can_load := held and not _load_lock and _orbs.size() < max_orbs and is_scroll(off) \
 		and staff_power(_staff_element, str(off.get("scroll", ""))) > 0 and (_orbs.is_empty() or load_while_orbs_active)
-	if can_load:
+	if _load_auto and _load_scroll != "" and _can_act():
+		_load_t += delta # Dec 21: auto-run after the 4th symbol lit; right-click no longer matters
+		if _load_t >= maxf(scroll_load_time, 0.1):
+			_finish_load()
+	elif can_load:
 		if _load_t <= 0.0 or _load_scroll != str(off["scroll"]):
 			_load_t = 0.0
 			_load_scroll = str(off["scroll"])
 			_begin_load_hud(_load_scroll)
 		_load_t += delta
+		var all_lit_t := load_rise_time + float(maxi(_lights.size(), 4) - 1) * load_symbol_interval + 0.15
+		if auto_finish_when_lit and _load_t >= all_lit_t:
+			_load_auto = true
+			_load_t = maxf(_load_t, scroll_load_time - load_burn_time) # jump straight to the burn
 		if _load_t >= maxf(scroll_load_time, 0.1):
 			_finish_load()
 	elif _load_t > 0.0:
@@ -420,6 +431,7 @@ func _process(delta: float) -> void:
 
 func _finish_load() -> void:
 	var id := _load_scroll
+	_load_auto = false
 	_load_t = 0.0
 	_load_scroll = ""
 	_load_lock = true
@@ -431,6 +443,7 @@ func _finish_load() -> void:
 	_save_orbs()
 
 func _cancel_load() -> void:
+	_load_auto = false
 	_load_t = 0.0
 	_load_scroll = ""
 	if _load_box != null:

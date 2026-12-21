@@ -16,10 +16,15 @@ const CHARACTERS: Array[Dictionary] = [
 		"id": "armored_astronaut",
 		"name": "Nomad",
 		"age": 20,
-		# Portrait art (white studio background is keyed out in the UI shader)
-		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
-		# Crop of the 2048x2048 source framing the full-body character
-		"portrait_region": Rect2(600, 330, 860, 1450),
+		# Dec 20: class portrait (black background, shown as it is) + the matching 3D look (class_gear.gd builds the outfit)
+		"portrait_path": "res://assets/ui/class_portrait_space_nomad.jpg",
+		"portrait_plain": true,
+		"look": {
+			"kit": "nomad",
+			"plate": Color(0.8, 0.82, 0.86), "suit": Color(0.085, 0.08, 0.075), "plate_metal": 0.85, "plate_rough": 0.36,
+			"led_a": Color(1.0, 0.45, 0.08), "led_b": Color(1.0, 0.45, 0.08), "led_strength": 2.4,
+			"visor": Color(1.0, 0.62, 0.08), "cloth": Color(0.34, 0.26, 0.17),
+		},
 		"starting_weapon": {
 			"id": "laser_light_blade",
 			"name": "Laser Light Blade",
@@ -33,13 +38,15 @@ const CHARACTERS: Array[Dictionary] = [
 		"id": "bow_class",
 		"name": "Arrow Head",
 		"age": 20,
-		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
-		"portrait_region": Rect2(600, 330, 860, 1450),
-		# Split-body neon palette (player.gd applies it to the body, character_select.gd to the portrait)
-		"palette": {
-			"half_a": Color(0.015, 0.16, 0.05), "glow_a": Color(0.0, 0.62, 0.2), "glow_a_strength": 1.6,
-			"half_b": Color(0.012, 0.012, 0.016), "glow_b": Color(0.0, 0.0, 0.0), "glow_b_strength": 0.0,
-			"seam": Color(0.1, 1.0, 0.35), "metal_a": 0.45, "metal_b": 0.2,
+		# Dec 20: class portrait (black background, shown as it is)
+		"portrait_path": "res://assets/ui/class_portrait_bow.jpg",
+		"portrait_plain": true,
+		# Dec 20: green ranger look (body repaint + outfit built by class_gear.gd; replaces the split neon palette)
+		"look": {
+			"kit": "ranger",
+			"plate": Color(0.33, 0.47, 0.35), "suit": Color(0.05, 0.055, 0.05), "plate_metal": 0.45, "plate_rough": 0.55,
+			"led_a": Color(0.25, 0.95, 1.0), "led_b": Color(0.25, 0.95, 1.0), "led_strength": 2.2,
+			"visor": Color(0.25, 0.95, 1.0), "cloth": Color(0.17, 0.22, 0.12), "fletch": Color(1.0, 0.5, 0.88),
 		},
 		"starting_weapon": {
 			"id": "bow",
@@ -47,18 +54,23 @@ const CHARACTERS: Array[Dictionary] = [
 			"name": "Bow",
 			"icon_path": "res://assets/weapons/archetype_icons/bow.png",
 		},
+		# Dec 21: spare bag item (Common Cleaver)
+		"starting_items": [{"archetype": "cleaver", "rarity": 0, "element": ""}],
 	},
 	{
 		# Dec 18: Zweihander class. Silver and black neon look. Spawns with a non-elemental Common Zweihander.
 		"id": "zweihander_class",
 		"name": "Train Runner",
 		"age": 20,
-		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
-		"portrait_region": Rect2(600, 330, 860, 1450),
-		"palette": {
-			"half_a": Color(0.78, 0.8, 0.86), "glow_a": Color(0.72, 0.82, 1.0), "glow_a_strength": 0.7,
-			"half_b": Color(0.012, 0.012, 0.016), "glow_b": Color(0.0, 0.0, 0.0), "glow_b_strength": 0.0,
-			"seam": Color(0.85, 0.92, 1.0), "metal_a": 0.9, "metal_b": 0.3,
+		# Dec 20: class portrait (black background, shown as it is)
+		"portrait_path": "res://assets/ui/class_portrait_zweihander.jpg",
+		"portrait_plain": true,
+		# Dec 20: heavy knight-trooper look (led_a = right side cyan, led_b = left side magenta)
+		"look": {
+			"kit": "knight",
+			"plate": Color(0.42, 0.44, 0.47), "suit": Color(0.09, 0.085, 0.075), "plate_metal": 0.8, "plate_rough": 0.45,
+			"led_a": Color(0.25, 0.9, 1.0), "led_b": Color(1.0, 0.25, 0.9), "led_strength": 2.4,
+			"cloth": Color(0.2, 0.2, 0.17),
 		},
 		"starting_weapon": {
 			"id": "zweihander",
@@ -72,15 +84,16 @@ const CHARACTERS: Array[Dictionary] = [
 		"id": "wizard_class",
 		"name": "Merlin",
 		"age": 20,
-		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
-		"portrait_region": Rect2(600, 330, 860, 1450),
-		"palette": {
-			"half_a": Color(0.03, 0.14, 0.6), "glow_a": Color(0.05, 0.3, 0.9), "glow_a_strength": 0.55,
-			"half_b": Color(0.012, 0.035, 0.18), "glow_b": Color(0.03, 0.12, 0.5), "glow_b_strength": 0.25,
-			"seam": Color(0.35, 0.7, 1.0), "metal_a": 0.5, "metal_b": 0.4,
+		# Dec 20: class portrait (black background, shown as it is)
+		"portrait_path": "res://assets/ui/class_portrait_mage.jpg",
+		"portrait_plain": true,
+		# Dec 20: arcane technomancer look (hood, faceless helmet, circuit cloak, rune vials; replaces the blue palette + pointed hat)
+		"look": {
+			"kit": "mage",
+			"plate": Color(0.15, 0.14, 0.16), "suit": Color(0.05, 0.05, 0.058), "plate_metal": 0.6, "plate_rough": 0.5,
+			"led_a": Color(1.0, 0.5, 0.1), "led_b": Color(1.0, 0.5, 0.1), "led_strength": 2.0,
+			"visor": Color(1.0, 0.5, 0.1), "hood": Color(0.15, 0.14, 0.16), "cloth": Color(0.25, 0.13, 0.38), "circuit": Color(0.78, 0.55, 1.0),
 		},
-		# Blue pointed wizard hat worn on the head (player.gd builds it; tunable sizes below)
-		"hat": {"color": Color(0.05, 0.22, 0.85), "glow": Color(0.1, 0.45, 1.0), "height": 0.3, "radius": 0.1, "brim_radius": 0.16, "tilt_back_deg": 10.0, "offset": Vector3(0.0, 0.94, -0.008)},
 		"starting_weapon": {
 			"id": "fire_staff",
 			"staff": "Fire",
@@ -89,6 +102,8 @@ const CHARACTERS: Array[Dictionary] = [
 		},
 		# Offhand scroll stack (Fire scroll = the fireball spell); count is capped by SpellSystem.scroll_stack_max
 		"starting_offhand": {"scroll": "fire", "count": 12},
+		# Dec 21: spare bag item (Common Cleaver)
+		"starting_items": [{"archetype": "cleaver", "rarity": 0, "element": ""}],
 	},
 ]
 
