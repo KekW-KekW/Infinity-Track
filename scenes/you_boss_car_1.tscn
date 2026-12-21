@@ -1,0 +1,684 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/you_boss_car_1.gd" id="1_hub"]
+[ext_resource type="Script" path="res://scripts/player.gd" id="2_player"]
+[ext_resource type="PackedScene" path="res://assets/spaceman_3d/spaceman_combat.glb" id="3_spaceman"]
+[ext_resource type="PackedScene" path="res://assets/hub/train_stop.glb" id="4_train_stop"]
+[ext_resource type="PackedScene" path="res://assets/hub/train_car_open.glb" id="5_car_open"]
+[ext_resource type="PackedScene" path="res://assets/hub/red_moon.glb" id="6_red_moon"]
+[ext_resource type="Texture2D" path="res://assets/hub/snow_ground_1.jpg" id="7_snow_ground"]
+[ext_resource type="Texture2D" path="res://assets/hub/ocean_1.png" id="8_ocean_tex"]
+[ext_resource type="Texture2D" path="res://assets/hub/snowflake_soft.png" id="9_snowflake_soft"]
+
+[sub_resource type="Shader" id="Shader_sky"]
+code = "shader_type sky;
+
+uniform vec3 moon_dir = vec3(0.312, 0.416, -0.854);
+
+// Sin-free high-precision hash & gradient Perlin FBM to prevent any GPU blocky cloud tiles
+vec2 hash22(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
+}
+
+float hash21(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float gnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	return mix(
+		mix(dot(hash22(i + vec2(0.0, 0.0)), f - vec2(0.0, 0.0)),
+			dot(hash22(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0)), u.x),
+		mix(dot(hash22(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0)),
+			dot(hash22(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0)), u.x),
+		u.y
+	) * 0.5 + 0.5;
+}
+
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	mat2 rot = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+	for (int i = 0; i < 4; i++) {
+		v += a * gnoise(p);
+		p = rot * p * 2.03 + vec2(17.1, 31.7);
+		a *= 0.5;
+	}
+	return v;
+}
+
+void sky() {
+	vec3 dir = normalize(EYEDIR);
+	float horizon = clamp(dir.y, 0.0, 1.0);
+	vec3 sky_col = mix(vec3(0.032, 0.052, 0.092), vec3(0.009, 0.016, 0.038), pow(horizon, 0.55));
+
+	// Smooth, non-blocky drifting night clouds
+	if (dir.y > -0.02) {
+		vec2 cuv = dir.xz / (dir.y + 0.32) * 1.65 + vec2(TIME * 0.0025, -TIME * 0.001);
+		float cl = fbm(cuv);
+		float cloud_mask = smoothstep(0.45, 0.78, cl) * smoothstep(0.0, 0.30, dir.y + 0.02);
+		sky_col = mix(sky_col, vec3(0.068, 0.094, 0.150), cloud_mask * 0.62);
+	}
+
+	// Crisp starry sky above horizon
+	if (dir.y > 0.02) {
+		vec2 suv = vec2(atan(dir.x, dir.z), asin(clamp(dir.y, -1.0, 1.0))) * 215.0;
+		vec2 cell = floor(suv);
+		vec2 gv = fract(suv) - 0.5;
+		float rnd = hash21(cell);
+		if (rnd > 0.986) {
+			float d = length(gv);
+			float twinkle = 0.74 + 0.26 * sin(TIME * 2.0 + rnd * 45.0);
+			float star = smoothstep(0.24, 0.02, d) * twinkle * smoothstep(0.02, 0.16, dir.y);
+			sky_col += vec3(0.86, 0.92, 1.0) * star * 1.35;
+		}
+	}
+
+	// Warm orange halo aligned with OrangeMoon (moon_dir is set by hub.gd from hub_moon_elevation)
+	float mdot = max(dot(dir, moon_dir), 0.0);
+	sky_col += vec3(0.95, 0.42, 0.10) * pow(mdot, 95.0) * 0.46;
+	sky_col += vec3(0.42, 0.17, 0.05) * pow(mdot, 16.0) * 0.08;
+
+	if (dir.y < 0.0) {
+		sky_col = mix(sky_col, vec3(0.01, 0.018, 0.035), smoothstep(0.0, -0.2, dir.y));
+	}
+	COLOR = sky_col;
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
+shader = SubResource("Shader_sky")
+
+[sub_resource type="Sky" id="Sky_hub"]
+sky_material = SubResource("ShaderMaterial_sky")
+process_mode = 3
+
+[sub_resource type="Environment" id="Environment_hub"]
+background_mode = 2
+sky = SubResource("Sky_hub")
+ambient_light_source = 2
+ambient_light_color = Color(0.36, 0.43, 0.58, 1)
+ambient_light_energy = 0.92
+tonemap_mode = 2
+glow_enabled = true
+glow_intensity = 0.56
+glow_bloom = 0.11
+glow_hdr_threshold = 1.08
+fog_enabled = true
+fog_light_color = Color(0.028, 0.045, 0.082, 1)
+fog_density = 0.002
+fog_sky_affect = 0.0
+
+[sub_resource type="Shader" id="Shader_platform"]
+code = "shader_type spatial;
+
+uniform sampler2D snow_ground_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 world_pos;
+
+float hash21(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+			   mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 wp = world_pos.xz;
+	mat2 rot = mat2(vec2(0.7986, 0.6018), vec2(-0.6018, 0.7986));
+
+	// Sample AutoSprite snow_ground_1 texture at two organic non-repeating scales
+	vec3 sg_a = texture(snow_ground_tex, wp * 0.21).rgb;
+	vec3 sg_b = texture(snow_ground_tex, (rot * wp) * 0.115 + vec2(0.37, 0.61)).rgb;
+	float blend_n = vnoise(wp * 0.35) * 0.65 + vnoise(wp * 1.1) * 0.35;
+	vec3 snow_ground = mix(sg_a, sg_b, smoothstep(0.28, 0.72, blend_n));
+
+	// Subtle concrete expansion seams
+	vec2 grid = abs(fract(wp * vec2(0.32, 0.25) + 0.5) - 0.5);
+	float seam = (1.0 - smoothstep(0.0, 0.012, min(grid.x, grid.y)));
+
+	// Bias more weathered cleared concrete under canopy center and softly more snow toward outer edges
+	float shelter_clear = (1.0 - smoothstep(0.8, 4.2, length((wp - vec2(2.4, -1.2)) * vec2(0.65, 0.85)))) * 0.35;
+	float edge_snow = smoothstep(4.2, 7.1, wp.x) * 0.28 + smoothstep(6.5, 13.5, wp.y) * 0.22;
+	float snow_lum = dot(snow_ground, vec3(0.333));
+	vec3 base_concrete = vec3(0.22, 0.24, 0.28) * (0.85 + 0.3 * vnoise(wp * 4.5));
+	vec3 col = mix(snow_ground, base_concrete, shelter_clear * (1.0 - smoothstep(0.55, 0.85, snow_lum)));
+	col = mix(col, vec3(0.82, 0.87, 0.94), clamp(edge_snow * (0.5 + 0.5 * blend_n), 0.0, 0.55));
+	col *= (1.0 - seam * 0.22 * (1.0 - smoothstep(0.55, 0.82, dot(col, vec3(0.333)))));
+
+	// Ribbed yellow tactile warning strip anchored along the train edge
+	float yellow_strip = smoothstep(-1.66, -1.60, wp.x) * (1.0 - smoothstep(-1.28, -1.22, wp.x));
+	float ribs = 0.82 + 0.18 * sin(wp.y * 48.0);
+	col = mix(col, vec3(0.80, 0.60, 0.14) * ribs, yellow_strip * 0.90);
+
+	float final_snow = smoothstep(0.45, 0.78, dot(col, vec3(0.333))) * (1.0 - yellow_strip);
+	ALBEDO = col;
+	ROUGHNESS = mix(0.56, 0.88, final_snow);
+	METALLIC = mix(0.06, 0.0, final_snow);
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_platform"]
+render_priority = 0
+shader = SubResource("Shader_platform")
+shader_parameter/snow_ground_tex = ExtResource("7_snow_ground")
+
+[sub_resource type="BoxMesh" id="BoxMesh_platform"]
+material = SubResource("ShaderMaterial_platform")
+size = Vector3(9.32, 0.9, 18.2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_seawall"]
+albedo_color = Color(0.14, 0.16, 0.19, 1)
+roughness = 0.88
+
+[sub_resource type="BoxMesh" id="BoxMesh_seawall"]
+material = SubResource("StandardMaterial3D_seawall")
+size = Vector3(9.5, 1.1, 18.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_platform"]
+size = Vector3(9.32, 0.9, 18.2)
+
+[sub_resource type="Shader" id="Shader_snow_shore"]
+code = "shader_type spatial;
+uniform sampler2D snow_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 wpos;
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec3 st = texture(snow_tex, wpos.xz * 0.18).rgb;
+	float wet = smoothstep(0.2, 2.8, wpos.x);
+	vec3 snow_col = mix(vec3(0.66, 0.73, 0.84), st * 1.05, 0.55);
+	vec3 shore_rock = vec3(0.06, 0.085, 0.125);
+	ALBEDO = mix(snow_col, shore_rock, wet * 0.90);
+	ROUGHNESS = mix(0.88, 0.24, wet);
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_snow_shore"]
+render_priority = 0
+shader = SubResource("Shader_snow_shore")
+shader_parameter/snow_tex = ExtResource("7_snow_ground")
+
+[sub_resource type="BoxMesh" id="BoxMesh_shore"]
+material = SubResource("ShaderMaterial_snow_shore")
+size = Vector3(5.2, 0.45, 450)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ballast"]
+albedo_color = Color(0.13, 0.15, 0.19, 1)
+roughness = 0.92
+
+[sub_resource type="BoxMesh" id="BoxMesh_ballast"]
+material = SubResource("StandardMaterial3D_ballast")
+size = Vector3(7.5, 0.4, 450)
+
+[sub_resource type="Shader" id="Shader_ocean"]
+code = "shader_type spatial;
+
+uniform sampler2D ocean_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 moon_dir = vec3(0.312, 0.416, -0.854);
+varying vec3 wpos;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 p = wpos.xz;
+	mat2 rot = mat2(vec2(0.866, 0.5), vec2(-0.5, 0.866));
+
+	// Dual counter-drifting layers of AutoSprite ocean_1 texture for dark ripples & reflections
+	vec2 uv1 = p * 0.075 + vec2(TIME * 0.014, -TIME * 0.010);
+	vec2 uv2 = (rot * p) * 0.048 + vec2(-TIME * 0.011, TIME * 0.013);
+	vec3 o1 = texture(ocean_tex, uv1).rgb;
+	vec3 o2 = texture(ocean_tex, uv2).rgb;
+	vec3 tex_blend = (o1 * 0.58 + o2 * 0.42);
+
+	// Derive smooth ripple normals from texture luminance gradients + gentle swell
+	float h_x = dot(texture(ocean_tex, uv1 + vec2(0.008, 0.0)).rgb, vec3(0.333)) - dot(o1, vec3(0.333));
+	float h_z = dot(texture(ocean_tex, uv2 + vec2(0.0, 0.008)).rgb, vec3(0.333)) - dot(o2, vec3(0.333));
+	float swell_x = sin(p.x * 0.42 + p.y * 0.27 + TIME * 0.65) * 0.022;
+	float swell_z = cos(p.x * 0.31 - p.y * 0.49 + TIME * 0.52) * 0.022;
+	vec3 wn = normalize(vec3(h_x * 0.65 + swell_x, 1.0, h_z * 0.65 + swell_z));
+	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+
+	// Deep calm coastal navy base + subtle shimmer from ocean_1 crest highlights
+	ALBEDO = vec3(0.010, 0.020, 0.038) + tex_blend * 0.075;
+	METALLIC = 0.52;
+	ROUGHNESS = 0.15;
+	SPECULAR = 0.82;
+
+	// Soft reflections of the full orange moon and nearby cyan/magenta station neon
+	vec3 world_view = normalize(CAMERA_POSITION_WORLD - wpos);
+	vec3 refl = reflect(-world_view, wn);
+	float moon_spec = pow(max(dot(refl, moon_dir), 0.0), 42.0);
+	float moon_glint = smoothstep(0.18, 0.62, dot(tex_blend, vec3(0.5, 0.35, 0.15)));
+
+	float station_prox = exp(-length(p - vec2(5.5, -1.5)) * 0.055);
+	vec3 neon_refl = mix(vec3(0.12, 0.75, 0.95), vec3(0.85, 0.22, 0.75), 0.5 + 0.5 * sin(p.y * 0.35 + h_x * 8.0)) * station_prox * 0.16;
+
+	EMISSION = vec3(1.0, 0.46, 0.14) * moon_spec * (0.38 + 0.62 * moon_glint) + neon_refl * (0.4 + 0.8 * max(h_x + h_z, 0.0));
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ocean"]
+render_priority = 0
+shader = SubResource("Shader_ocean")
+shader_parameter/ocean_tex = ExtResource("8_ocean_tex")
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_ocean"]
+material = SubResource("ShaderMaterial_ocean")
+size = Vector2(960, 960)
+subdivide_width = 96
+subdivide_depth = 96
+
+[sub_resource type="Shader" id="Shader_corrugated_ceiling"]
+code = "shader_type spatial;
+varying vec3 lpos;
+void vertex() { lpos = VERTEX; }
+void fragment() {
+	float rib = 0.5 + 0.5 * sin(lpos.x * 52.0);
+	float panel_seam = 1.0 - smoothstep(0.0, 0.015, abs(fract(lpos.x * 0.5) - 0.5));
+	vec3 steel = mix(vec3(0.10, 0.12, 0.15), vec3(0.16, 0.18, 0.22), rib);
+	steel *= (1.0 - panel_seam * 0.35);
+	ALBEDO = steel;
+	METALLIC = 0.62;
+	ROUGHNESS = 0.46;
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ceiling"]
+render_priority = 0
+shader = SubResource("Shader_corrugated_ceiling")
+
+[sub_resource type="BoxMesh" id="BoxMesh_ceiling_panel"]
+material = SubResource("ShaderMaterial_ceiling")
+size = Vector3(7.88, 0.1, 3.55)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_roof_snow_cap"]
+albedo_color = Color(0.82, 0.87, 0.95, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="BoxMesh_roof_snow_cap"]
+material = SubResource("StandardMaterial3D_roof_snow_cap")
+size = Vector3(7.94, 0.08, 3.6)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_portal"]
+shading_mode = 0
+albedo_color = Color(3.4, 2.35, 1.18, 1)
+disable_receive_shadows = true
+
+[sub_resource type="BoxMesh" id="BoxMesh_portal"]
+material = SubResource("StandardMaterial3D_portal")
+size = Vector3(0.18, 2.38, 1.34)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sign_backing"]
+albedo_color = Color(0.05, 0.08, 0.11, 1)
+roughness = 0.4
+
+[sub_resource type="BoxMesh" id="BoxMesh_sign_backing"]
+material = SubResource("StandardMaterial3D_sign_backing")
+size = Vector3(2.12, 0.5, 0.38)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sign_rim"]
+shading_mode = 0
+albedo_color = Color(0.22, 1.85, 2.1, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sign_rim"]
+material = SubResource("StandardMaterial3D_sign_rim")
+size = Vector3(2.18, 0.55, 0.34)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cyan_led"]
+shading_mode = 0
+albedo_color = Color(0.25, 2.1, 2.4, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_cyan_led"]
+material = SubResource("StandardMaterial3D_cyan_led")
+size = Vector3(0.05, 0.016, 0.9)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_trigger"]
+size = Vector3(1.35, 2.5, 1.65)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_vending_pillar"]
+size = Vector3(1.85, 3.2, 1.05)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_bench"]
+size = Vector3(3.25, 0.65, 0.95)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_console_pillar"]
+size = Vector3(2.0, 3.2, 1.05)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_train_guard_south"]
+size = Vector3(0.4, 3.0, 12.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_train_guard_north"]
+size = Vector3(0.4, 3.0, 4.0)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_perimeter_ew"]
+size = Vector3(0.4, 2.5, 18.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_perimeter_ns"]
+size = Vector3(9.6, 2.5, 0.4)
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_snow"]
+emission_shape = 3
+emission_box_extents = Vector3(24, 1, 24)
+direction = Vector3(0.18, -1, 0.08)
+spread = 15.0
+initial_velocity_min = 0.95
+initial_velocity_max = 1.65
+gravity = Vector3(0, -0.2, 0)
+scale_min = 0.65
+scale_max = 1.4
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_snowflake_soft"]
+transparency = 1
+blend_mode = 1
+shading_mode = 0
+billboard_mode = 3
+billboard_keep_scale = true
+particles_anim_h_frames = 1
+particles_anim_v_frames = 1
+particles_anim_loop = false
+albedo_color = Color(0.88, 0.93, 1, 0.82)
+albedo_texture = ExtResource("9_snowflake_soft")
+
+[sub_resource type="QuadMesh" id="QuadMesh_snowflake"]
+material = SubResource("StandardMaterial3D_snowflake_soft")
+size = Vector2(0.065, 0.065)
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_player"]
+height = 1.8
+radius = 0.38
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_cam"]
+radius = 0.2
+
+[node name="YouBossCar1" type="Node3D"]
+script = ExtResource("1_hub")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_hub")
+
+[node name="MoonLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.906308, 0, -0.422618, -0.242404, 0.819152, 0.519837, 0.346189, 0.573576, -0.742404, 0, 18, 0)
+light_color = Color(0.86, 0.88, 0.98, 1)
+light_energy = 1.15
+shadow_enabled = true
+shadow_opacity = 0.6
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 45.0
+
+[node name="MoonSkyFill" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, 0, -0.5, -0.25, 0.866025, -0.433013, 0.433013, 0.5, 0.75, 0, 14, 0)
+light_color = Color(0.62, 0.72, 0.92, 1)
+light_energy = 0.48
+
+[node name="OrangeMoon" parent="." instance=ExtResource("6_red_moon")]
+transform = Transform3D(14.5, 0, 0, 0, 14.5, 0, 0, 0, 14.5, 42, 56, -115)
+
+[node name="Ocean" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 235, -0.88, 0)
+mesh = SubResource("PlaneMesh_ocean")
+
+[node name="SnowyShoreline" type="MeshInstance3D" parent="."]
+transform = Transform3D(0.992546, -0.121869, 0, 0.121869, 0.992546, 0, 0, 0, 1, 0.35, -0.82, 0)
+mesh = SubResource("BoxMesh_shore")
+
+[node name="TrackBallast" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.4, -1.02, 0)
+mesh = SubResource("BoxMesh_ballast")
+
+[node name="Platform" type="StaticBody3D" parent="."]
+
+[node name="PlatformMesh" type="MeshInstance3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.74, -0.45, 4.8)
+mesh = SubResource("BoxMesh_platform")
+
+[node name="PlatformSeawallFoundation" type="MeshInstance3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.74, -0.85, 4.8)
+mesh = SubResource("BoxMesh_seawall")
+
+[node name="SnowCurbs" type="Node3D" parent="Platform"]
+
+[node name="PlatformCollider" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.74, -0.45, 4.8)
+shape = SubResource("BoxShape3D_platform")
+
+[node name="CyanStepAccent" type="MeshInstance3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.16, 0.004, 3.1)
+mesh = SubResource("BoxMesh_cyan_led")
+
+[node name="VendingPillarCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.31, 1.6, -1.8)
+shape = SubResource("BoxShape3D_vending_pillar")
+
+[node name="BenchCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.93, 0.32, -1.8)
+shape = SubResource("BoxShape3D_bench")
+
+[node name="ConsolePillarCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.72, 1.6, -1.8)
+shape = SubResource("BoxShape3D_console_pillar")
+
+[node name="TrainWallSouthCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.08, 1.5, 7.65)
+shape = SubResource("BoxShape3D_train_guard_south")
+
+[node name="TrainWallNorthCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.08, 1.5, -2.75)
+shape = SubResource("BoxShape3D_train_guard_north")
+
+[node name="CoastEdgeGuardCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7.55, 1.25, 4.8)
+shape = SubResource("BoxShape3D_perimeter_ew")
+
+[node name="SouthEndGuardCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.74, 1.25, 14.0)
+shape = SubResource("BoxShape3D_perimeter_ns")
+
+[node name="NorthEndGuardCol" type="CollisionShape3D" parent="Platform"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.74, 1.25, -4.4)
+shape = SubResource("BoxShape3D_perimeter_ns")
+
+[node name="TrainStop" parent="." instance=ExtResource("4_train_stop")]
+transform = Transform3D(8.2, 0, 0, 0, 8.2, 0, 0, 0, 8.2, 2.85, 2.17, -1.8)
+
+[node name="CanopyCeilingAssembly" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.990268, -0.139173, 0, 0.139173, 0.990268, 2.85, 3.98, -1.78)
+
+[node name="SolidPanelCeiling" type="MeshInstance3D" parent="CanopyCeilingAssembly"]
+mesh = SubResource("BoxMesh_ceiling_panel")
+
+[node name="RoofSnowCap" type="MeshInstance3D" parent="CanopyCeilingAssembly"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
+mesh = SubResource("BoxMesh_roof_snow_cap")
+
+[node name="BoardingSign3D" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.86, 3.16, -1.78)
+
+[node name="SignBacking" type="MeshInstance3D" parent="BoardingSign3D"]
+mesh = SubResource("BoxMesh_sign_backing")
+
+[node name="SignCyanRim" type="MeshInstance3D" parent="BoardingSign3D"]
+mesh = SubResource("BoxMesh_sign_rim")
+
+[node name="FrontLabel" type="Label3D" parent="BoardingSign3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.195)
+pixel_size = 0.0034
+modulate = Color(1, 0.44, 0.38, 1)
+outline_modulate = Color(0.35, 0.05, 0.05, 1)
+text = "CAR 999 - BOARDING"
+font_size = 54
+outline_size = 6
+
+[node name="BackLabel" type="Label3D" parent="BoardingSign3D"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -0.195)
+pixel_size = 0.0034
+modulate = Color(1, 0.44, 0.38, 1)
+outline_modulate = Color(0.35, 0.05, 0.05, 1)
+text = "CAR 999 - BOARDING"
+font_size = 54
+outline_size = 6
+
+[node name="StationLights" type="Node3D" parent="."]
+
+[node name="CyanCanopyNeon" type="OmniLight3D" parent="StationLights"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.25, 3.85, -1.15)
+light_color = Color(0.22, 0.95, 1, 1)
+light_energy = 1.15
+omni_range = 7.5
+omni_attenuation = 1.45
+
+[node name="MagentaCanopyNeon" type="OmniLight3D" parent="StationLights"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.2, 3.75, -2.05)
+light_color = Color(1, 0.28, 0.86, 1)
+light_energy = 0.65
+omni_range = 6.5
+omni_attenuation = 1.55
+
+[node name="BenchCharacterFill" type="OmniLight3D" parent="StationLights"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.86, 1.85, -0.35)
+light_color = Color(0.75, 0.9, 1, 1)
+light_energy = 1.1
+omni_range = 4.5
+
+[node name="EndlessTrain" type="Node3D" parent="."]
+
+[node name="BoardingCar" parent="EndlessTrain" instance=ExtResource("5_car_open")]
+transform = Transform3D(0, 0, -7.6, 0, 7.6, 0, 7.6, 0, 0, -3.6, 1.673, 0.2)
+
+[node name="DoorwayPortalGlow" type="MeshInstance3D" parent="EndlessTrain"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.97, 1.24, 0.2)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_portal")
+
+[node name="DoorwayWarmBlast" type="OmniLight3D" parent="EndlessTrain"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.42, 1.4, 0.2)
+light_color = Color(1, 0.77, 0.4, 1)
+light_energy = 4.2
+shadow_enabled = true
+omni_range = 11.0
+
+[node name="DoorwayWarmSpill" type="SpotLight3D" parent="EndlessTrain"]
+transform = Transform3D(0, 0, 1, 0.173648, 0.984808, 0, -0.984808, 0.173648, 0, -2.05, 1.75, 0.2)
+light_color = Color(1, 0.8, 0.46, 1)
+light_energy = 5.0
+spot_range = 12.0
+spot_angle = 58.0
+
+[node name="BoardingTrigger" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.82, 1.2, 0.2)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="BoardingTrigger"]
+shape = SubResource("BoxShape3D_trigger")
+
+[node name="Snowfall" type="GPUParticles3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 9, 0)
+amount = 950
+lifetime = 7.5
+preprocess = 5.0
+visibility_aabb = AABB(-30, -14, -30, 60, 20, 60)
+process_material = SubResource("ParticleProcessMaterial_snow")
+draw_pass_1 = SubResource("QuadMesh_snowflake")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.35, 0.05, 5.2)
+script = ExtResource("2_player")
+
+[node name="Visual" type="Node3D" parent="Player"]
+transform = Transform3D(-0.965926, 0, -0.258819, 0, 1, 0, 0.258819, 0, -0.965926, 0, 0, 0)
+
+[node name="SpacemanModel" parent="Player/Visual" instance=ExtResource("3_spaceman")]
+transform = Transform3D(1.8, 0, 0, 0, 1.8, 0, 0, 0, 1.8, 0, 0, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CylinderShape3D_player")
+
+[node name="CameraPivot" type="Node3D" parent="Player"]
+transform = Transform3D(0.978148, 0, 0.207912, 0.021733, 0.994522, -0.102243, -0.206773, 0.104528, 0.972789, 0, 1.55, 0)
+
+[node name="SpringArm3D" type="SpringArm3D" parent="Player/CameraPivot"]
+shape = SubResource("SphereShape3D_cam")
+spring_length = 4.6
+
+[node name="Camera3D" type="Camera3D" parent="Player/CameraPivot/SpringArm3D"]
+current = true
+fov = 62.0
+
+[node name="IntroCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.85, 2.05, -7.2)
+current = false
+fov = 50.0
+
+[node name="TrainTitleIntroPlayer" type="AudioStreamPlayer" parent="."]
+bus = &"Master"
+
+[node name="OceanSoundPlayer" type="AudioStreamPlayer" parent="."]
+bus = &"Master"
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="HintLabel" type="Label" parent="UI"]
+visible = false
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -220.0
+offset_top = -64.0
+offset_right = 220.0
+offset_bottom = -28.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_colors/font_color = Color(1, 0.92, 0.72, 1)
+theme_override_colors/font_outline_color = Color(0.05, 0.07, 0.12, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 20
+text = "Walk into Car 999 Doorway to Board"
+horizontal_alignment = 1
+
+[node name="FlashOverlay" type="ColorRect" parent="UI"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 0.92, 0.76, 0)
+
+[node name="StatusLabel" type="Label" parent="UI"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -320.0
+offset_top = -50.0
+offset_right = 320.0
+offset_bottom = 50.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.15, 0.1, 0.04, 1)
+theme_override_font_sizes/font_size = 26
+text = "CAR 999 — BOARDING COMPLETE
+(Run entry triggered — press R or Space to return to Hub)"
+horizontal_alignment = 1
+vertical_alignment = 1
