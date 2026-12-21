@@ -41,6 +41,10 @@ const ARMOR_ICONS := {
 @export_group("Stock")
 ## Max purchases of EACH item per shop visit. When every item is sold out the shop closes.
 @export var max_purchases_per_item: int = 3
+## Consumables (HP Stim-Packs, grenades, throwables, scrolls) sell as a FULL stack per purchase at the unchanged price.
+## false = one item per purchase (old behaviour). Stack sizes come from each item's own cap (stim_pack_max,
+## WeaponDrops.throwable_stack_max / explosive_stack_max, SpellSystem.scroll_stack_max).
+@export var buy_full_stacks: bool = true
 @export_group("Items")
 ## No longer used: the shop sells HP Stim-Packs now (heal per injection = stim_heal_amount on health_hud.gd).
 @export var health_potion_heal_amount: float = 50.0
@@ -299,7 +303,7 @@ func _buy_inner(kind: String, cost: int, max_tier: int = -1) -> Dictionary:
 		"potion":
 			# HP Stim-Pack: goes into the stim count (press V to inject) instead of healing on the spot.
 			DataChips.spend(cost)
-			StimPacks.add(1)
+			StimPacks.add(StimPacks.stim_pack_max if buy_full_stacks else 1)
 			StimPacks.toast("HP Stim-Pack  %d/%d" % [StimPacks.count(), StimPacks.stim_pack_max])
 			return {"ok": true, "msg": "HP STIM-PACK // STIMS %d/%d" % [StimPacks.count(), StimPacks.stim_pack_max]}
 		"armor":
@@ -649,12 +653,13 @@ func buy_vending(index: int, machine: String = "hub") -> Dictionary:
 			return {"ok": false, "msg": "STACK FULL"}
 		var rolled := WeaponDrops.make_item(tid, str(e.get("element", "")))
 		roll_allowed_rarity(rolled, int(e.get("max_tier", -1)), vending_throwable_rarity_weights)
-		if not _stack_into_inventory(rolled) and not _add_to_inventory(rolled):
+		if not _give_consumable(rolled):
 			return {"ok": false, "msg": "INVENTORY FULL"}
 		DataChips.spend(cost) # the slot stays: buy again until the stack is full
 		return {"ok": true, "msg": "%s %s" % [ItemRarity.name_of(int(rolled.get("rarity", 0))).to_upper(), CheatState.display_name(str(rolled.get("name", kind))).to_upper()]}
 	var item: Dictionary = e.get("item", {})
-	if not _add_to_inventory(item):
+	var given := _give_consumable(item) if WeaponDrops.is_stackable(item) else _add_to_inventory(item)
+	if not given:
 		return {"ok": false, "msg": "INVENTORY FULL"}
 	DataChips.spend(cost)
 	e["sold"] = true
@@ -812,7 +817,7 @@ func buy_magic(index: int) -> Dictionary:
 		return {"ok": true, "msg": "TOTEM INSTALLED // %s" % CheatState.display_name(str(RelicDefs.get_def(id).get("name", "TOTEM"))).to_upper()}
 	if kind == "scroll":
 		var scroll := SpellSystem.make_scroll_item(str(e.get("id", "")))
-		if not _stack_scroll(scroll) and not _add_to_inventory(scroll):
+		if not _give_consumable(scroll, true):
 			return {"ok": false, "msg": "INVENTORY FULL"}
 		DataChips.spend(cost)
 		return {"ok": true, "msg": CheatState.display_name(str(scroll.get("name", "SCROLL"))).to_upper()}
@@ -1000,6 +1005,44 @@ func roll_allowed_rarity(item: Dictionary, max_tier: int = -1, weights: PackedIn
 		item["rarity"] = hi
 	WeaponDrops.refit_element(item) # element / status from the weapon's allowed list at this rarity
 	return item
+
+## Gives a purchased consumable: a full stack when buy_full_stacks is on (topping up matching stacks first, the rest in a
+## new slot), otherwise a single item. `scroll` selects the scroll stacking rules. False = nothing fitted (inventory full).
+func _give_consumable(item: Dictionary, scroll: bool = false) -> bool:
+	if not buy_full_stacks:
+		if scroll:
+			return _stack_scroll(item) or _add_to_inventory(item)
+		return _stack_into_inventory(item) or _add_to_inventory(item)
+	var cap: int = SpellSystem.scroll_stack_max if scroll else WeaponDrops.stack_max_of(item)
+	var need := maxi(cap, 1)
+	if Engine.has_meta(INVENTORY_META_KEY) and Engine.get_meta(INVENTORY_META_KEY) is Dictionary:
+		var st: Dictionary = (Engine.get_meta(INVENTORY_META_KEY) as Dictionary).duplicate(true)
+		var grid: Array = st.get("grid", []) if st.get("grid", []) is Array else []
+		for it in grid:
+			if need <= 0:
+				break
+			if not (it is Dictionary):
+				continue
+			var can: bool = SpellSystem.can_stack_scrolls(item, it) if scroll else WeaponDrops.can_stack(item, it)
+			var have: int = SpellSystem.scroll_count(it) if scroll else WeaponDrops.count_of(it)
+			if can and have < cap:
+				var add := mini(cap - have, need)
+				(it as Dictionary)["count"] = have + add
+				need -= add
+				var eq: Variant = st.get("equipped_weapon", {})
+				if eq is Dictionary and str((eq as Dictionary).get("id", "")) == str((it as Dictionary).get("id", "")):
+					(eq as Dictionary)["count"] = (it as Dictionary)["count"]
+		if need < cap:
+			Engine.set_meta(INVENTORY_META_KEY, st)
+			var ui = _player.get("inventory_ui") if _player != null else null
+			if ui != null and ui.has_method("refresh_from_state"):
+				ui.call("refresh_from_state", st, str(_player.get("inventory_toggle_key")))
+	if need <= 0:
+		return true
+	item["count"] = need
+	if _add_to_inventory(item):
+		return true
+	return need < cap # topped up part of a stack; only a total miss counts as full
 
 ## Tops up an existing matching stack (same throwable, rarity, element) instead of taking a new slot.
 func _stack_into_inventory(item: Dictionary) -> bool:
