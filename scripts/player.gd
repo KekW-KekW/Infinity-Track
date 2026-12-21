@@ -369,7 +369,7 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 		var w_model := str(sw.get("model_path", DEFAULT_WEAPON_MODELS.get(w_id, "res://assets/weapons/laser_light_blade.glb")))
 		inv_state = {
 			"character_id": str(profile.get("id", "armored_astronaut")),
-			"character_name": str(profile.get("name", "Space Nomad")),
+			"character_name": str(profile.get("name", "Nomad")),
 			"equipped_weapon": {
 				"id": w_id,
 				"name": str(sw.get("name", "Laser Light Blade")),

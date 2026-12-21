@@ -276,7 +276,7 @@ func _normalize_state() -> void:
 	_state["armor"] = armor
 	_double_old_armor_values()
 
-	_state["character_name"] = str(_state.get("character_name", "Space Nomad"))
+	_state["character_name"] = str(_state.get("character_name", "Nomad"))
 	WeaponDrops.merge_stacks(_state["grid"], str((_state.get("equipped_weapon", {}) as Dictionary).get("id", ""))) # explosives / throwables stack up to their caps
 	_merge_scroll_stacks()
 	_sync_equipped_count()
@@ -864,7 +864,7 @@ void fragment() {
 	_operative_label = Label.new()
 	_operative_label.position = Vector2(56, 50)
 	_operative_label.size = Vector2(430, 26)
-	_operative_label.text = "OPERATIVE // SPACE NOMAD"
+	_operative_label.text = "OPERATIVE // NOMAD"
 	_style_label(_operative_label, 15, MAGENTA)
 	_panel.add_child(_operative_label)
 
@@ -1311,7 +1311,7 @@ func _armor_icon_name(slot: String) -> String:
 func _refresh_view() -> void:
 	if _panel == null:
 		return
-	var name_txt := str(_state.get("character_name", "Space Nomad")).to_upper()
+	var name_txt := str(_state.get("character_name", "Nomad")).to_upper()
 	_operative_label.text = "OPERATIVE // %s" % name_txt
 	var used := 0
 	for it in (_state.get("grid", []) as Array):

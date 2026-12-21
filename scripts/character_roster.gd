@@ -14,7 +14,7 @@ const SELECTED_META_KEY := "infinity_train_selected_character"
 const CHARACTERS: Array[Dictionary] = [
 	{
 		"id": "armored_astronaut",
-		"name": "Space Nomad",
+		"name": "Nomad",
 		"age": 20,
 		# Portrait art (white studio background is keyed out in the UI shader)
 		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
@@ -31,7 +31,7 @@ const CHARACTERS: Array[Dictionary] = [
 	{
 		# Dec 18: Bow class. Half black, half neon dark green. Spawns with a Common Bow and 30 arrows.
 		"id": "bow_class",
-		"name": "Bow",
+		"name": "Arrow Head",
 		"age": 20,
 		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
 		"portrait_region": Rect2(600, 330, 860, 1450),
@@ -51,7 +51,7 @@ const CHARACTERS: Array[Dictionary] = [
 	{
 		# Dec 18: Zweihander class. Silver and black neon look. Spawns with a non-elemental Common Zweihander.
 		"id": "zweihander_class",
-		"name": "Zweihander",
+		"name": "Train Runner",
 		"age": 20,
 		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
 		"portrait_region": Rect2(600, 330, 860, 1450),
@@ -70,7 +70,7 @@ const CHARACTERS: Array[Dictionary] = [
 	{
 		# Dec 18: Wizard class. Fire Staff in hand plus a full offhand stack of Fire scrolls (fireball spells). Dec 18: blue palette + pointed hat.
 		"id": "wizard_class",
-		"name": "Wizard",
+		"name": "Merlin",
 		"age": 20,
 		"portrait_path": "res://assets/characters/armored_astronaut_portrait.png",
 		"portrait_region": Rect2(600, 330, 860, 1450),

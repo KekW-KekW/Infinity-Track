@@ -75,7 +75,7 @@ const CheatState := preload("res://scripts/cheats.gd")
 	"Fire beats Earth, Earth beats Water and Water beats Fire. Hitting a weak element with your Laser Light Blade deals 1.5x damage.",
 	"Frozen beats Earth, and Fire beats Frozen. Chill stacks slow a target until it freezes solid, and a frozen target shatters.",
 	"Over Charge powers your sprints, dodge rolls and blade attacks. Watch the meter before you commit to a fight.",
-	"A well-timed dodge roll makes the Space Nomad briefly untouchable. Roll through an attack, not away from it.",
+	"A well-timed dodge roll makes the Nomad briefly untouchable. Roll through an attack, not away from it.",
 	"Data Chips are dropped by defeated enemies. Spend them at the Station Shop that follows every Boss Car.",
 	"Every car you enter adds a year to your age. Reach your maximum age and the run is over.",
 	"Rare, Epic and Legendary gear can raise your maximum age, but only while you have it equipped.",
