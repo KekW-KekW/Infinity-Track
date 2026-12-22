@@ -187,6 +187,10 @@ const EDGES: Array = [
 @export var mystery_scenes: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/casino_car_1.tscn", "res://scenes/mario_car_1.tscn", "res://scenes/kart_car_1.tscn", "res://scenes/doom_car_1.tscn", "res://scenes/red_light_car_1.tscn"]
 ## Boss (crowned skull) cars. The Asylum return only comes up once its first visit has.
 @export var boss_scenes: Array[String] = ["res://scenes/reactor_car_1.tscn", "res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/asylum_return_car_1.tscn", "res://scenes/you_boss_car_1.tscn"]
+## Final boss: after this many Boss Cars are cleared in a run (RunManager.boss_cars_cleared), every boss node leads to final_boss_scene
+## (the "You" fight) and it is left out of the random boss pool before that. "" = no final boss.
+@export var final_boss_scene: String = "res://scenes/you_boss_car_1.tscn"
+@export var final_boss_after_cars: int = 3
 ## What a Mystery node turns out to be when picked.
 @export var mystery_enemy_chance: float = 0.55
 @export var mystery_elite_chance: float = 0.10
@@ -588,7 +592,12 @@ func _enemy_pool() -> Array:
 
 func _boss_pool() -> Array:
 	var pool: Array = []
+	# Dec 22: once final_boss_after_cars Boss Cars are cleared this run, the boss node is always the final boss; before that it never is.
+	if final_boss_scene != "" and ResourceLoader.exists(final_boss_scene) and int(_rm_get("boss_cars_cleared", 0)) >= final_boss_after_cars:
+		return [final_boss_scene]
 	for p in boss_scenes:
+		if p == final_boss_scene:
+			continue
 		if ResourceLoader.exists(p) and (p != _rm_get("asylum_return_boss_scene", "") or bool(_rm_get("asylum_completed", false))):
 			pool.append(p)
 	return pool
