@@ -143,7 +143,10 @@ const CHARACTERS: Array[Dictionary] = [
 		"hp": 75.0,
 		"overcharge": 140.0,
 		"starting_chips": 120,
-		"specialization": {"id": "thrown", "label": "THROWN ITEMS +1", "desc": "Throwing Knife, Dart, Shuriken, Kunai, Tomahawk, Javelin, Pilum, Chakram, Bolas, Throwing Club", "stamina_reduction": 1.0, "damage_mult": 1.75},
+		# Dec 22: class perks. move_speed_mult = walk/run speed, thrown_speed_mult = throw rate + throw animation of the melee throwables (never grenades)
+		"move_speed_mult": 1.15,
+		"thrown_speed_mult": 1.7,
+		"specialization": {"id": "thrown", "label": "THROWN ITEMS +1", "desc": "Throwing Knife, Dart, Shuriken, Kunai, Tomahawk, Javelin, Pilum, Chakram, Bolas, Throwing Club | +15% move speed | 1.7x throw speed", "stamina_reduction": 1.0, "damage_mult": 1.75},
 		"portrait_path": "res://assets/ui/class_portrait_speedy.png",
 		"portrait_plain": true,
 		# Cyber-oni mask, techwear jacket, scarf, carabiner and sneakers are built by class_gear.gd (kit "parkour")

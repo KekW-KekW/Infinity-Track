@@ -356,7 +356,9 @@ func _attack(id: String, extra: Dictionary) -> bool:
 	var t: Dictionary = mgr.call("begin_attack", id, player, facing, play_clip)
 	var el := get_node_or_null("/root/Elements")
 	var cd_mult: float = el.call("attack_cooldown_mult") if el != null else 1.0
-	_next_msec = now + int(maxf(float(t["cooldown"]) * cd_mult, 0.03) * 1000.0)
+	# Dec 22: class thrown speed (Speedy 1.7x): melee throwables only, never grenades / caltrops
+	var thrown_mult := float(CharacterRoster.get_selected_character().get("thrown_speed_mult", 1.0)) if SPEC_THROWN_ONLY.has(id) else 1.0
+	_next_msec = now + int(maxf(float(t["cooldown"]) * cd_mult / thrown_mult, 0.03) * 1000.0)
 	if play_clip:
 		var whip_clip := _clip("whip_lash", whip_clip_paths) if id == "whip" else &""
 		var gun_clip := &""
@@ -370,7 +372,7 @@ func _attack(id: String, extra: Dictionary) -> bool:
 			var clip_len: float = (player.get("anim_player") as AnimationPlayer).get_animation(whip_clip).length
 			player.call("play_action_clip", whip_clip, clip_len / maxf(float(t["cooldown"]) * 0.85, 0.3))
 		else:
-			player.call("play_action_clip", StringName(anims[_combo % anims.size()]), float(t["anim_speed"]))
+			player.call("play_action_clip", StringName(anims[_combo % anims.size()]), float(t["anim_speed"]) * thrown_mult)
 	_combo += 1
 	_tick += 1
 	if id != "whip" and (not auto or _tick % 4 == 1):

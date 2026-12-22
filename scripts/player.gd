@@ -414,6 +414,10 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 
 ## Classes with a "palette" in character_roster.gd (Bow, Zweihander) get the split neon body material. Space Nomad has none, so it is untouched.
 var _palette_class_id: String = ""
+## Dec 22: class run speed (roster "move_speed_mult", Speedy 1.15; 1.0 for everyone else).
+func _class_move_mult() -> float:
+	return float(CharacterRoster.get_selected_character().get("move_speed_mult", 1.0))
+
 func _apply_class_palette(profile: Dictionary) -> void:
 	var pal = profile.get("palette", null)
 	var look = profile.get("look", null) # Dec 20: classes with a "look" get a body repaint + the class outfit (class_gear.gd)
@@ -936,7 +940,7 @@ func _physics_process(delta: float) -> void:
 				click_stuck_time = 0.0
 
 	var swimming := _is_swimming()
-	var spd_mult := CheatState.speed_mult() * _slow_mult() # Speed cheat / enemy slow: scales target speed and acceleration together
+	var spd_mult := CheatState.speed_mult() * _slow_mult() * _class_move_mult() # Speed cheat / enemy slow: scales target speed and acceleration together
 	if swimming:
 		velocity.x = move_toward(velocity.x, move_dir.x * move_speed * spd_mult, acceleration * spd_mult * delta)
 		velocity.z = move_toward(velocity.z, move_dir.z * move_speed * spd_mult, acceleration * spd_mult * delta)
@@ -1007,7 +1011,7 @@ func _click_auto_jump(dir: Vector3) -> bool:
 		return true # already in it: keep going, the shortest way out beats standing still
 	var can_jump := jump_enabled and gravity > 0.0
 	if can_jump:
-		var spd_mult := CheatState.speed_mult()
+		var spd_mult := CheatState.speed_mult() * _class_move_mult()
 		var air_time := 2.0 * jump_velocity / gravity
 		var cur := Vector2(velocity.x, velocity.z).length()
 		var reach_speed := minf(move_speed * spd_mult, cur + move_accel * spd_mult * air_time * 0.5)
