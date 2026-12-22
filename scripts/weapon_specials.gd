@@ -49,8 +49,8 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 ## Added to every buildup value per rarity above kusarigama_base_rarity.
 @export var bleed_buildup_per_rarity: float = 2.0
 ## Burst damage as a fraction of the enemy's max HP at the base rarity.
-@export var bleed_burst_fraction: float = 0.20
-## Added to the burst fraction per rarity above the base rarity (0.02 = +2 percentage points).
+@export var bleed_burst_fraction: float = 0.10
+## Added to the burst fraction per rarity tier (0.02 = +2 percentage points); lower tiers lose it too, so every item scales.
 @export var bleed_burst_per_rarity: float = 0.02
 ## Poison kusarigama: the poison's strength is the hit damage x (1 + this x the bleed it would have built / 10).
 @export var kusarigama_poison_charge_scale: float = 0.25
@@ -63,7 +63,7 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 ## Bleed a Bleed weapon adds per hit (the battleaxe, kusarigama and harpoon keep their own numbers).
 @export var weapon_bleed_per_hit: float = 20.0
 ## Bleed a Bleed gun adds per bullet (guns fire fast, so less per hit) ...
-@export var gun_bleed_per_hit: float = 12.0
+@export var gun_bleed_per_hit: float = 6.0
 ## ... but its burst takes this much more of the enemy's max HP than a normal weapon's bleed burst.
 @export var gun_bleed_burst_multiplier: float = 1.5
 @export var gun_ids: PackedStringArray = PackedStringArray(["pistol", "machine_gun", "shotgun", "sniper_rifle"])
@@ -449,7 +449,7 @@ func kusarigama_bleed(held: float, rarity: int) -> float:
 	return curve(kusarigama_bleed_points, kusarigama_bleed_quick, held) + bleed_buildup_per_rarity * float(maxi(rarity - kusarigama_base_rarity, 0))
 
 func bleed_burst(rarity: int) -> float:
-	return bleed_burst_fraction + bleed_burst_per_rarity * float(maxi(rarity - kusarigama_base_rarity, 0))
+	return maxf(bleed_burst_fraction + bleed_burst_per_rarity * float(rarity - kusarigama_base_rarity), 0.0)
 
 func harpoon_fraction(rarity: int) -> float:
 	if harpoon_hp_fraction.is_empty():
