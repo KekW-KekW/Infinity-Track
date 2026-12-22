@@ -180,11 +180,12 @@ static func _roll_lucky() -> int:
 
 ## Hidden-chest odds (only used while `use_hidden_chest_odds` is true, i.e. when a hidden chest rolls its item): Common,
 ## Uncommon and Rare are more likely and Epic / Legendary less likely than the normal 75/18/13/9/5. The Lucky cheat still overrides.
-static var hidden_weight_common: int = 80
-static var hidden_weight_uncommon: int = 22
-static var hidden_weight_rare: int = 16
-static var hidden_weight_epic: int = 4
-static var hidden_weight_legend: int = 2
+## Dec 22: weights add up to 1000, so Rare = 6.0%, Epic 3.3%, Legendary 1.6%, Uncommon 19%, Common 70.1%.
+static var hidden_weight_common: int = 701
+static var hidden_weight_uncommon: int = 190
+static var hidden_weight_rare: int = 60
+static var hidden_weight_epic: int = 33
+static var hidden_weight_legend: int = 16
 static var use_hidden_chest_odds: bool = false
 
 ## Boss reward odds (only used while `use_boss_reward_odds` is true). Weights, so 0/30/20/10/5 is Common never,

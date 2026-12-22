@@ -118,12 +118,13 @@ signal run_won
 ## True = only items in the armor slots and the equipped weapon count. False = items carried in the [I] grid count too.
 @export var apply_max_age_only_when_equipped: bool = true
 @export_group("Boss Car Progression")
-## Added to the enemy HP + damage multiplier for every Boss Car cleared this run.
-@export var boss_enemy_scale_step: float = 0.5
-## Per Boss Car cleared: added to each of the Rare / Epic / Legendary drop probabilities (0.05 = 5 points).
-@export var boss_luck_high_tier_bonus: float = 0.05
-## Per Boss Car cleared: taken from each of the Common / Uncommon drop probabilities (never below 0).
-@export var boss_luck_low_tier_penalty: float = 0.05
+## Dec 22: added to the HP multiplier of every boss and miniboss for each Boss Car cleared (Conductor slain) this run (0.2 = +20% each).
+## Regular enemies stay at normal stats, and incoming enemy damage is no longer scaled.
+@export var boss_enemy_scale_step: float = 0.2
+## Dec 22: per boss or miniboss defeated this run: added to each of the Rare / Epic / Legendary drop probabilities (0.03 = 3 points).
+@export var boss_luck_high_tier_bonus: float = 0.03
+## Per boss or miniboss defeated this run: taken from each of the Common / Uncommon drop probabilities (never below 0).
+@export var boss_luck_low_tier_penalty: float = 0.03
 @export_group("")
 
 ## Base HP multiplier for every enemy, miniboss and boss (1.5 = +50% max HP; 1.0 = each car's own HP numbers). Applied once per
@@ -145,6 +146,8 @@ const REWARD_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.g
 const BOSS_SLAIN_TEXT := "CONDUCTOR SLAIN"
 
 var boss_cars_cleared: int = 0
+## Bosses (*_boss.gd) + minibosses (post_boss_miniboss_scripts) defeated this run; drives the drop luck above.
+var bosses_defeated: int = 0
 
 @export_group("Post-Boss Specialization")
 ## Dec 21: every Boss / Miniboss you beat offers a 4-way choice; the pick boosts damage of every weapon in that category.
@@ -707,16 +710,17 @@ func _apply_class_start() -> void:
 
 func _reset_progression() -> void:
 	boss_cars_cleared = 0
+	bosses_defeated = 0
 	for k in spec_stacks.keys():
 		spec_stacks[k] = 0
 	_spec_pending = 0
 	_apply_progression()
 
 func _apply_progression() -> void:
-	enemy_stat_multiplier = 1.0 + boss_cars_cleared * boss_enemy_scale_step
-	PlayerHealth.enemy_damage_multiplier = enemy_stat_multiplier
-	ItemRarity.boss_luck_bonus = boss_cars_cleared * boss_luck_high_tier_bonus
-	ItemRarity.boss_luck_penalty = boss_cars_cleared * boss_luck_low_tier_penalty
+	enemy_stat_multiplier = 1.0 + boss_cars_cleared * boss_enemy_scale_step # bosses + minibosses only (see _scale_enemy)
+	PlayerHealth.enemy_damage_multiplier = 1.0
+	ItemRarity.boss_luck_bonus = bosses_defeated * boss_luck_high_tier_bonus
+	ItemRarity.boss_luck_penalty = bosses_defeated * boss_luck_low_tier_penalty
 
 ## Watches every enemy that enters the tree, so no car or enemy script needs editing.
 func _on_node_added(node: Node) -> void:
@@ -734,6 +738,9 @@ func _on_node_added(node: Node) -> void:
 			and not node.is_connected("defeated", _on_boss_car_cleared):
 		node.connect("defeated", _on_boss_car_cleared, CONNECT_ONE_SHOT)
 	if scr != null and (scr.resource_path.ends_with("_boss.gd") or post_boss_miniboss_scripts.has(scr.resource_path.get_file())) \
+			and node.has_signal("defeated") and not node.is_connected("defeated", _on_boss_or_mini_luck):
+		node.connect("defeated", _on_boss_or_mini_luck, CONNECT_ONE_SHOT)
+	if scr != null and (scr.resource_path.ends_with("_boss.gd") or post_boss_miniboss_scripts.has(scr.resource_path.get_file())) \
 			and node.has_signal("defeated") and not node.is_connected("defeated", _on_boss_defeated_spec):
 		node.connect("defeated", _on_boss_defeated_spec, CONNECT_ONE_SHOT)
 	if scr != null and scr.resource_path.ends_with("_boss.gd") and node.has_signal("defeated") \
@@ -747,8 +754,8 @@ func _scale_enemy(node: Node) -> void:
 	if not (hp is float or hp is int):
 		return
 	var mult := _base_hp_multiplier(node, float(hp)) # enemy_hp_multiplier: every enemy, in or out of a run
-	if run_active and node.is_in_group("blade_target"):
-		mult *= enemy_stat_multiplier # Boss Car Progression
+	if run_active and node.is_in_group("blade_target") and _is_boss_or_mini(node):
+		mult *= enemy_stat_multiplier # Boss Car Progression: bosses and minibosses only
 	if mult == 1.0:
 		return
 	node.set("hp", float(hp) * mult)
@@ -756,6 +763,20 @@ func _scale_enemy(node: Node) -> void:
 		node.set("max_hp", float(node.get("max_hp")) * mult)
 		if node.has_signal("hp_changed"):
 			node.emit_signal("hp_changed", node.get("hp"), node.get("max_hp"))
+
+func _is_boss_or_mini(node: Node) -> bool:
+	var scr := node.get_script() as Script
+	if scr == null:
+		return false
+	var f := scr.resource_path.get_file()
+	return f.ends_with("_boss.gd") or post_boss_miniboss_scripts.has(f) or bonus_weapon_enemy_scripts.has(f)
+
+## Counts a boss / miniboss kill for the drop luck. The reward handlers connect first, so luck applies from the next drop on.
+func _on_boss_or_mini_luck(_b: Node = null) -> void:
+	if not run_active or PlayerHealth.is_dead:
+		return
+	bosses_defeated += 1
+	_apply_progression()
 
 ## enemy_hp_multiplier for a real enemy; 1.0 for the non-enemy scripts in enemy_hp_multiplier_skip_scripts and for unlimited
 ## test pools.
