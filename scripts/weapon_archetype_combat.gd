@@ -1261,6 +1261,25 @@ const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
 var _walk_saved: Dictionary = {} # the player's own roll/jump switches while a charge holds them off
 var _zc_start: int = -1
 var _zc_item: String = ""
+## Melee charge animation (shown while the attack button is held on any tier 1-4 melee weapon).
+@export_group("Melee Charge Animation")
+@export var charge_fx_enabled: bool = true
+## Orb at the weapon tip: radius at the start of the charge and when fully charged (metres).
+@export var charge_fx_orb_min: float = 0.08
+@export var charge_fx_orb_max: float = 0.32
+@export var charge_fx_light_energy: float = 2.5
+## Pulses per second while charging, and while the charge is ready.
+@export var charge_fx_pulse_hz: float = 5.0
+@export var charge_fx_ready_pulse_hz: float = 12.0
+## Inward-streaming sparks per second while charging.
+@export var charge_fx_spark_rate: float = 18.0
+## Colour of the orb once the charge is ready (blended with the weapon's element colour).
+@export var charge_fx_ready_color: Color = Color(1.0, 0.95, 0.7)
+var _cfx_node: Node3D
+var _cfx_mat: StandardMaterial3D
+var _cfx_light: OmniLight3D
+var _cfx_ready: bool = false
+var _cfx_spark_acc: float = 0.0
 
 const COMBO_TIER := {
 	"cleaver": 0, "tonfa": 0, "nunchaku": 0, "claws": 0,
@@ -1367,14 +1386,17 @@ func _step_zweihander_charge() -> void:
 	var id := _sync(eq)
 	if str(eq.get("id", "")) != _zc_item or not COMBO_TIER.has(id) or not _can_act(_player()):
 		_zc_start = -1
+		_melee_charge_clear()
 		specials.call("stop_shake")
 		return
 	var held := float(Time.get_ticks_msec() - _zc_start) / 1000.0
 	if _attack_held():
 		if held >= zweihander_charge_min_time:
 			specials.call("charge_shake", held)
+		_melee_charge_fx(held, id)
 		return
 	_zc_start = -1
+	_melee_charge_clear()
 	specials.call("stop_shake")
 	if _sw.is_empty() and Time.get_ticks_msec() >= _next_msec:
 		_attack_combo(id, eq, held >= zweihander_charge_min_time)
@@ -1760,3 +1782,68 @@ func _trail_step(delta: float) -> void:
 		_trail_im.surface_set_color(Color(col.r, col.g, col.b, a))
 		_trail_im.surface_add_vertex(p["b"])
 	_trail_im.surface_end()
+
+
+# ---- melee charge animation: glowing orb at the weapon tip that grows and pulses while held, ring + flash when ready
+
+func _melee_charge_fx(held: float, id: String) -> void:
+	if not charge_fx_enabled or car == null or not (car is Node3D):
+		return
+	var player := _player()
+	if player == null:
+		return
+	var tp := _tip_points()
+	var pos: Vector3 = (tp[1] as Vector3) if not tp.is_empty() else (player as Node3D).global_position + Vector3(0.0, 1.2, 0.0)
+	var col: Color = mgr.call("trail_color", id)
+	var is_ready := held >= zweihander_charge_min_time
+	if _cfx_node == null or not is_instance_valid(_cfx_node):
+		_cfx_node = Node3D.new()
+		_cfx_node.top_level = true
+		var mi := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 1.0
+		sm.height = 2.0
+		mi.mesh = sm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_cfx_mat = StandardMaterial3D.new()
+		_cfx_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_cfx_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_cfx_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mi.material_override = _cfx_mat
+		_cfx_node.add_child(mi)
+		_cfx_light = OmniLight3D.new()
+		_cfx_light.omni_range = 3.5
+		_cfx_light.shadow_enabled = false
+		_cfx_node.add_child(_cfx_light)
+		add_child(_cfx_node)
+		_cfx_ready = false
+		_cfx_spark_acc = 0.0
+	var span := maxf(zweihander_charge_min_time, 0.05)
+	var k := clampf(held / span, 0.0, 1.0)
+	var hz := charge_fx_ready_pulse_hz if is_ready else charge_fx_pulse_hz
+	var pulse := 0.5 + 0.5 * sin(held * TAU * hz)
+	var c := col.lerp(charge_fx_ready_color, 0.6) if is_ready else col
+	var r := lerpf(charge_fx_orb_min, charge_fx_orb_max, k) * (1.0 + 0.25 * pulse)
+	_cfx_node.global_position = pos
+	_cfx_node.scale = Vector3.ONE * r
+	_cfx_mat.albedo_color = Color(c.r, c.g, c.b, lerpf(0.35, 0.9, k) * (0.7 + 0.3 * pulse))
+	_cfx_light.light_color = c
+	_cfx_light.light_energy = charge_fx_light_energy * (0.3 + 0.7 * k) * (0.7 + 0.3 * pulse)
+	_cfx_light.scale = Vector3.ONE / maxf(r, 0.01) # keep the light range unscaled by the orb size
+	_cfx_spark_acc += charge_fx_spark_rate * get_process_delta_time() * (0.4 + k)
+	while _cfx_spark_acc >= 1.0:
+		_cfx_spark_acc -= 1.0
+		var off := Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized() * randf_range(0.5, 0.9)
+		_spark_burst(pos + off, c.lightened(0.2), 1, 1.2, 0.03, true)
+	if is_ready and not _cfx_ready:
+		_cfx_ready = true
+		if car is Node3D:
+			Fx.fx_shock_ring(car as Node3D, pos, 1.4, c, 0.3)
+		_spark_burst(pos, c.lightened(0.4), impact_spark_count, 5.0, 0.04, true)
+		_flash("CHARGED")
+
+func _melee_charge_clear() -> void:
+	_cfx_ready = false
+	if _cfx_node != null and is_instance_valid(_cfx_node):
+		_cfx_node.queue_free()
+	_cfx_node = null
