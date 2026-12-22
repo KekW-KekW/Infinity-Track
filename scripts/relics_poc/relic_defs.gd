@@ -65,6 +65,7 @@ const BOSSES: Array[Dictionary] = [
 	{"id": "pirate_captain", "num": 7, "name": "CYBORG PIRATE CAPTAIN", "car": "ISLAND", "scene": "island_car_1", "color": Color(1.0, 0.3, 0.85)},
 	{"id": "yeti", "num": 8, "name": "YETI", "car": "BROKEN CAR", "scene": "broken_car_1", "color": Color(0.78, 0.93, 1.0)},
 	{"id": "bark_sentinel", "num": 9, "name": "BARK SENTINEL", "car": "BIODOME FOREST", "scene": "forest_car_1", "color": Color(0.45, 1.0, 0.2)},
+	{"id": "techno_angler", "num": 10, "name": "TECHNO-ANGLER", "car": "FISHING CAR", "scene": "fishing_car_1", "color": Color(0.3, 0.95, 1.0)},
 ]
 
 ## trigger values used by the boss sets (handled in relics_poc_boss.gd), besides "timer" / "melee_hit" / "passive":
@@ -170,6 +171,17 @@ const BOSS_RELICS: Array[Dictionary] = [
 		"desc": "Elemental advantage hits amplified from 1.5x to 1.85x.", "color": Color(0.5, 1.0, 0.7)},
 	{"id": "vine_whip", "boss": "bark_sentinel", "num": 5, "name": "OVERGROWN VINE WHIP", "trigger": "timer", "tag": "EVERY 3S",
 		"desc": "Every 3s in combat a vine lashes, pulls and poisons a foe.", "color": Color(0.35, 0.95, 0.25)},
+	# 10 TECHNO-ANGLER (Fishing Car; behaviour in techno_angler_totems.gd, icons drawn for this set)
+	{"id": "taut_monofilament", "boss": "techno_angler", "num": 1, "name": "TAUT MONOFILAMENT", "trigger": "passive", "tag": "ON HIT",
+		"desc": "Melee hits tug smaller foes toward you; heavy strikes stagger.", "color": Color(0.55, 0.95, 1.0)},
+	{"id": "bulb_capacitor", "boss": "techno_angler", "num": 2, "name": "BULB CAPACITOR", "trigger": "passive", "tag": "LATE DODGE",
+		"desc": "Rolling through a hit at the last moment overcharges your next strike with shock.", "color": Color(0.3, 0.95, 1.0)},
+	{"id": "deep_hangar_lantern", "boss": "techno_angler", "num": 3, "name": "DEEP-HANGAR LANTERN", "trigger": "passive", "tag": "PASSIVE",
+		"desc": "A warm light surrounds you; foes inside it are slowed.", "color": Color(1.0, 0.68, 0.32)},
+	{"id": "saltwater_conduit", "boss": "techno_angler", "num": 4, "name": "SALTWATER CONDUIT", "trigger": "passive", "tag": "WATER HITS",
+		"desc": "Water-element hits leave a brief electrified puddle that shocks foes.", "color": Color(0.25, 0.8, 1.0)},
+	{"id": "hooked_pride", "boss": "techno_angler", "num": 5, "name": "HOOKED PRIDE", "trigger": "passive", "tag": "FIRST STRIKE",
+		"desc": "First strike on a full-health foe: a short speed and crit burst. 20s cooldown.", "color": Color(1.0, 0.8, 0.3)},
 ]
 
 static var _tex_cache: Dictionary = {}

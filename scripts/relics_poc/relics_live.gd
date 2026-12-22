@@ -36,6 +36,7 @@ const VisualAttachments := preload("res://scripts/relics_poc/relic_visual_attach
 	"mutant_boss.gd": "mutant_zombie",
 	"pirate_boss.gd": "pirate_captain",
 	"abominable_snowman_boss.gd": "yeti",
+	"techno_angler_boss.gd": "techno_angler",
 }
 ## Totems a defeated boss drops (random ones of its set that are not owned yet).
 @export var boss_relics_per_kill: int = 1
@@ -84,6 +85,11 @@ func _ready() -> void:
 	visuals.name = "RelicVisualAttachments"
 	visuals.set_script(VisualAttachments)
 	add_child(visuals)
+	# the Techno-Angler's five totems (Fishing Car) listen on their own node
+	var angler := Node.new()
+	angler.name = "TechnoAnglerTotems"
+	angler.set_script(load("res://scripts/relics_poc/techno_angler_totems.gd"))
+	add_child(angler)
 
 func _exit_tree() -> void:
 	PlayerHealth.damage_filter = Callable()
