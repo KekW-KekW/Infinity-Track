@@ -69,6 +69,8 @@ var _cards: Dictionary = {}            # character id -> Button
 var _pulse_tween: Tween = null
 var _play_pulse_tween: Tween = null
 var _locked: bool = false
+## Dec 22: dark overlay drawn over locked class cards.
+@export var locked_shade_color: Color = Color(0.0, 0.0, 0.0, 0.62)
 var _key_material: ShaderMaterial
 
 var _profile_placeholder: Label
@@ -277,6 +279,21 @@ func _make_character_card(c: Dictionary) -> Button:
 	_card_styles[cid] = sb
 	_cards[cid] = card
 	card.pressed.connect(_on_card_pressed.bind(c))
+	if not CharacterRoster.is_unlocked(c): # Dec 22: locked class = dimmed card + LOCKED overlay, selecting is blocked in _on_card_pressed
+		var shade := ColorRect.new()
+		shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+		shade.color = locked_shade_color
+		shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(shade)
+		var lock_lbl := Label.new()
+		lock_lbl.text = "LOCKED"
+		lock_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lock_lbl.add_theme_font_size_override("font_size", 22)
+		lock_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
+		card.add_child(lock_lbl)
 	return card
 
 func _build_profile_panel() -> PanelContainer:
@@ -483,7 +500,7 @@ func _make_button(label_text: String, primary: bool, min_size: Vector2) -> Butto
 # ---------------------------------------------------------------- selection
 
 func _on_card_pressed(c: Dictionary) -> void:
-	if _locked:
+	if _locked or not CharacterRoster.is_unlocked(c):
 		return
 	selected_profile = c
 	_highlight_card(str(c.get("id", "")))

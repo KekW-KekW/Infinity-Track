@@ -42,6 +42,7 @@ const CHARACTERS: Array[Dictionary] = [
 	{
 		# Dec 18: Bow class. Half black, half neon dark green. Spawns with a Common Bow and 30 arrows.
 		"id": "bow_class",
+		"unlocked": false, # Dec 22: starts locked on Character Select (cheat UNLOCK ALL CLASSES opens it)
 		"name": "Arrow Head",
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
@@ -72,6 +73,7 @@ const CHARACTERS: Array[Dictionary] = [
 	{
 		# Dec 18: Zweihander class. Silver and black neon look. Spawns with a non-elemental Common Zweihander.
 		"id": "zweihander_class",
+		"unlocked": false, # Dec 22: starts locked on Character Select (cheat UNLOCK ALL CLASSES opens it)
 		"name": "Train Runner",
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
@@ -100,6 +102,7 @@ const CHARACTERS: Array[Dictionary] = [
 	{
 		# Dec 18: Wizard class. Fire Staff in hand plus a full offhand stack of Fire scrolls (fireball spells). Dec 18: blue palette + pointed hat.
 		"id": "wizard_class",
+		"unlocked": false, # Dec 22: starts locked on Character Select (cheat UNLOCK ALL CLASSES opens it)
 		"name": "Merlin",
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
@@ -135,6 +138,12 @@ const CHARACTERS: Array[Dictionary] = [
 static func get_selected_specialization() -> Dictionary:
 	var sp: Variant = get_selected_character().get("specialization", {})
 	return sp if sp is Dictionary else {}
+
+## Dec 22: classes with "unlocked": false are locked on Character Select. The UNLOCK ALL CLASSES cheat flips this.
+static var unlock_all_classes: bool = false
+
+static func is_unlocked(c: Dictionary) -> bool:
+	return unlock_all_classes or bool(c.get("unlocked", true))
 
 static func get_characters() -> Array[Dictionary]:
 	return CHARACTERS

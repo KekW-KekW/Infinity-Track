@@ -8,6 +8,7 @@ extends CanvasLayer
 ## A small HUD tag in the top-left shows while any cheat is on.
 
 const FONT_PATH := "res://fonts/frosty_ui.tres"
+const CharacterRoster := preload("res://scripts/character_roster.gd")
 
 static var cheat_godmode: bool = false
 static var cheat_one_punch_man: bool = false
@@ -358,6 +359,11 @@ static func make_panel(font: Font, on_changed: Callable = Callable()) -> VBoxCon
 	box.add_child(shop_sub)
 	box.add_child(_toggle(font, "ATTACK HINTS", "SHOW BOSS ATTACK / DODGE CAPTIONS OUTSIDE THE TUTORIAL (TESTING)", cheat_attack_hints, func(on: bool) -> void:
 		cheat_attack_hints = on
+		if on_changed.is_valid():
+			on_changed.call()
+	))
+	box.add_child(_toggle(font, "UNLOCK ALL CLASSES", "OPENS EVERY LOCKED CLASS ON CHARACTER SELECT", CharacterRoster.unlock_all_classes, func(on: bool) -> void:
+		CharacterRoster.unlock_all_classes = on
 		if on_changed.is_valid():
 			on_changed.call()
 	))
