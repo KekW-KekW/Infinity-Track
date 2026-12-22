@@ -68,8 +68,10 @@ const ICE := Color(0.65, 0.92, 1.0)
 @export var knockback_enabled: bool = true
 
 @export_group("Weapon Tuning")
-## Multiplies every melee reach / hitbox length.
-@export var weapon_reach_multiplier: float = 1.0
+## Multiplies every melee reach / hitbox length, lane width and shock radius (Dec 22: 1.15 = every melee hitbox +15%).
+@export var weapon_reach_multiplier: float = 1.15
+## Dec 22: multiplies the hit radius of arrows, thrown weapons and bullets (+15%).
+@export var projectile_hit_radius_multiplier: float = 1.15
 ## Multiplies attack speed (wind-up and cooldown are divided by it).
 @export var weapon_speed_multiplier: float = 1.0
 ## Multiplies every projectile's flight speed.
@@ -595,17 +597,17 @@ func hitbox_of(id: String, swing: int = 0) -> Dictionary:
 	var reach := float(d["reach"]) * weapon_reach_multiplier
 	match str(d["hitbox"]):
 		"thrust":
-			return {"shape": "lane", "reach": reach, "width": float(d["width"])}
+			return {"shape": "lane", "reach": reach, "width": float(d["width"]) * weapon_reach_multiplier}
 		"overhead":
 			return {"shape": "circle", "offset": reach, "radius": float(d["shock_radius"]) * weapon_reach_multiplier,
 				"core": float(d["core_radius"])}
 		"glaive":
 			if swing % 2 == 0:
-				return {"shape": "lane", "reach": reach, "width": float(d["width"])}
+				return {"shape": "lane", "reach": reach, "width": float(d["width"]) * weapon_reach_multiplier}
 			return {"shape": "arc", "reach": float(d["arc_reach"]) * weapon_reach_multiplier, "half_angle": float(d["half_angle"])}
 		"hybrid":
 			return {"shape": "arc", "reach": reach, "half_angle": float(d["half_angle"]),
-				"lane_reach": float(d["chain_reach"]) * weapon_reach_multiplier, "width": float(d["width"])}
+				"lane_reach": float(d["chain_reach"]) * weapon_reach_multiplier, "width": float(d["width"]) * weapon_reach_multiplier}
 	return {"shape": "arc", "reach": reach, "half_angle": float(d.get("half_angle", 70.0))}
 
 func is_guarding() -> bool:
@@ -936,6 +938,7 @@ func _pick_arc(car: Node3D, player: Node3D, origin: Vector3, facing: Vector3, re
 
 ## Straight lane (thrusts, lashes, chain throws): `width` metres wide, `reach` long.
 func _pick_lane(car: Node3D, player: Node3D, origin: Vector3, facing: Vector3, reach: float, width: float) -> Array:
+	width *= weapon_reach_multiplier # Dec 22: lane width grows with the reach multiplier
 	var out: Array = []
 	var side := Vector3(facing.z, 0.0, -facing.x)
 	for t in _candidates():

@@ -279,7 +279,7 @@ func _strike_along(a: Vector3, b: Vector3) -> void:
 				if (a + seg * hu).distance_to(hc) <= hz.w:
 					head = true
 					u = hu
-		if head or (Vector2(off.x, off.z).length() <= HIT_RADIUS * float(def.get("hit_radius_scale", 1.0)) and absf(off.y) <= 1.3):
+		if head or (Vector2(off.x, off.z).length() <= HIT_RADIUS * float(manager.get("projectile_hit_radius_multiplier")) * float(def.get("hit_radius_scale", 1.0)) and absf(off.y) <= 1.3):
 			found.append({"t": t, "u": u, "head": head})
 	if found.is_empty():
 		return

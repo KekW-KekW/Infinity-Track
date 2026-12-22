@@ -54,7 +54,7 @@ const _HelperCheats := preload("res://scripts/cheats.gd")
 @export_group("Laser Light Blade")
 @export var blade_attack_cooldown: float = 0.65 # Dec 16: tier 1 speed (was 0.45)
 @export var blade_damage: float = 1.0
-@export var blade_reach: float = 2.4
+@export var blade_reach: float = 2.76 # Dec 22: +15% (was 2.4)
 @export var blade_hit_delay: float = 0.14
 @export_range(0.0, 2.0, 0.01) var slash_sound_volume: float = 0.8
 @export_range(0.0, 2.0, 0.01) var hit_marker_volume: float = 0.9
