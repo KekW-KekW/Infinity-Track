@@ -35,23 +35,85 @@ static func note_picked_up(amount: int) -> void:
 	run_picked_up += amount
 
 static func add(amount: int) -> void:
+	init_profiles()
 	balance = maxi(balance + amount, 0)
+	_save_active()
 
 static func spend(amount: int) -> bool:
+	init_profiles()
 	if amount > balance:
 		return false
 	balance -= amount
+	_save_active()
 	return true
 
 static func reset() -> void:
 	balance = 0
 	run_picked_up = 0
+	_save_active()
+
+## ---- Save profiles (Save 1 / 2 / 3): the active slot's chip balance is written to disk on every change ----
+const PROFILE_SAVE_PATH := "user://save_profiles.cfg"
+const PROFILE_SLOT_COUNT := 3
+static var active_slot: int = 1
+static var _profiles_loaded: bool = false
+
+## Loads the active slot's chips into `balance` (once; later calls do nothing).
+static func init_profiles() -> void:
+	if _profiles_loaded:
+		return
+	_profiles_loaded = true
+	var cfg := ConfigFile.new()
+	cfg.load(PROFILE_SAVE_PATH)
+	active_slot = clampi(int(cfg.get_value("profiles", "active_slot", 1)), 1, PROFILE_SLOT_COUNT)
+	balance = maxi(int(cfg.get_value("slot_%d" % active_slot, "chips", 0)), 0)
+	run_picked_up = 0
+
+static func get_slot_chips(slot: int) -> int:
+	if slot == active_slot and _profiles_loaded:
+		return balance
+	var cfg := ConfigFile.new()
+	cfg.load(PROFILE_SAVE_PATH)
+	return maxi(int(cfg.get_value("slot_%d" % slot, "chips", 0)), 0)
+
+## Switches to another save slot and loads its chips.
+static func set_active_slot(slot: int) -> void:
+	init_profiles()
+	active_slot = clampi(slot, 1, PROFILE_SLOT_COUNT)
+	var cfg := ConfigFile.new()
+	cfg.load(PROFILE_SAVE_PATH)
+	balance = maxi(int(cfg.get_value("slot_%d" % active_slot, "chips", 0)), 0)
+	run_picked_up = 0
+	cfg.set_value("profiles", "active_slot", active_slot)
+	cfg.save(PROFILE_SAVE_PATH)
+
+## Wipes a save slot (and zeroes the balance if it is the active one).
+static func delete_slot(slot: int) -> void:
+	init_profiles()
+	var cfg := ConfigFile.new()
+	cfg.load(PROFILE_SAVE_PATH)
+	cfg.set_value("slot_%d" % slot, "chips", 0)
+	cfg.save(PROFILE_SAVE_PATH)
+	if slot == active_slot:
+		balance = 0
+		run_picked_up = 0
+
+static func _save_active() -> void:
+	if not _profiles_loaded:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(PROFILE_SAVE_PATH)
+	cfg.set_value("profiles", "active_slot", active_slot)
+	cfg.set_value("slot_%d" % active_slot, "chips", balance)
+	cfg.save(PROFILE_SAVE_PATH)
 
 ## Death: keep keep_on_death_fraction of this run's picked-up chips (rounded down, never more than you hold); the rest are lost.
 static func reset_on_death() -> void:
+	init_profiles()
 	var keep := mini(int(floor(run_picked_up * keep_on_death_fraction)), balance)
 	balance = maxi(keep, 0)
 	run_picked_up = 0
+	_save_active()
 
 ## Call whenever an enemy takes damage; the first call starts its kill timer.
 static func note_hit(enemy: Node) -> void:

@@ -10,6 +10,7 @@ enum HubState {
 }
 
 const CheatState := preload("res://scripts/cheats.gd")
+const DataChips := preload("res://scripts/data_chips.gd")
 const ControlsList := preload("res://scripts/controls_list.gd")
 const CLOSED_CAR_SCENE := preload("res://assets/hub/train_car_closed.glb")
 const SNOW_CURB_SCENE := preload("res://assets/hub/snow_curb_1.glb")
@@ -939,9 +940,128 @@ void fragment() {
 
 	_build_settings_overlay()
 	_build_credits_overlay()
+	_build_save_profile_ui()
 
 func _on_exit_game_pressed() -> void:
 	get_tree().quit()
+
+# ---- Save profiles: floppy-disk button (top-left of the main menu), active-profile label, Save 1/2/3 switch + delete ----
+var save_profile_root: Control
+var save_profile_label: Label
+var save_profile_panel: PanelContainer
+var save_profile_rows: VBoxContainer
+var _save_delete_armed: int = 0
+
+func _build_save_profile_ui() -> void:
+	DataChips.init_profiles()
+	save_profile_root = Control.new()
+	save_profile_root.name = "SaveProfileRoot"
+	save_profile_root.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	save_profile_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	save_profile_root.visible = false
+	intro_ui_root.add_child(save_profile_root)
+
+	var btn := Button.new()
+	btn.position = Vector2(18, 18)
+	btn.custom_minimum_size = Vector2(62, 62)
+	btn.size = Vector2(62, 62)
+	btn.tooltip_text = "Save profiles"
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var empty_sb := StyleBoxEmpty.new()
+	for sn in ["normal", "hover", "pressed", "focus"]:
+		btn.add_theme_stylebox_override(sn, empty_sb)
+	save_profile_root.add_child(btn)
+
+	# Blue-gradient 3D box with a floppy disk drawn on top.
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.36, 0.68, 1.0))
+	grad.set_color(1, Color(0.05, 0.16, 0.46))
+	var gtex := GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.fill_from = Vector2(0.3, 0.0)
+	gtex.fill_to = Vector2(0.7, 1.0)
+	gtex.width = 64
+	gtex.height = 64
+	var art := Control.new()
+	art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(art)
+	art.draw.connect(func() -> void:
+		var hov := btn.is_hovered()
+		var r := Rect2(Vector2.ZERO, art.size)
+		art.draw_rect(Rect2(Vector2(3, 5), r.size), Color(0, 0, 0, 0.45))
+		art.draw_texture_rect(gtex, r, false, Color(1.25, 1.25, 1.25) if hov else Color.WHITE)
+		art.draw_line(Vector2(1, 1), Vector2(r.size.x - 1, 1), Color(0.8, 0.93, 1.0, 0.95), 3.0)
+		art.draw_line(Vector2(1, 1), Vector2(1, r.size.y - 1), Color(0.8, 0.93, 1.0, 0.95), 3.0)
+		art.draw_line(Vector2(1, r.size.y - 1), Vector2(r.size.x - 1, r.size.y - 1), Color(0.01, 0.04, 0.16, 1.0), 3.0)
+		art.draw_line(Vector2(r.size.x - 1, 1), Vector2(r.size.x - 1, r.size.y - 1), Color(0.01, 0.04, 0.16, 1.0), 3.0)
+		# floppy disk body (clipped top-right corner), shutter, label
+		var body := PackedVector2Array([Vector2(14, 12), Vector2(41, 12), Vector2(50, 21), Vector2(50, 50), Vector2(14, 50)])
+		art.draw_colored_polygon(body, Color(0.07, 0.09, 0.14))
+		art.draw_rect(Rect2(21, 12, 20, 13), Color(0.78, 0.82, 0.88))
+		art.draw_rect(Rect2(34, 14, 4, 9), Color(0.25, 0.28, 0.34))
+		art.draw_rect(Rect2(19, 31, 26, 19), Color(0.93, 0.95, 0.98))
+		art.draw_rect(Rect2(22, 36, 20, 2), Color(0.55, 0.62, 0.78))
+		art.draw_rect(Rect2(22, 41, 20, 2), Color(0.55, 0.62, 0.78))
+	)
+
+	save_profile_label = Label.new()
+	save_profile_label.position = Vector2(90, 30)
+	save_profile_label.add_theme_font_size_override("font_size", 20)
+	save_profile_label.add_theme_color_override("font_color", Color(0.75, 0.93, 1.0))
+	save_profile_label.add_theme_color_override("font_outline_color", Color(0.0, 0.05, 0.15))
+	save_profile_label.add_theme_constant_override("outline_size", 6)
+	save_profile_root.add_child(save_profile_label)
+
+	save_profile_panel = PanelContainer.new()
+	save_profile_panel.position = Vector2(18, 90)
+	save_profile_panel.add_theme_stylebox_override("panel", _make_cyber_panel_style(Color(0.30, 0.62, 1.0)))
+	save_profile_panel.visible = false
+	save_profile_root.add_child(save_profile_panel)
+	save_profile_rows = VBoxContainer.new()
+	save_profile_rows.add_theme_constant_override("separation", 8)
+	save_profile_panel.add_child(save_profile_rows)
+
+	btn.pressed.connect(func() -> void:
+		_save_delete_armed = 0
+		save_profile_panel.visible = not save_profile_panel.visible
+		_refresh_save_profile_ui()
+	)
+	menu_buttons_box.visibility_changed.connect(func() -> void:
+		save_profile_root.visible = menu_buttons_box.visible
+		if not menu_buttons_box.visible:
+			save_profile_panel.visible = false
+	)
+	_refresh_save_profile_ui()
+
+func _refresh_save_profile_ui() -> void:
+	save_profile_label.text = "ACTIVE: SAVE %d  |  %d DATA CHIPS" % [DataChips.active_slot, DataChips.balance]
+	for ch in save_profile_rows.get_children():
+		ch.queue_free()
+	for slot in range(1, DataChips.PROFILE_SLOT_COUNT + 1):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var is_active: bool = slot == DataChips.active_slot
+		var sel := _make_cyber_button("%sSAVE %d  (%d CHIPS)" % ["> " if is_active else "", slot, DataChips.get_slot_chips(slot)], is_active, 40)
+		sel.custom_minimum_size = Vector2(260, 40)
+		sel.pressed.connect(func() -> void:
+			DataChips.set_active_slot(slot)
+			_save_delete_armed = 0
+			_refresh_save_profile_ui()
+		)
+		row.add_child(sel)
+		var del := _make_cyber_button("SURE?" if _save_delete_armed == slot else "DELETE", false, 40)
+		del.custom_minimum_size = Vector2(110, 40)
+		del.pressed.connect(func() -> void:
+			if _save_delete_armed == slot:
+				_save_delete_armed = 0
+				DataChips.delete_slot(slot)
+			else:
+				_save_delete_armed = slot
+			_refresh_save_profile_ui()
+		)
+		row.add_child(del)
+		save_profile_rows.add_child(row)
 
 func _make_cyber_panel_style(border_col: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
