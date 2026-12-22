@@ -19,9 +19,9 @@ const CHARACTERS: Array[Dictionary] = [
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
 		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
 		"hp": 100.0,
-		"overcharge": 100.0,
+		"overcharge": 80.0,
 		"starting_chips": 45,
-		"specialization": {"id": "small", "label": "SMALL WEAPONS +1", "desc": "Laser Light Blade, Cleaver, Tonfa, Nunchaku, Claws", "stamina_reduction": 1.0, "damage_mult": 1.75},
+		"specialization": {"id": "small", "label": "SMALL WEAPONS +2", "desc": "Laser Light Blade, Cleaver, Tonfa, Nunchaku, Claws", "stamina_reduction": 2.0, "damage_mult": 1.75},
 		# Dec 20: class portrait (black background, shown as it is) + the matching 3D look (class_gear.gd builds the outfit)
 		"portrait_path": "res://assets/ui/class_portrait_space_nomad.jpg",
 		"portrait_plain": true,
@@ -47,10 +47,10 @@ const CHARACTERS: Array[Dictionary] = [
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
 		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
-		"hp": 100.0,
-		"overcharge": 100.0,
+		"hp": 80.0,
+		"overcharge": 130.0,
 		"starting_chips": 90,
-		"specialization": {"id": "bow_thrown", "label": "BOW & THROWN +1", "desc": "Bow, Whip, Kusarigama, Harpoon, Boomerang, thrown weapons (not Caltrops)", "stamina_reduction": 1.0, "damage_mult": 1.75},
+		"specialization": {"id": "bow_thrown", "label": "BOW & THROWN +2", "desc": "Bow, Whip, Kusarigama, Harpoon, Boomerang, thrown weapons (not Caltrops)", "stamina_reduction": 2.0, "damage_mult": 1.75},
 		# Dec 20: class portrait (black background, shown as it is)
 		"portrait_path": "res://assets/ui/class_portrait_bow.jpg",
 		"portrait_plain": true,
@@ -78,7 +78,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
 		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
-		"hp": 100.0,
+		"hp": 140.0,
 		"overcharge": 100.0,
 		"starting_chips": 30,
 		"specialization": {"id": "heavy", "label": "HEAVY WEAPONS +1", "desc": "Tier 3 & 4 melee, Chainsaw", "stamina_reduction": 1.0, "damage_mult": 1.75},
@@ -107,10 +107,10 @@ const CHARACTERS: Array[Dictionary] = [
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
 		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
-		"hp": 100.0,
-		"overcharge": 100.0,
+		"hp": 70.0,
+		"overcharge": 70.0,
 		"starting_chips": 60,
-		"specialization": {"id": "staves_scrolls", "label": "STAVES & SCROLLS +1", "desc": "All Staves and Scrolls", "stamina_reduction": 1.0, "damage_mult": 1.9},
+		"specialization": {"id": "staves_scrolls", "label": "STAVES & SCROLLS +2", "desc": "All Staves and Scrolls", "stamina_reduction": 2.0, "damage_mult": 1.9},
 		# Dec 20: class portrait (black background, shown as it is)
 		"portrait_path": "res://assets/ui/class_portrait_mage.jpg",
 		"portrait_plain": true,

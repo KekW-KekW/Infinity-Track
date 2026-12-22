@@ -11,6 +11,7 @@ const DataChips := preload("res://scripts/data_chips.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
 const StimPacks := preload("res://scripts/stim_packs.gd")
 const StimPackHud := preload("res://scripts/stim_pack_hud.gd")
+const CharacterRoster := preload("res://scripts/character_roster.gd")
 const DEATH_SONG_PATH := "res://Music/Hotel You Died.mp3"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 
@@ -168,9 +169,10 @@ var _copy_btn: Button
 
 func _ready() -> void:
 	layer = 20
-	PlayerHealth.max_health = max_health
+	var _cls := CharacterRoster.get_selected_character() # Dec 21: the class's own HP / Over Charge replace the scene defaults
+	PlayerHealth.max_health = float(_cls.get("hp", max_health))
 	PlayerHealth.low_health_threshold = low_health_threshold
-	PlayerOvercharge.overcharge_max = overcharge_max
+	PlayerOvercharge.overcharge_max = float(_cls.get("overcharge", overcharge_max))
 	PlayerOvercharge.sprint_speed_multiplier = sprint_speed_multiplier
 	PlayerOvercharge.sprint_drain_rate = sprint_drain_rate
 	PlayerOvercharge.blade_attack_stamina_cost = blade_attack_stamina_cost
