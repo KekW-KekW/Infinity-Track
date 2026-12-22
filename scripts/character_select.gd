@@ -58,12 +58,15 @@ void fragment() {
 
 @export var fade_duration: float = 0.35
 ## Class card size (height is 40% shorter than the old 400 so all cards sit side by side on screen).
-@export var card_size: Vector2 = Vector2(160, 176)
+@export var card_size: Vector2 = Vector2(110, 134)
 ## Profile panel never gets narrower than this; the class cards shrink (down to min_card_width) so everything fits the window.
 @export var profile_panel_min_width: float = 440.0
-@export var min_card_width: float = 110.0
+@export var min_card_width: float = 80.0
+## Gap between a class card's frame and its portrait.
+@export var card_frame_inset: int = 5
+@export var card_gap: float = 8.0
 @export var back_button_position: Vector2 = Vector2(28, 24)
-@export var profile_panel_height: float = 530.0
+@export var profile_panel_height: float = 480.0
 ## Stat bars (HP / Over Charge): number of segments, and the value that fills the whole bar.
 @export var bar_segments: int = 12
 @export var hp_bar_max: float = 160.0
@@ -177,10 +180,10 @@ func _build_ui() -> void:
 	var roster := HBoxContainer.new()
 	roster.alignment = BoxContainer.ALIGNMENT_CENTER
 	roster.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	roster.add_theme_constant_override("separation", 14)
+	roster.add_theme_constant_override("separation", int(card_gap))
 	# Fit: cards share whatever width is left after margins, gaps and the profile panel
 	var n := maxi(CharacterRoster.get_characters().size(), 1)
-	var avail := get_viewport_rect().size.x - 112.0 - 14.0 * (n - 1)
+	var avail := profile_panel_min_width - card_gap * (n - 1) # the strip is as wide as the profile card below it
 	_card_w = clampf(avail / n, min_card_width, card_size.x)
 	for c in CharacterRoster.get_characters():
 		roster.add_child(_make_character_card(c))
@@ -191,8 +194,13 @@ func _build_ui() -> void:
 	body.add_child(body_spacer)
 	var prof_panel := _build_profile_panel()
 	prof_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
-	body.add_child(prof_panel)
-	root.add_child(roster) # class cards: one strip along the bottom, above BACK / PLAY
+	var right_col := VBoxContainer.new() # right side: class card strip on top, profile card under it
+	right_col.add_theme_constant_override("separation", 12)
+	right_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	roster.alignment = BoxContainer.ALIGNMENT_BEGIN
+	right_col.add_child(roster)
+	right_col.add_child(prof_panel)
+	body.add_child(right_col)
 
 	# Bottom bar: BACK (left) ... PLAY (right)
 	var bottom := HBoxContainer.new()
@@ -232,10 +240,9 @@ func _make_character_card(c: Dictionary) -> Button:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.035, 0.05, 0.09, 0.92)
 	sb.set_border_width_all(2)
-	sb.border_width_left = 4
 	sb.border_color = Color(0.30, 0.40, 0.52, 0.75)
-	sb.corner_radius_top_right = 14
-	sb.corner_radius_bottom_left = 14
+	sb.corner_radius_top_right = 10
+	sb.corner_radius_bottom_left = 10
 	sb.corner_radius_top_left = 3
 	sb.corner_radius_bottom_right = 3
 	sb.shadow_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.0)
@@ -252,19 +259,19 @@ func _make_character_card(c: Dictionary) -> Button:
 	inner.set_anchors_preset(Control.PRESET_FULL_RECT)
 	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		inner.add_theme_constant_override(side, 12)
+		inner.add_theme_constant_override(side, card_frame_inset)
 	card.add_child(inner)
 
 	var vb := VBoxContainer.new()
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_theme_constant_override("separation", 8)
 	inner.add_child(vb)
 
 	var portrait := TextureRect.new()
 	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED # fills the whole frame (art is cropped, not letterboxed)
+	portrait.clip_contents = true
 	portrait.material = _key_material
 	if c.has("palette"):
 		var pal: Dictionary = c["palette"]
@@ -289,13 +296,36 @@ func _make_character_card(c: Dictionary) -> Button:
 		portrait.texture = tex
 	vb.add_child(portrait)
 
+	# Name strip along the bottom edge of the portrait
 	var name_lbl := Label.new()
 	name_lbl.text = str(c.get("name", "???")).to_upper()
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	name_lbl.add_theme_font_size_override("font_size", 16 if _card_w >= 150.0 else 13)
+	name_lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	name_lbl.offset_left = card_frame_inset
+	name_lbl.offset_right = -card_frame_inset
+	name_lbl.offset_bottom = -card_frame_inset
+	name_lbl.offset_top = -card_frame_inset - 22
+	name_lbl.add_theme_font_size_override("font_size", 12)
 	name_lbl.add_theme_color_override("font_color", TEXT_MAIN)
-	vb.add_child(name_lbl)
+	var strip := StyleBoxFlat.new()
+	strip.bg_color = Color(0.0, 0.0, 0.0, 0.72)
+	name_lbl.add_theme_stylebox_override("normal", strip)
+	card.add_child(name_lbl)
+
+	# Selection bar under the card (lit only for the selected class)
+	var sel_bar := ColorRect.new()
+	sel_bar.color = CYAN
+	sel_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sel_bar.anchor_left = 0.08
+	sel_bar.anchor_right = 0.92
+	sel_bar.anchor_top = 1.0
+	sel_bar.anchor_bottom = 1.0
+	sel_bar.offset_top = 3
+	sel_bar.offset_bottom = 7
+	sel_bar.visible = false
+	card.add_child(sel_bar)
+	card.set_meta("sel_bar", sel_bar)
 
 	var cid := str(c.get("id", ""))
 	_card_styles[cid] = sb
@@ -313,7 +343,7 @@ func _make_character_card(c: Dictionary) -> Button:
 		lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lock_lbl.add_theme_font_size_override("font_size", 22)
+		lock_lbl.add_theme_font_size_override("font_size", 15)
 		lock_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
 		card.add_child(lock_lbl)
 	return card
@@ -564,20 +594,20 @@ func _highlight_card(selected_id: String) -> void:
 		if cid == selected_id:
 			sb.border_color = CYAN
 			sb.set_border_width_all(3)
-			sb.border_width_left = 5
 			sb.shadow_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.45)
 			sb.shadow_size = 12
 			# Hover/pressed share the selected look so the glow stays while hovered
 			card.add_theme_stylebox_override("hover", sb)
 			card.add_theme_stylebox_override("pressed", sb)
+			(card.get_meta("sel_bar") as ColorRect).visible = true
 			_pulse_tween = create_tween().set_loops()
 			_pulse_tween.tween_property(sb, "shadow_size", 22, 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 			_pulse_tween.tween_property(sb, "shadow_size", 10, 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		else:
 			sb.border_color = Color(0.30, 0.40, 0.52, 0.75)
 			sb.set_border_width_all(2)
-			sb.border_width_left = 4
 			sb.shadow_size = 0
+			(card.get_meta("sel_bar") as ColorRect).visible = false
 
 func _show_profile(c: Dictionary) -> void:
 	var weapon: Dictionary = c.get("starting_weapon", {})
