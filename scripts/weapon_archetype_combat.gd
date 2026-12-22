@@ -32,6 +32,8 @@ const BULLET_GUNS := ["pistol", "machine_gun", "shotgun", "sniper_rifle"]
 @export var fallback_anim_names: PackedStringArray = PackedStringArray(["sword_regular_a", "sword_regular_b"])
 ## Rolling cancels any hold-to-charge (whip, kusarigama, boomerang, bow, shotgun slug, grenades, throwing weapons).
 @export var cancel_charge_on_roll: bool = true
+## Charge-hold camera shake strength for thrown weapons (grenades, throwing weapons, boomerang) as a fraction of the whip shake. Bow and guns never shake.
+@export_range(0.0, 1.0, 0.05) var throwable_charge_shake_scale: float = 0.3
 ## Aimed weapons (bow, pistol, machine gun, shotgun, grenade launcher, sniper): crosshair the whole time one is equipped.
 ## Holding right click focuses (the sniper keeps its full scope): slight zoom, tighter spread, less recoil.
 const FOCUS_WEAPONS := ["bow", "pistol", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
@@ -503,7 +505,9 @@ func _step_charge() -> void:
 	if _charge_id == "pipe_bomb" and _step_pipe_in_hand(held):
 		return
 	if _attack_held():
-		if not _charge_id in NO_SHAKE_CHARGE and not _is_throwable(_charge_id) and not _is_t7(_charge_id):
+		if _charge_id == "boomerang" or _is_throwable(_charge_id) or _is_t7(_charge_id): # thrown weapons: weak shake; bow/guns: none
+			specials.call("charge_shake", held, throwable_charge_shake_scale)
+		elif not _charge_id in NO_SHAKE_CHARGE:
 			specials.call("charge_shake", held)
 		return
 	specials.call("stop_shake")

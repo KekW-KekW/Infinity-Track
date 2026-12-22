@@ -697,8 +697,8 @@ func _apply_class_start() -> void:
 		return
 	PlayerOvercharge.overcharge_max = float(prof.get("overcharge", PlayerOvercharge.overcharge_max))
 	var chips := int(prof.get("starting_chips", 0))
-	if chips > 0:
-		DataChips.add(chips)
+	if chips > DataChips.balance: # tops the balance up to the class's starting chips (kept chips from a past run count)
+		DataChips.add(chips - DataChips.balance)
 	if _base_blade_cost < 0.0:
 		_base_blade_cost = PlayerOvercharge.blade_attack_stamina_cost
 	var spec: Dictionary = prof.get("specialization", {})

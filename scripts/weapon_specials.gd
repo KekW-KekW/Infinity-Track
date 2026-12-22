@@ -714,7 +714,7 @@ func _step_bleed(delta: float) -> void:
 # ---------------------------------------------------------------- charge shake
 
 ## Shakes the camera for a charge held `held` seconds (0 = stop and restore).
-func charge_shake(held: float) -> void:
+func charge_shake(held: float, scale: float = 1.0) -> void:
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	if held <= charge_shake_delay or cam == null:
 		stop_shake()
@@ -724,7 +724,7 @@ func charge_shake(held: float) -> void:
 		_shake_cam = cam
 		_shake_base = Vector2(cam.h_offset, cam.v_offset)
 	var k := clampf((held - charge_shake_delay) / maxf(charge_max_time - charge_shake_delay, 0.1), 0.0, 1.0)
-	var amp := charge_shake_max * k * k
+	var amp := charge_shake_max * k * k * scale
 	cam.h_offset = _shake_base.x + randf_range(-amp, amp)
 	cam.v_offset = _shake_base.y + randf_range(-amp, amp)
 
