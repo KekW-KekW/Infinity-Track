@@ -359,6 +359,8 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 			if not starter.is_empty():
 				ItemRarityScript.roll_item(starter, int(sw.get("rarity", 0)))
 				starter["rarity"] = int(sw.get("rarity", 0))
+				if int(sw.get("count", 0)) > 1: # Dec 22: throwable stack (Speedy starts with full stacks)
+					starter["count"] = int(sw["count"])
 				inv_state = {
 					"character_id": str(profile.get("id", "")),
 					"character_name": str(profile.get("name", "")),
@@ -373,6 +375,8 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 				if not extra.is_empty():
 					ItemRarityScript.roll_item(extra, int((si as Dictionary).get("rarity", 0)))
 					extra["rarity"] = int((si as Dictionary).get("rarity", 0))
+					if int((si as Dictionary).get("count", 0)) > 1:
+						extra["count"] = int((si as Dictionary)["count"])
 					(inv_state["items"] as Array).append(extra)
 			Engine.set_meta(INVENTORY_META_KEY, inv_state.duplicate(true))
 	if inv_state.is_empty():

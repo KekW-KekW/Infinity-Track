@@ -88,6 +88,8 @@ static func class_spec_for(id: String, _rarity: int) -> Dictionary:
 			inside = SPEC_SMALL.has(id)
 		"bow_thrown":
 			inside = SPEC_BOW_THROWN.has(id)
+		"thrown": # Dec 22: Speedy (Parkour) - melee throwables only, no grenades / Caltrops
+			inside = SPEC_THROWN_ONLY.has(id)
 		"heavy":
 			inside = category_of(id) == "heavy"
 	if not inside:
@@ -99,7 +101,7 @@ func class_damage_mult(id: String, rarity: int) -> float:
 	var sp := class_spec_for(id, rarity)
 	if sp.is_empty():
 		return 1.0
-	var need := spec_thrown_min_rarity if (str(sp.get("id", "")) == "bow_thrown" and SPEC_THROWN_ONLY.has(id)) else spec_min_rarity
+	var need := spec_thrown_min_rarity if (["bow_thrown", "thrown"].has(str(sp.get("id", ""))) and SPEC_THROWN_ONLY.has(id)) else spec_min_rarity
 	return float(sp.get("damage_mult", 1.0)) if rarity >= need else 1.0
 
 ## Post-boss picks: the damage multiplier for the weapon's category.
