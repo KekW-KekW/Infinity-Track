@@ -39,7 +39,9 @@ const VisualAttachments := preload("res://scripts/relics_poc/relic_visual_attach
 ## Totems a defeated boss drops (random ones of its set that are not owned yet).
 @export var boss_relics_per_kill: int = 1
 ## Chance that clearing every enemy of a car without a boss drops one regular totem not owned yet (0 = never).
-@export_range(0.0, 1.0, 0.01) var car_clear_relic_chance: float = 0.29
+@export_range(0.0, 1.0, 0.01) var car_clear_relic_chance: float = 0.20
+## Dec 22: the car-clear drop only starts once this many Boss Cars (Conductors) are slain this run (1 = after the first; 0 = from the start).
+@export var car_clear_relic_min_boss_cars: int = 1
 ## Bosses take totem damage, but totems cannot pull, shove, slow or stun them.
 @export var bosses_immune_to_relic_control: bool = true
 ## Scenes (file name contains one of these) where totems are cleared: the run is over or has not started.
@@ -365,7 +367,12 @@ func _on_boss_defeated(_boss: Variant, id: int) -> void:
 
 func _on_car_cleared() -> void:
 	var mgr := _mgr()
-	if mgr == null or not relics_live_enabled or _car_has_boss or randf() >= car_clear_relic_chance:
+	if mgr == null or not relics_live_enabled or _car_has_boss:
+		return
+	var rm := get_node_or_null("/root/RunManager")
+	if rm != null and int(rm.get("boss_cars_cleared")) < car_clear_relic_min_boss_cars:
+		return
+	if randf() >= car_clear_relic_chance:
 		return
 	var have := 0
 	var pool: Array[String] = []
