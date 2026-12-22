@@ -66,7 +66,7 @@ void fragment() {
 @export var card_frame_inset: int = 5
 @export var card_gap: float = 8.0
 @export var back_button_position: Vector2 = Vector2(28, 24)
-@export var profile_panel_height: float = 452.0
+@export var profile_panel_height: float = 490.0
 ## Stat bars (HP / Over Charge): number of segments, and the value that fills the whole bar.
 @export var bar_segments: int = 12
 @export var hp_bar_max: float = 160.0
@@ -168,6 +168,7 @@ func _build_ui() -> void:
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.add_theme_font_size_override("font_size", 14)
 	subtitle.add_theme_color_override("font_color", TEXT_DIM)
+	subtitle.visible = false # frees the height the profile card needs
 	root.add_child(subtitle)
 
 	var body := HBoxContainer.new()
@@ -445,7 +446,7 @@ func _build_profile_panel() -> PanelContainer:
 	slot.add_child(slot_row)
 
 	_weapon_icon = TextureRect.new()
-	_weapon_icon.custom_minimum_size = Vector2(110, 56)
+	_weapon_icon.custom_minimum_size = Vector2(110, 50)
 	_weapon_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_weapon_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_weapon_icon.material = _key_material

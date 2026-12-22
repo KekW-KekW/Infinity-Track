@@ -21,7 +21,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"hp": 100.0,
 		"overcharge": 80.0,
 		"starting_chips": 45,
-		"specialization": {"id": "small", "label": "SMALL WEAPONS +2", "desc": "Laser Light Blade, Cleaver, Tonfa, Nunchaku, Claws", "stamina_reduction": 2.0, "damage_mult": 1.75},
+		"specialization": {"id": "small", "label": "SMALL WEAPONS +2", "desc": "Laser Blade, Cleaver, Tonfa, Nunchaku, Claws", "stamina_reduction": 2.0, "damage_mult": 1.75},
 		# Dec 20: class portrait (black background, shown as it is) + the matching 3D look (class_gear.gd builds the outfit)
 		"portrait_path": "res://assets/ui/class_portrait_space_nomad.jpg",
 		"portrait_plain": true,
