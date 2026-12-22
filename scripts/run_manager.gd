@@ -886,6 +886,10 @@ func _show_boss_slain(_boss: Node = null) -> void:
 	var slain_script := (_boss.get_script() as Script) if _boss != null else null
 	if slain_script != null and slain_script.resource_path.get_file() == "knight_boss.gd":
 		l.text = "BLACK KNIGHT SLAIN"
+	var you_win := slain_script != null and slain_script.resource_path.get_file() == "you_boss.gd"
+	if you_win: # Dec 22: beating the final "You" fight wins the game
+		l.text = "YOU WIN THE GAME"
+		run_won.emit()
 	l.set_anchors_preset(Control.PRESET_CENTER)
 	l.offset_left = -620.0
 	l.offset_right = 620.0
@@ -899,7 +903,7 @@ func _show_boss_slain(_boss: Node = null) -> void:
 		var bold := (load("res://fonts/frosty_ui.tres") as FontVariation).duplicate() as FontVariation
 		bold.variation_embolden = 0.5
 		l.add_theme_font_override("font", bold)
-	l.add_theme_font_size_override("font_size", 120)
+	l.add_theme_font_size_override("font_size", 100 if you_win else 120)
 	l.add_theme_color_override("font_color", Color.WHITE)
 	l.add_theme_color_override("font_outline_color", Color.BLACK)
 	l.add_theme_constant_override("outline_size", 18)
@@ -910,7 +914,7 @@ func _show_boss_slain(_boss: Node = null) -> void:
 	var tw := layer.create_tween()
 	tw.tween_method(fade, 0.0, 1.0, 0.25)
 	tw.parallel().tween_property(l, "scale", Vector2.ONE, 0.35).from(Vector2.ONE * 1.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_method(fade, 1.0, 1.0, 2.6)
+	tw.tween_method(fade, 1.0, 1.0, 5.0 if you_win else 2.6)
 	tw.tween_method(fade, 1.0, 0.0, 0.7)
 	tw.tween_callback(layer.queue_free)
 
