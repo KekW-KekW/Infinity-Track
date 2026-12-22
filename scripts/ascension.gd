@@ -21,7 +21,7 @@ const LEVELS: Array[String] = [
 	"Bosses attack faster.",
 	"You begin the run wounded (half health).",
 	"Fewer stims drop from enemies.",
-	"Less gold: you start with 10 fewer credits.",
+	"Less gold: you start with 50 fewer credits.",
 	"One less stim slot.",
 	"Two fewer stim slots.",
 	"Healing is gradual over time, not instant.",
@@ -49,7 +49,7 @@ static var miniboss_speed_mult: float = 1.5 ## level 7
 static var boss_speed_mult: float = 1.5 ## level 8
 static var start_hp_fraction: float = 0.5 ## level 9
 static var stim_drop_chance_mult: float = 0.5 ## level 10 (stim drop chance per kill x this)
-static var start_credits_penalty: int = 10 ## level 11
+static var start_credits_penalty: int = 50 ## level 11
 static var stim_slots_lost_a: int = 1 ## level 12
 static var stim_slots_lost_b: int = 2 ## level 13 (replaces level 12's loss, total)
 static var stim_heal_rate_per_second: float = 10.0 ## level 14

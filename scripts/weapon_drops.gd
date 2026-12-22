@@ -243,12 +243,9 @@ static func tokens_of(id: String) -> Array:
 		return base
 	return base.filter(func(t) -> bool: return not banned.has(str(t)))
 
-## Banned element tokens for weapon `id`. The guns carry Bleed only as their base status, so the Bleed ban (level 21) leaves them be.
+## Banned element tokens for weapon `id` (guns keep spawning at level 21 but lose their base Bleed: plain damage).
 static func _banned_for(id: String) -> Array:
-	var banned := Ascension.banned_tokens()
-	if gun_magazines.has(id):
-		banned = banned.filter(func(t) -> bool: return str(t) != "Bleed")
-	return banned
+	return Ascension.banned_tokens()
 
 ## True when ascension rules (19-22) remove weapon `id` from every drop / shop pool.
 static func banned_by_ascension(id: String) -> bool:
@@ -262,8 +259,8 @@ static func banned_by_ascension(id: String) -> bool:
 		orig = [] if str(fixed_element[id]) == "" else [str(fixed_element[id])]
 	else:
 		orig = (allowed_elements[id] as Array) if allowed_elements.has(id) else ALL_ELEMENTS
-	if orig.is_empty():
-		return false
+	if orig.is_empty() or gun_magazines.has(id):
+		return false # guns are never removed: with Bleed banned they just roll no status
 	return tokens_of(id).is_empty() # every element it could roll is banned
 
 ## Lowest / highest rarity weapon `id` can exist at, as Vector2i(lowest, highest): min_rarity / max_rarity, plus the rule that

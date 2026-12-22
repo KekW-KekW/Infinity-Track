@@ -916,7 +916,7 @@ func _is_boss_or_mini(node: Node) -> bool:
 
 ## Counts a boss / miniboss kill for the drop luck. The reward handlers connect first, so luck applies from the next drop on.
 func _on_boss_or_mini_luck(_b: Node = null) -> void:
-	if not run_active or PlayerHealth.is_dead:
+	if not run_active or PlayerHealth.is_dead or _b2b_in_second: # ascension 25: a boss pair counts as one fight
 		return
 	bosses_defeated += 1
 	_apply_progression()
@@ -1177,7 +1177,7 @@ func _show_notice(text: String, col: Color) -> void:
 # ---------------------------------------------------------------- post-boss specialization choice
 
 func _on_boss_defeated_spec(_boss: Node = null) -> void:
-	if not post_boss_choice_enabled or not run_active or PlayerHealth.is_dead:
+	if not post_boss_choice_enabled or not run_active or PlayerHealth.is_dead or _b2b_in_second:
 		return
 	_spec_pending += 1
 	if _spec_layer == null:
