@@ -378,6 +378,14 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 					if int((si as Dictionary).get("count", 0)) > 1:
 						extra["count"] = int((si as Dictionary)["count"])
 					(inv_state["items"] as Array).append(extra)
+			# Dec 22: classes with "starting_ammo_fraction" (Marine) start every magazine gun at that share of its full ammo
+			if profile.has("starting_ammo_fraction"):
+				for gi: Variant in [inv_state.get("equipped_weapon", {})] + (inv_state["items"] as Array):
+					var gm: Dictionary = WeaponDropsScript.gun_of(gi)
+					if not gm.is_empty():
+						var rounds := int(round(float(int(gm["size"]) + int(gm["max_reserve"])) * float(profile["starting_ammo_fraction"])))
+						(gi as Dictionary)["mag"] = mini(rounds, int(gm["size"]))
+						(gi as Dictionary)["reserve"] = maxi(rounds - int(gm["size"]), 0)
 			Engine.set_meta(INVENTORY_META_KEY, inv_state.duplicate(true))
 	if inv_state.is_empty():
 		var sw: Dictionary = profile.get("starting_weapon", {})

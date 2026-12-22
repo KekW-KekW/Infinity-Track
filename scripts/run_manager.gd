@@ -995,6 +995,7 @@ func _on_you_defeated(_boss: Node = null) -> void:
 	if Ascension.active(25) and not _b2b_in_second:
 		return # level 25: the first of the two You fights
 	_won_this_run = true
+	CharacterRoster.mark_game_beaten() # Dec 22: opens the "unlock_on_win" classes (Marine) on the active save profile
 	var cid := str(CharacterRoster.get_selected_character().get("id", ""))
 	var stars_before := Ascension.stars_of(cid)
 	var gained := Ascension.award_win(cid)

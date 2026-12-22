@@ -27,7 +27,9 @@ const CHARACTERS: Array[Dictionary] = [
 		"portrait_plain": true,
 		"look": {
 			"kit": "nomad",
-			"plate": Color(0.8, 0.82, 0.86), "suit": Color(0.085, 0.08, 0.075), "plate_metal": 0.85, "plate_rough": 0.36,
+			# Dec 21: near-black armour with a little shine; head_scale = size of the head / helmet (1.0 = the model's own)
+			"plate": Color(0.075, 0.075, 0.085), "suit": Color(0.03, 0.03, 0.032), "plate_metal": 0.9, "plate_rough": 0.26,
+			"head_scale": 0.7,
 			"led_a": Color(1.0, 0.45, 0.08), "led_b": Color(1.0, 0.45, 0.08), "led_strength": 2.4,
 			"visor": Color(1.0, 0.62, 0.08), "cloth": Color(0.34, 0.26, 0.17),
 		},
@@ -56,7 +58,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"portrait_plain": true,
 		# Dec 20: green ranger look (body repaint + outfit built by class_gear.gd; replaces the split neon palette)
 		"look": {
-			"kit": "ranger",
+			"kit": "ranger", "head_scale": 0.7,
 			"plate": Color(0.33, 0.47, 0.35), "suit": Color(0.05, 0.055, 0.05), "plate_metal": 0.45, "plate_rough": 0.55,
 			"led_a": Color(0.25, 0.95, 1.0), "led_b": Color(0.25, 0.95, 1.0), "led_strength": 2.2,
 			"visor": Color(0.25, 0.95, 1.0), "cloth": Color(0.17, 0.22, 0.12), "fletch": Color(1.0, 0.5, 0.88),
@@ -116,7 +118,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"portrait_plain": true,
 		# Dec 20: arcane technomancer look (hood, faceless helmet, circuit cloak, rune vials; replaces the blue palette + pointed hat)
 		"look": {
-			"kit": "mage",
+			"kit": "mage", "head_scale": 0.7,
 			"plate": Color(0.15, 0.14, 0.16), "suit": Color(0.05, 0.05, 0.058), "plate_metal": 0.6, "plate_rough": 0.5,
 			"led_a": Color(1.0, 0.5, 0.1), "led_b": Color(1.0, 0.5, 0.1), "led_strength": 2.0,
 			"visor": Color(1.0, 0.5, 0.1), "hood": Color(0.15, 0.14, 0.16), "cloth": Color(0.25, 0.13, 0.38), "circuit": Color(0.78, 0.55, 1.0),
@@ -132,6 +134,74 @@ const CHARACTERS: Array[Dictionary] = [
 		# Dec 21: spare bag item (Common Cleaver)
 		"starting_items": [{"archetype": "cleaver", "rarity": 0, "element": ""}],
 	},
+	{
+		# Dec 22: Parkour class "Speedy". Melee throwables only (no grenades, explosives or Caltrops), one full stack of each.
+		"id": "parkour_class",
+		"unlocked": false, # starts locked on Character Select like the other extra classes (cheat UNLOCK ALL CLASSES opens it)
+		"name": "Speedy",
+		"age": 20,
+		"hp": 75.0,
+		"overcharge": 140.0,
+		"starting_chips": 120,
+		"specialization": {"id": "thrown", "label": "THROWN ITEMS +1", "desc": "Throwing Knife, Dart, Shuriken, Kunai, Tomahawk, Javelin, Pilum, Chakram, Bolas, Throwing Club", "stamina_reduction": 1.0, "damage_mult": 1.75},
+		"portrait_path": "res://assets/ui/class_portrait_speedy.png",
+		"portrait_plain": true,
+		# Cyber-oni mask, techwear jacket, scarf, carabiner and sneakers are built by class_gear.gd (kit "parkour")
+		"look": {
+			"kit": "parkour",
+			"plate": Color(0.1, 0.105, 0.115), "suit": Color(0.035, 0.037, 0.042), "plate_metal": 0.25, "plate_rough": 0.62,
+			"led_a": Color(0.2, 0.95, 1.0), "led_b": Color(1.0, 0.2, 0.75), "led_strength": 2.0,
+			"visor": Color(0.2, 0.95, 1.0), "cloth": Color(0.46, 0.36, 0.2), "mask": Color(0.33, 0.34, 0.37), "hair": Color(0.045, 0.04, 0.045),
+		},
+		"starting_weapon": {
+			"id": "throwing_knife",
+			"archetype": "throwing_knife", "rarity": 0, "element": "", "count": 10,
+			"name": "Throwing Knife",
+			"icon_path": "res://assets/weapons/archetype_icons/throwing_knife.png",
+		},
+		# one full stack of every other melee throwable goes in the bag
+		"starting_items": [{"archetype": "dart", "rarity": 0, "element": "", "count": 10},
+			{"archetype": "shuriken", "rarity": 0, "element": "", "count": 10},
+			{"archetype": "kunai", "rarity": 0, "element": "", "count": 10},
+			{"archetype": "tomahawk", "rarity": 0, "element": "", "count": 5},
+			{"archetype": "chakram", "rarity": 0, "element": "", "count": 5},
+			{"archetype": "pilum", "rarity": 0, "element": "", "count": 5},
+			{"archetype": "javelin", "rarity": 0, "element": "", "count": 3},
+			{"archetype": "throwing_club", "rarity": 0, "element": "", "count": 3},
+			{"archetype": "bolas", "rarity": 0, "element": "", "count": 3}],
+	},
+	{
+		# Dec 22: Marine class. Woodland-camo trooper; opens after the game has been beaten once on the active save profile.
+		"id": "marine_class",
+		"unlocked": false,
+		"unlock_on_win": true,
+		"lock_reason": "Locked Class (Unlocked after beating the game once)",
+		"name": "Marine",
+		"age": 20,
+		"hp": 110.0,
+		"overcharge": 90.0,
+		"starting_chips": 50,
+		"specialization": {"id": "guns", "label": "GUNS +2", "desc": "Pistol, Machine Gun, Sniper Rifle, Grenade Launcher", "stamina_reduction": 2.0, "damage_mult": 1.75},
+		"portrait_path": "res://assets/ui/class_portrait_marine.jpg",
+		"portrait_plain": true,
+		# camo = woodland camouflage over the suit (camo_a..camo_d = its four colours, camo_scale = blotch size)
+		"look": {
+			"kit": "marine", "head_scale": 0.7,
+			"plate": Color(0.24, 0.26, 0.15), "suit": Color(0.14, 0.16, 0.09), "plate_metal": 0.12, "plate_rough": 0.74,
+			"camo": 1.0, "camo_scale": 46.0,
+			"led_a": Color(1.0, 0.5, 0.08), "led_b": Color(1.0, 0.5, 0.08), "led_strength": 1.6,
+			"visor": Color(0.2, 0.9, 1.0), "tac_led": Color(0.2, 0.75, 1.0), "cloth": Color(0.21, 0.2, 0.1), "skin": Color(0.6, 0.43, 0.33),
+		},
+		"starting_weapon": {
+			"id": "pistol",
+			"archetype": "pistol", "rarity": 0, "element": "",
+			"name": "Pistol",
+			"icon_path": "res://assets/weapons/archetype_icons/pistol.png",
+		},
+		# The other three starter guns go in the bag; every starter gun carries this share of its full ammo.
+		"starting_items": [{"archetype": "machine_gun", "rarity": 0, "element": ""}, {"archetype": "shotgun", "rarity": 0, "element": ""}, {"archetype": "sniper_rifle", "rarity": 0, "element": ""}],
+		"starting_ammo_fraction": 0.5,
+	},
 ]
 
 ## Dec 21: the selected class's starting Weapon Specialization ({} when none is selected).
@@ -143,7 +213,24 @@ static func get_selected_specialization() -> Dictionary:
 static var unlock_all_classes: bool = false
 
 static func is_unlocked(c: Dictionary) -> bool:
-	return unlock_all_classes or bool(c.get("unlocked", true))
+	return unlock_all_classes or bool(c.get("unlocked", true)) or (bool(c.get("unlock_on_win", false)) and is_game_beaten())
+
+## Dec 22: "beaten the game once" flag, kept per save profile (Save 1 / 2 / 3) in its own small file.
+const WIN_SAVE_PATH := "user://class_unlocks.cfg"
+const DataChips := preload("res://scripts/data_chips.gd") # active_slot = the save profile in use
+
+static func is_game_beaten() -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(WIN_SAVE_PATH) != OK:
+		return false
+	return bool(cfg.get_value("slot_%d" % DataChips.active_slot, "game_beaten", false))
+
+## Called when a run is won (RunManager, the You fight): classes with "unlock_on_win" open on the active save profile.
+static func mark_game_beaten() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(WIN_SAVE_PATH)
+	cfg.set_value("slot_%d" % DataChips.active_slot, "game_beaten", true)
+	cfg.save(WIN_SAVE_PATH)
 
 static func get_characters() -> Array[Dictionary]:
 	return CHARACTERS

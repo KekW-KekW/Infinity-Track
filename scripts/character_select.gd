@@ -393,7 +393,8 @@ func _make_character_card(c: Dictionary) -> Button:
 		shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(shade)
 		var lock_lbl := Label.new()
-		lock_lbl.text = "LOCKED"
+		lock_lbl.text = str(c.get("lock_reason", "LOCKED")) # Dec 22: a class can give its own lock reason (Marine)
+		lock_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		lock_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 		lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

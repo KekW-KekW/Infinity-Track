@@ -61,6 +61,7 @@ const SPEC_BOW_THROWN := ["bow", "whip", "kusarigama", "harpoon", "boomerang", "
 	"pilum", "chakram", "bolas", "dart", "throwing_club"] # thrown non-grenades (no Caltrops)
 const SPEC_THROWN_ONLY := ["throwing_knife", "shuriken", "kunai", "tomahawk", "javelin", "pilum", "chakram", "bolas", "dart", "throwing_club"]
 const SPEC_HEAVY_EXTRA := ["chainsaw"]
+const SPEC_GUNS := ["pistol", "machine_gun", "sniper_rifle", "grenade_launcher"] # Dec 22: Marine "GUNS +2"
 const CAT_LIGHT_EXTRA := ["katar"]
 const CAT_RANGED_EXTRA := ["frag_grenade", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "pipe_bomb", "dynamite", "caltrops"]
 const CAT_AUTOMATIC := ["pistol", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
@@ -92,6 +93,8 @@ static func class_spec_for(id: String, _rarity: int) -> Dictionary:
 			inside = SPEC_THROWN_ONLY.has(id)
 		"heavy":
 			inside = category_of(id) == "heavy"
+		"guns":
+			inside = SPEC_GUNS.has(id)
 	if not inside:
 		return {}
 	return sp
