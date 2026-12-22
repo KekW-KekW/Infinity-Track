@@ -155,7 +155,9 @@ func _show_main() -> void:
 	_settings_box.visible = false
 	_confirm_box.visible = false
 	var scene := get_tree().current_scene
-	_quit_menu_btn.visible = scene != null and scene.scene_file_path != main_menu_scene_path
+	# Hidden only on the hub's own intro / main menu (HubState 0 and 1); the hub while walking around still offers it
+	var on_menu := scene != null and scene.scene_file_path == main_menu_scene_path and int(scene.get("state")) <= 1
+	_quit_menu_btn.visible = scene != null and not on_menu
 
 func _ask_confirm(text: String, action: Callable) -> void:
 	_confirm_text.text = text
