@@ -16,6 +16,7 @@ const SHOP_SCENE := "res://scenes/shop_car_1.tscn"
 const ARMORY_SCENE := "res://scenes/armory_car_1.tscn"
 const MAGIC_SCENE := "res://scenes/magic_shop_car_1.tscn"
 const TREASURE_SCENE := "res://scenes/treasure_car_1.tscn"
+const Ascension := preload("res://scripts/ascension.gd")
 const MAP_PATH := "res://pics/infinity_track_station_map.png"
 const MAP_SIZE := Vector2(2720, 1530)
 const FONT_PATH := "res://fonts/frosty_ui.tres"
@@ -469,7 +470,7 @@ func _try_generate(force: bool) -> bool:
 	while trim_guard < 60:
 		trim_guard += 1
 		var rich: Array = _weakest(Kind.TREASURE, kinds, parents, by_layer, true)
-		if int(rich[0]) <= max_treasures:
+		if int(rich[0]) <= Ascension.treasure_cap(max_treasures): # ascension 5: one treasure room per route
 			break
 		var surplus: Array = []
 		for s in rich[1]:
@@ -592,6 +593,11 @@ func _enemy_pool() -> Array:
 
 func _boss_pool() -> Array:
 	var pool: Array = []
+	if Ascension.endless: # endless mode: every boss, the You fight included, can come up again
+		for p in boss_scenes:
+			if ResourceLoader.exists(p) and (p != _rm_get("asylum_return_boss_scene", "") or bool(_rm_get("asylum_completed", false))):
+				pool.append(p)
+		return pool
 	# Dec 22: once final_boss_after_cars Boss Cars are cleared this run, the boss node is always the final boss; before that it never is.
 	if final_boss_scene != "" and ResourceLoader.exists(final_boss_scene) and int(_rm_get("boss_cars_cleared", 0)) >= final_boss_after_cars:
 		return [final_boss_scene]
@@ -610,7 +616,8 @@ func _group_pool(group: Array) -> Array:
 	return pool
 
 func _roll_mystery() -> int:
-	var total := mystery_enemy_chance + mystery_elite_chance + mystery_shop_chance + mystery_treasure_chance
+	var treasure_w := 0.0 if Ascension.active(5) else mystery_treasure_chance # ascension 5: mystery nodes never become a treasure room
+	var total := mystery_enemy_chance + mystery_elite_chance + mystery_shop_chance + treasure_w
 	var r := randf() * maxf(total, 0.0001)
 	if r < mystery_enemy_chance:
 		return Kind.ENEMY

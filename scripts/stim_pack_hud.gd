@@ -1,4 +1,5 @@
 extends Control
+const Ascension := preload("res://scripts/ascension.gd")
 ## HP Stim-Pack HUD + the heal key. Built by health_hud.gd (one per level, on the same CanvasLayer as the Health /
 ## OVER CHARGE bars), so it needs no scene edits.
 ##   "STIMS: X/6" plate with the injector icon, one pip per carried stim and the key badge, in the bottom-right corner
@@ -282,6 +283,10 @@ func inject() -> bool:
 			_use_before_fraction = before
 			_refresh(true)
 			_bump_plate(0.86)
+			if Ascension.active(14): # ascension 14: the heal trickles in (rate per second, capped seconds) instead of 0.5 s
+				anim.set("stim_heal_duration", minf(StimPacks.stim_heal_amount / maxf(Ascension.stim_heal_rate_per_second, 0.1), Ascension.stim_heal_max_seconds))
+			elif anim.get("stim_heal_duration") != null and float(anim.get("stim_heal_duration")) > 0.5:
+				anim.set("stim_heal_duration", 0.5)
 			anim.call("use", StimPacks.stim_heal_amount)
 			var tl: Dictionary = anim.call("get_timeline")
 			StimPacks.set_using(float(tl.get("heal_end", 1.62)) + 0.5)

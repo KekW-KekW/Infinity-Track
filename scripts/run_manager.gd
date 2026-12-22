@@ -20,6 +20,8 @@ const RUN_START_SCENE := "res://scenes/level_plane_1.tscn"
 const RouteMap := preload("res://scripts/route_map.gd")
 const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
+const Ascension := preload("res://scripts/ascension.gd")
+const StimPacks := preload("res://scripts/stim_packs.gd")
 
 ## Pool of car scenes the generator draws from. Add any registered car scene here.
 @export var car_pool: Array[String] = [
@@ -291,7 +293,43 @@ func _play_door_cutscene(from_tutorial: bool = false) -> void:
 	cutscene.from_tutorial = from_tutorial
 	get_tree().root.add_child(cutscene)
 
+## Ascension 25 (back-to-back boss fights): every boss room leads straight into a second boss fight; the You fight is fought twice.
+var _b2b_second_path: String = ""
+var _b2b_in_second: bool = false
+var _won_this_run: bool = false
+
+func _is_boss_car_path(p: String) -> bool:
+	return p != "" and (p == boss_car_scene or extra_boss_scenes.has(p) or p == asylum_return_boss_scene)
+
+func _b2b_hook(scene: Node) -> bool:
+	var sp := scene.scene_file_path
+	if not _is_boss_car_path(sp):
+		_b2b_in_second = false
+		_b2b_second_path = ""
+		return false
+	if _b2b_second_path != "" and sp == _b2b_second_path: # this is the queued second fight
+		_b2b_second_path = ""
+		_b2b_in_second = true
+		return false
+	_b2b_in_second = false
+	var second := sp # the You fight repeats itself
+	if not sp.contains("you_boss_car"):
+		var opts: Array[String] = []
+		for b in [boss_car_scene] + extra_boss_scenes + [asylum_return_boss_scene]:
+			var bs := str(b)
+			if bs != "" and bs != sp and not bs.contains("you_boss_car") and ResourceLoader.exists(bs) and not opts.has(bs):
+				opts.append(bs)
+		if not opts.is_empty():
+			second = opts[randi() % opts.size()]
+	_b2b_second_path = second
+	sequence.insert(clampi(_pos + 1, 0, sequence.size()), second)
+	if "next_level_scene" in scene:
+		scene.set("next_level_scene", second)
+	return true
+
 func _apply_next(scene: Node, idx: int, skip_map: bool = false) -> void:
+	if run_active and Ascension.active(25) and _b2b_hook(scene):
+		return
 	if use_route_map and run_active and not skip_map:
 		if "next_level_scene" in scene:
 			scene.set("next_level_scene", RouteMap.SCENE)
@@ -343,6 +381,10 @@ func enter_route_car(path: String) -> bool:
 
 func _end_run() -> void:
 	run_active = false
+	Ascension.end_run()
+	_won_this_run = false
+	_b2b_second_path = ""
+	_b2b_in_second = false
 	RouteMap.reset()
 	_reset_progression()
 	sequence.clear()
@@ -421,6 +463,9 @@ func start_new_run() -> void:
 	cycles_completed = 0
 	cars_entered = 0
 	asylum_completed = false
+	_won_this_run = false
+	_b2b_second_path = ""
+	_b2b_in_second = false
 	_reset_progression()
 	RouteMap.reset()
 	sequence = []
@@ -697,9 +742,16 @@ func assign_item_age_bonus(item: Dictionary) -> void:
 func _apply_class_start() -> void:
 	var prof := CharacterRoster.get_selected_character()
 	if prof.is_empty():
+		Ascension.end_run()
 		return
+	Ascension.begin_run(str(prof.get("id", ""))) # Dec 22: the class's chosen ascension level for this run
 	PlayerOvercharge.overcharge_max = float(prof.get("overcharge", PlayerOvercharge.overcharge_max))
 	var chips := int(prof.get("starting_chips", 0))
+	if Ascension.active(11):
+		chips = maxi(chips - Ascension.start_credits_penalty, 0)
+	if Ascension.active(9):
+		PlayerHealth.current_health() # make sure the pool is initialised
+		PlayerHealth._health = maxf(PlayerHealth.max_health * Ascension.start_hp_fraction, 1.0)
 	if chips > DataChips.balance: # tops the balance up to the class's starting chips (kept chips from a past run count)
 		DataChips.add(chips - DataChips.balance)
 	if _base_blade_cost < 0.0:
@@ -746,6 +798,9 @@ func _on_node_added(node: Node) -> void:
 	if scr != null and scr.resource_path.ends_with("_boss.gd") and node.has_signal("defeated") \
 			and not node.is_connected("defeated", _show_boss_slain):
 		node.connect("defeated", _show_boss_slain, CONNECT_ONE_SHOT)
+	if scr != null and scr.resource_path.get_file() == "you_boss.gd" and node.has_signal("defeated") \
+			and not node.is_connected("defeated", _on_you_defeated):
+		node.connect("defeated", _on_you_defeated, CONNECT_ONE_SHOT)
 	if node.is_in_group("blade_target") and _is_boss_or_mini(node):
 		_track_boss.call_deferred(node)
 	if not node.is_node_ready() and not node.ready.is_connected(_scale_enemy):
@@ -758,6 +813,8 @@ func _scale_enemy(node: Node) -> void:
 	var mult := _base_hp_multiplier(node, float(hp)) # enemy_hp_multiplier: every enemy, in or out of a run
 	if run_active and node.is_in_group("blade_target") and _is_boss_or_mini(node):
 		mult *= enemy_stat_multiplier # Boss Car Progression: bosses and minibosses only
+	if run_active and Ascension.run_level > 0 and _base_hp_multiplier(node, float(hp)) != 1.0:
+		mult *= _ascension_enemy_mult(node)
 	if mult == 1.0:
 		return
 	node.set("hp", float(hp) * mult)
@@ -787,6 +844,69 @@ func _track_boss(node: Node) -> void:
 		node.connect("defeated", func(_a = null) -> void: _boss_gone(node), CONNECT_ONE_SHOT)
 	_refresh_damage_multiplier()
 
+## Ascension: "boss", "mini" or "regular" for an enemy node.
+func _enemy_kind(node: Node) -> String:
+	var scr := node.get_script() as Script
+	if scr == null:
+		return "regular"
+	var f := scr.resource_path.get_file()
+	if f.ends_with("_boss.gd"):
+		return "boss"
+	if post_boss_miniboss_scripts.has(f) or bonus_weapon_enemy_scripts.has(f):
+		return "mini"
+	return "regular"
+
+## Ascension levels 1-3: extra max HP by enemy kind; levels 6-8: faster attacks (applied shortly after the enemy is ready).
+func _ascension_enemy_mult(node: Node) -> float:
+	var kind := _enemy_kind(node)
+	var speed := 1.0
+	var m := 1.0
+	match kind:
+		"boss":
+			if Ascension.active(3):
+				m = Ascension.boss_hp_mult
+			if Ascension.active(8):
+				speed = Ascension.boss_speed_mult
+		"mini":
+			if Ascension.active(2):
+				m = Ascension.miniboss_hp_mult
+			if Ascension.active(7):
+				speed = Ascension.miniboss_speed_mult
+		_:
+			if Ascension.active(1):
+				m = Ascension.regular_hp_mult
+			if Ascension.active(6):
+				speed = Ascension.regular_speed_mult
+	if speed > 1.0 and not node.has_meta("asc_speed"):
+		node.set_meta("asc_speed", true)
+		get_tree().create_timer(0.5).timeout.connect(_ascension_speed_up.bind(node, speed))
+	return m
+
+const _ASC_TIME_WORDS: PackedStringArray = ["cooldown", "windup", "wind_up", "recover", "telegraph_time", "_delay", "attack_interval", "swing_interval", "fire_interval"]
+const _ASC_SKIP_WORDS: PackedStringArray = ["multiplier", "intensity", "chance", "scale", "speed", "distance", "radius", "damage", "effect"]
+## Faster attacks: attack animations play faster and the cooldown / wind-up / recovery times shrink (generic, by variable name).
+func _ascension_speed_up(node: Node, mult: float) -> void:
+	if not is_instance_valid(node) or mult <= 1.0:
+		return
+	for ap in node.find_children("*", "AnimationPlayer", true, false):
+		(ap as AnimationPlayer).speed_scale *= mult
+	for pr in node.get_property_list():
+		if (int(pr["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0 or int(pr["type"]) != TYPE_FLOAT:
+			continue
+		var n := str(pr["name"]).to_lower()
+		var hit := false
+		for w in _ASC_TIME_WORDS:
+			if n.contains(w):
+				hit = true
+		for w in _ASC_SKIP_WORDS:
+			if n.contains(w):
+				hit = false
+		if not hit:
+			continue
+		var v := float(node.get(pr["name"]))
+		if v > 0.0:
+			node.set(pr["name"], v / mult)
+
 func _is_boss_or_mini(node: Node) -> bool:
 	var scr := node.get_script() as Script
 	if scr == null:
@@ -810,7 +930,7 @@ func _base_hp_multiplier(node: Node, hp: float) -> float:
 	return maxf(enemy_hp_multiplier, 0.01)
 
 func _on_boss_car_cleared(_boss: Node = null) -> void:
-	if not run_active or PlayerHealth.is_dead:
+	if not run_active or PlayerHealth.is_dead or _b2b_in_second: # Ascension 25: the second fight of a pair does not count again
 		return
 	boss_cars_cleared += 1
 	_apply_progression()
@@ -868,6 +988,111 @@ func _bonus_weapon_drop(enemy: Node3D) -> void:
 		var tier := int(item.get("rarity", 0))
 		_show_notice("BONUS WEAPON // %s %s" % [ItemRarity.name_of(tier).to_upper(), CheatState.display_name(str(item.get("name", "WEAPON"))).to_upper()], ItemRarity.color_of(tier))
 
+## Beating the You fight wins the game: +1 ascension star when the run was at the class's highest level, then END RUN / ENDLESS MODE.
+func _on_you_defeated(_boss: Node = null) -> void:
+	if not run_active or PlayerHealth.is_dead or _won_this_run:
+		return
+	if Ascension.active(25) and not _b2b_in_second:
+		return # level 25: the first of the two You fights
+	_won_this_run = true
+	var cid := str(CharacterRoster.get_selected_character().get("id", ""))
+	var stars_before := Ascension.stars_of(cid)
+	var gained := Ascension.award_win(cid)
+	get_tree().create_timer(4.0).timeout.connect(_open_win_popup.bind(gained, Ascension.stars_of(cid), stars_before))
+
+var _win_layer: CanvasLayer
+func _open_win_popup(gained: bool, stars_now: int, _stars_before: int) -> void:
+	if _win_layer != null or PlayerHealth.is_dead or not run_active:
+		return
+	_win_layer = CanvasLayer.new()
+	_win_layer.layer = 62
+	_win_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_win_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.02, 0.8)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_win_layer.add_child(dim)
+	var font: Font = load("res://fonts/frosty_ui.tres") if ResourceLoader.exists("res://fonts/frosty_ui.tres") else null
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.035, 0.055, 0.105, 0.96)
+	sb.border_color = Color(0.18, 0.92, 1.0, 0.9)
+	sb.set_border_width_all(2)
+	sb.border_width_left = 5
+	sb.corner_radius_top_right = 14
+	sb.corner_radius_bottom_left = 14
+	sb.shadow_color = Color(0.18, 0.92, 1.0, 0.25)
+	sb.shadow_size = 18
+	sb.content_margin_left = 48
+	sb.content_margin_right = 48
+	sb.content_margin_top = 30
+	sb.content_margin_bottom = 34
+	panel.add_theme_stylebox_override("panel", sb)
+	_win_layer.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	panel.add_child(box)
+	var title := Label.new()
+	title.text = "YOU WIN THE GAME"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 48)
+	title.add_theme_color_override("font_color", Color.WHITE)
+	title.add_theme_color_override("font_outline_color", Color(0.18, 0.92, 1.0, 0.7))
+	title.add_theme_constant_override("outline_size", 6)
+	if font != null:
+		title.add_theme_font_override("font", font)
+	box.add_child(title)
+	var sub := Label.new()
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 20)
+	sub.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3) if gained else Color(0.58, 0.70, 0.82))
+	sub.text = ("ASCENSION %d UNLOCKED" % stars_now) if gained else "CLEAR YOUR HIGHEST ASCENSION LEVEL TO EARN THE NEXT STAR"
+	if font != null:
+		sub.add_theme_font_override("font", font)
+	box.add_child(sub)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 24)
+	box.add_child(row)
+	for opt in [["END RUN", "Return to the station", _win_end_run], ["ENDLESS MODE", "Fight until you die", _win_endless]]:
+		var b := Button.new()
+		b.text = "%s\n%s" % [opt[0], opt[1]]
+		b.custom_minimum_size = Vector2(300.0, 84.0)
+		b.add_theme_font_size_override("font_size", 22)
+		if font != null:
+			b.add_theme_font_override("font", font)
+		b.pressed.connect(opt[2])
+		row.add_child(b)
+		if opt[0] == "END RUN":
+			b.grab_focus.call_deferred()
+	_spec_prev_mouse = Input.mouse_mode
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+
+func _close_win_popup() -> void:
+	if _win_layer != null:
+		_win_layer.queue_free()
+		_win_layer = null
+	get_tree().paused = false
+	Input.mouse_mode = _spec_prev_mouse as Input.MouseMode
+
+func _win_endless() -> void:
+	Ascension.endless = true
+	_close_win_popup()
+	_show_notice("ENDLESS MODE // FIGHT UNTIL YOU DIE", Color(1.0, 0.35, 0.3))
+
+func _win_end_run() -> void:
+	_close_win_popup()
+	PlayerHealth.reset()
+	PlayerOvercharge.reset()
+	StimPacks.reset()
+	DataChips.reset_on_death()
+	Engine.set_meta("infinity_train_return_to_hub", false)
+	get_tree().change_scene_to_file(HUB_SCENE)
+
 ## Big bold white text across the screen whenever a boss dies. Lives in the car scene, so leaving the car removes it.
 func _show_boss_slain(_boss: Node = null) -> void:
 	var scene := get_tree().current_scene
@@ -886,7 +1111,8 @@ func _show_boss_slain(_boss: Node = null) -> void:
 	var slain_script := (_boss.get_script() as Script) if _boss != null else null
 	if slain_script != null and slain_script.resource_path.get_file() == "knight_boss.gd":
 		l.text = "BLACK KNIGHT SLAIN"
-	var you_win := slain_script != null and slain_script.resource_path.get_file() == "you_boss.gd"
+	var you_win := slain_script != null and slain_script.resource_path.get_file() == "you_boss.gd" \
+			and not (Ascension.active(25) and not _b2b_in_second) # level 25: only the second You fight wins
 	if you_win: # Dec 22: beating the final "You" fight wins the game
 		l.text = "YOU WIN THE GAME"
 		run_won.emit()

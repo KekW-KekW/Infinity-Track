@@ -9,6 +9,7 @@ extends CanvasLayer
 
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const CharacterRoster := preload("res://scripts/character_roster.gd")
+const Ascension := preload("res://scripts/ascension.gd")
 
 static var cheat_godmode: bool = false
 static var cheat_one_punch_man: bool = false
@@ -367,6 +368,7 @@ static func make_panel(font: Font, on_changed: Callable = Callable()) -> VBoxCon
 		if on_changed.is_valid():
 			on_changed.call()
 	))
+	box.add_child(_ascension_section(font, on_changed))
 	box.add_child(_tp_room_section(font, on_changed))
 	box.add_child(_get_anything_section(font, on_changed))
 	box.add_child(_get_relic_section(font, on_changed))
@@ -900,6 +902,57 @@ static func _lucky_row(font: Font, title: String, col: Color, idx: int) -> Contr
 		v.text = str(int(x))
 	)
 	return row
+
+## Dec 22: sets a class's ascension stars (0-25) to test every level; the class then starts its next run at that level.
+static func _ascension_section(font: Font, on_changed: Callable) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	var t := Label.new()
+	t.text = "CLASS ASCENSION STARS"
+	t.add_theme_font_size_override("font_size", 18)
+	t.add_theme_color_override("font_color", Color(0.24, 0.94, 1.0))
+	if font != null:
+		t.add_theme_font_override("font", font)
+	box.add_child(t)
+	var s := Label.new()
+	s.text = "SETS A CLASS TO ANY STAR LEVEL (0-%d). ITS NEXT RUN USES EVERY RULE UP TO THAT LEVEL." % Ascension.MAX_LEVEL
+	s.add_theme_font_size_override("font_size", 12)
+	s.add_theme_color_override("font_color", Color(0.72, 0.82, 0.95))
+	box.add_child(s)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	var pick := OptionButton.new()
+	pick.custom_minimum_size = Vector2(190, 0)
+	var ids: Array[String] = []
+	for c in CharacterRoster.get_characters():
+		ids.append(str(c.get("id", "")))
+		pick.add_item("%s  (%d)" % [str(c.get("name", "?")).to_upper(), Ascension.stars_of(str(c.get("id", "")))])
+	row.add_child(pick)
+	var spin := SpinBox.new()
+	spin.min_value = 0
+	spin.max_value = Ascension.MAX_LEVEL
+	spin.step = 1
+	spin.value = Ascension.stars_of(ids[0]) if not ids.is_empty() else 0
+	row.add_child(spin)
+	var apply_btn := Button.new()
+	apply_btn.text = "SET STARS"
+	apply_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	row.add_child(apply_btn)
+	pick.item_selected.connect(func(i: int) -> void:
+		spin.value = Ascension.stars_of(ids[i])
+	)
+	apply_btn.pressed.connect(func() -> void:
+		if ids.is_empty():
+			return
+		var i := pick.selected
+		Ascension.set_stars(ids[i], int(spin.value))
+		var c := CharacterRoster.get_character_by_id(ids[i])
+		pick.set_item_text(i, "%s  (%d)" % [str(c.get("name", "?")).to_upper(), int(spin.value)])
+		if on_changed.is_valid():
+			on_changed.call()
+	)
+	return box
 
 static func _toggle(font: Font, title: String, sub: String, value: bool, cb: Callable) -> Control:
 	var row := HBoxContainer.new()

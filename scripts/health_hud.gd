@@ -1,4 +1,5 @@
 extends CanvasLayer
+const Ascension := preload("res://scripts/ascension.gd")
 ## Global Health Bar + low-health red vignette + "YOU DIED" flow. Add one of these to any level.
 ##   HealthHUD (CanvasLayer, this script)   player_path = ../Player
 ## On 0 HP: controls lock, the player's "death" clip plays, "YOU DIED" fades in (Monoton), and after
@@ -186,7 +187,7 @@ func _ready() -> void:
 	DataChips.potion_drop_chance = potion_drop_chance
 	DataChips.potion_drop_chance_lucky = potion_drop_chance_lucky
 	StimPacks.stim_heal_key = stim_heal_key
-	StimPacks.stim_pack_max = stim_pack_max
+	StimPacks.stim_pack_max = maxi(stim_pack_max - Ascension.stim_slots_lost(), 1) # ascension 12 / 13: fewer stim slots
 	StimPacks.stim_pack_starting_count = stim_pack_starting_count
 	StimPacks.stim_heal_amount = stim_heal_amount
 	StimPacks.stim_use_cooldown = stim_use_cooldown

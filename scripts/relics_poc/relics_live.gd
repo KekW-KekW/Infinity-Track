@@ -13,6 +13,7 @@ extends Node
 ## Turn everything off with relics_live_enabled = false. The Totem Lab (relics_poc_test.tscn) keeps its own manager.
 
 const RelicDefs := preload("res://scripts/relics_poc/relic_defs.gd")
+const Ascension := preload("res://scripts/ascension.gd")
 const RelicFx := preload("res://scripts/relics_poc/relic_fx.gd")
 const ManagerScript := preload("res://scripts/relics_poc/relics_poc_boss.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
@@ -118,6 +119,8 @@ func _droppable(id: String) -> bool:
 # ---------------------------------------------------------------- one manager per car
 
 func _process(delta: float) -> void:
+	if manager != null and is_instance_valid(manager) and Ascension.run_level >= 23:
+		manager.set("max_relic_slots", Ascension.totem_cap(16)) # ascension 23: fewer max totems
 	var scene := get_tree().current_scene
 	if scene != _scene:
 		_scene = scene
@@ -348,6 +351,8 @@ func _on_boss_defeated(_boss: Variant, id: int) -> void:
 	_bosses.erase(id)
 	var mgr := _mgr()
 	if mgr == null or not relics_live_enabled or excluded_boss_sets.has(str(rec["set"])):
+		return
+	if Ascension.active(24) and randf() >= Ascension.boss_totem_drop_chance: # ascension 24: bosses drop totems less often
 		return
 	var pool: Array[String] = []
 	for rid in RelicDefs.boss_set(str(rec["set"])):

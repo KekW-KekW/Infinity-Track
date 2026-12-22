@@ -7,6 +7,7 @@ extends RefCounted
 ## ItemRarity.total("damage_reduction") etc. read them for gameplay.
 
 const CheatState := preload("res://scripts/cheats.gd")
+const Ascension := preload("res://scripts/ascension.gd")
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
 
 const NAMES: Array[String] = ["Common", "Uncommon", "Rare", "Epic", "Legendary"]
@@ -231,6 +232,7 @@ static func roll_tier(max_tier: int = -1) -> int:
 		weights = [boss_reward_weight_common, boss_reward_weight_uncommon, boss_reward_weight_rare, boss_reward_weight_epic, boss_reward_weight_legend]
 	if boss_luck_bonus > 0.0 or boss_luck_penalty > 0.0:
 		weights = luck_adjusted(weights)
+	weights = Ascension.adjust_rarity_weights(weights) # ascension 15-17: more Commons, fewer Rares / Epics, no Legendary
 	if max_tier >= 0:
 		for i in range(max_tier + 1, weights.size()):
 			weights[i] = 0

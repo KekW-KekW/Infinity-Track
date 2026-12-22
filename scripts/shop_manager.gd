@@ -1,4 +1,5 @@
 extends Node
+const Ascension := preload("res://scripts/ascension.gd")
 ## Merchant / Shop manager (autoload "ShopManager").
 ## Every `shop_car_interval`-th car of a run (Car 5, 10, 15 ...) is the Station Shop car (scenes/shop_car_1.tscn,
 ## inserted into the sequence by RunManager). This autoload owns the shop's prices, stock and purchase logic, and the
@@ -929,6 +930,9 @@ func roll_armor_item(max_tier: int = -1) -> Dictionary:
 func roll_weapon_item(max_tier: int = -1) -> Dictionary:
 	# Drop pool: the shop blades, the drop-only blades (Venom Blade) and every archetype weapon, all equally likely.
 	var blades: Array = elemental_weapon_pool + drop_only_weapon_pool
+	var banned_el := Ascension.banned_tokens() # ascension 20-22: no Poison / Frozen blades (Bleed is a status, not a blade element)
+	if not banned_el.is_empty():
+		blades = blades.filter(func(b) -> bool: return not banned_el.has(str((b as Dictionary).get("element", ""))))
 	var arch: Array = WeaponDrops.archetype_ids() if include_archetype_weapons_in_drops else []
 	if blades.is_empty() and arch.is_empty():
 		return {}

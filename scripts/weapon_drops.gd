@@ -6,6 +6,7 @@ extends RefCounted
 ## player.gd builds the model for it (no .glb), weapon_archetype_combat.gd fights with it.
 
 const Manager := preload("res://scripts/weapon_archetypes_manager.gd")
+const Ascension := preload("res://scripts/ascension.gd")
 const ICON_DIR := "res://assets/weapons/archetype_icons/"
 
 static var _mgr: Node
@@ -232,9 +233,38 @@ static var status_weapons: Array[String] = ["harpoon", "battleaxe"]
 
 ## Element tokens weapon `id` may roll (see allowed_elements / fixed_element). Unlisted weapons roll any token.
 static func tokens_of(id: String) -> Array:
+	var base: Array
 	if fixed_element.has(id):
-		return [] if str(fixed_element[id]) == "" else [str(fixed_element[id])]
-	return (allowed_elements[id] as Array) if allowed_elements.has(id) else ALL_ELEMENTS
+		base = [] if str(fixed_element[id]) == "" else [str(fixed_element[id])]
+	else:
+		base = (allowed_elements[id] as Array) if allowed_elements.has(id) else ALL_ELEMENTS
+	var banned := _banned_for(id) # ascension 20-22: no Poison / Bleed / Chilled weapons
+	if banned.is_empty():
+		return base
+	return base.filter(func(t) -> bool: return not banned.has(str(t)))
+
+## Banned element tokens for weapon `id`. The guns carry Bleed only as their base status, so the Bleed ban (level 21) leaves them be.
+static func _banned_for(id: String) -> Array:
+	var banned := Ascension.banned_tokens()
+	if gun_magazines.has(id):
+		banned = banned.filter(func(t) -> bool: return str(t) != "Bleed")
+	return banned
+
+## True when ascension rules (19-22) remove weapon `id` from every drop / shop pool.
+static func banned_by_ascension(id: String) -> bool:
+	if Ascension.active(19) and Ascension.GRENADE_IDS.has(id):
+		return true
+	var banned := _banned_for(id)
+	if banned.is_empty():
+		return false
+	var orig: Array
+	if fixed_element.has(id):
+		orig = [] if str(fixed_element[id]) == "" else [str(fixed_element[id])]
+	else:
+		orig = (allowed_elements[id] as Array) if allowed_elements.has(id) else ALL_ELEMENTS
+	if orig.is_empty():
+		return false
+	return tokens_of(id).is_empty() # every element it could roll is banned
 
 ## Lowest / highest rarity weapon `id` can exist at, as Vector2i(lowest, highest): min_rarity / max_rarity, plus the rule that
 ## a weapon whose every token is Bleed / Frozen / Poison can only be Rare+. Fixed-element items and Uncommon-only throwables skip it.
@@ -285,7 +315,14 @@ static func manager() -> Node:
 	return _mgr
 
 static func archetype_ids() -> Array[String]:
-	return manager().call("all_ids")
+	var all: Array[String] = manager().call("all_ids")
+	if Ascension.run_level < 19:
+		return all
+	var out: Array[String] = []
+	for id in all:
+		if not banned_by_ascension(id):
+			out.append(id)
+	return out
 
 ## A fresh, unrolled item ("rarity" / "stats" come from ItemRarity.roll_item). element "" = the weapon's own colours.
 static func make_item(id: String, element: String = "", token: String = "-") -> Dictionary:

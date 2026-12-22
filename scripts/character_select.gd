@@ -14,6 +14,46 @@ signal back_requested
 signal character_previewed(profile: Dictionary)
 
 const CharacterRoster := preload("res://scripts/character_roster.gd")
+const Ascension := preload("res://scripts/ascension.gd")
+
+## Dec 22: five-point star drawn with polygons (no font glyph needed).
+class AscStar extends Control:
+	var fill: Color = Color(1.0, 0.82, 0.25)
+	var edge: Color = Color(1.0, 0.82, 0.25)
+	var filled: bool = true
+	func _init(sz: float = 18.0) -> void:
+		custom_minimum_size = Vector2(sz, sz)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func setup(is_filled: bool, fill_color: Color, edge_color: Color) -> void:
+		filled = is_filled
+		fill = fill_color
+		edge = edge_color
+		queue_redraw()
+	func _draw() -> void:
+		var c := size * 0.5
+		var ro := minf(size.x, size.y) * 0.5
+		var ri := ro * 0.42
+		var pts := PackedVector2Array()
+		for i in 10:
+			var a := -PI * 0.5 + float(i) * PI / 5.0
+			var r := ro if i % 2 == 0 else ri
+			pts.append(c + Vector2(cos(a), sin(a)) * r)
+		if filled:
+			draw_colored_polygon(pts, fill)
+		var line := pts.duplicate()
+		line.append(pts[0])
+		draw_polyline(line, edge, 1.6, true)
+
+## Hover tip carriers (styled tooltip from Ascension.make_tip).
+class AscTile extends Button:
+	const _Asc := preload("res://scripts/ascension.gd")
+	func _make_custom_tooltip(for_text: String) -> Object:
+		return _Asc.make_tip(for_text)
+
+class AscBadge extends PanelContainer:
+	const _Asc := preload("res://scripts/ascension.gd")
+	func _make_custom_tooltip(for_text: String) -> Object:
+		return _Asc.make_tip(for_text)
 
 const UI_FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf"
 
@@ -106,6 +146,14 @@ var _back_btn: Button
 var _seed_edit: LineEdit
 var _card_w: float = 190.0
 var _panel: PanelContainer
+var _asc_btn: Button
+var _asc_overlay: Control
+var _asc_tiles: Dictionary = {}       # level -> AscTile
+var _asc_detail_title: Label
+var _asc_detail_text: Label
+var _asc_mods: VBoxContainer
+var _asc_stars_label: Label
+var _asc_hover: int = 0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -218,6 +266,12 @@ func _build_ui() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(spacer)
+
+	_asc_btn = _make_button("ASCENSION", false, Vector2(260, 58))
+	_asc_btn.disabled = true
+	_asc_btn.tooltip_text = "Select a character first"
+	_asc_btn.pressed.connect(_open_ascension_menu)
+	bottom.add_child(_asc_btn)
 
 	_seed_edit = LineEdit.new()
 	_seed_edit.placeholder_text = "Seed (blank = random)"
@@ -347,7 +401,46 @@ func _make_character_card(c: Dictionary) -> Button:
 		lock_lbl.add_theme_font_size_override("font_size", 15)
 		lock_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
 		card.add_child(lock_lbl)
+	_add_star_badge(card, cid, CharacterRoster.is_unlocked(c))
 	return card
+
+## Dec 22: top-right star + number = how many ascension stars this class has (hover for the highest rule it unlocked).
+func _add_star_badge(card: Button, cid: String, unlocked: bool) -> void:
+	var stars := Ascension.stars_of(cid)
+	if stars <= 0 or not unlocked:
+		return
+	var badge := AscBadge.new()
+	badge.mouse_filter = Control.MOUSE_FILTER_PASS # clicks still reach the card
+	badge.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	badge.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	badge.offset_right = -6.0
+	badge.offset_top = 6.0
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.03, 0.06, 0.82)
+	sb.border_color = Color(1.0, 0.82, 0.25, 0.9)
+	sb.set_border_width_all(1)
+	sb.corner_radius_top_right = 6
+	sb.corner_radius_bottom_left = 6
+	sb.content_margin_left = 5
+	sb.content_margin_right = 6
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	badge.add_theme_stylebox_override("panel", sb)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(row)
+	var star := AscStar.new(15.0)
+	star.setup(true, Color(1.0, 0.82, 0.25), Color(1.0, 0.95, 0.6))
+	row.add_child(star)
+	var n := Label.new()
+	n.text = str(stars)
+	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	n.add_theme_font_size_override("font_size", 14)
+	n.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
+	row.add_child(n)
+	badge.tooltip_text = "ASCENSION %d / %d\nHighest rule unlocked: %s" % [stars, Ascension.MAX_LEVEL, Ascension.level_text(stars)]
+	card.add_child(badge)
 
 func _build_profile_panel() -> PanelContainer:
 	var panel := PanelContainer.new()
@@ -584,6 +677,7 @@ func _on_card_pressed(c: Dictionary) -> void:
 	_show_profile(c)
 	character_previewed.emit(c)
 	_play_btn.text = "PLAY AS %s" % str(c.get("name", "???")).to_upper()
+	_refresh_asc_button()
 	_enable_play()
 
 func _highlight_card(selected_id: String) -> void:
@@ -662,6 +756,310 @@ func _enable_play() -> void:
 		_play_pulse_tween = create_tween().set_loops()
 		_play_pulse_tween.tween_property(normal_sb, "shadow_size", 18, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		_play_pulse_tween.tween_property(normal_sb, "shadow_size", 8, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+# ---------------------------------------------------------------- ascension menu (Dec 22)
+
+func _refresh_asc_button() -> void:
+	if _asc_btn == null:
+		return
+	if selected_profile.is_empty():
+		_asc_btn.disabled = true
+		_asc_btn.text = "ASCENSION"
+		return
+	var cid := str(selected_profile.get("id", ""))
+	_asc_btn.disabled = false
+	_asc_btn.tooltip_text = ""
+	var sel := Ascension.selected_of(cid)
+	_asc_btn.text = "ASCENSION  %d" % sel if sel > 0 else "ASCENSION"
+
+func _asc_panel_style() -> StyleBoxFlat:
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.035, 0.055, 0.105, 0.97)
+	psb.border_width_left = 4
+	psb.border_width_right = 2
+	psb.border_width_top = 2
+	psb.border_width_bottom = 2
+	psb.border_color = Color(MAGENTA.r, MAGENTA.g, MAGENTA.b, 0.85)
+	psb.corner_radius_top_right = 12
+	psb.corner_radius_bottom_left = 12
+	psb.corner_radius_top_left = 4
+	psb.corner_radius_bottom_right = 4
+	psb.shadow_color = Color(MAGENTA.r, MAGENTA.g, MAGENTA.b, 0.25)
+	psb.shadow_size = 18
+	psb.content_margin_left = 30
+	psb.content_margin_right = 30
+	psb.content_margin_top = 20
+	psb.content_margin_bottom = 20
+	return psb
+
+func _open_ascension_menu() -> void:
+	if _asc_overlay != null or selected_profile.is_empty() or _locked:
+		return
+	var cid := str(selected_profile.get("id", ""))
+	_asc_tiles.clear()
+	_asc_overlay = Control.new()
+	_asc_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_asc_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_asc_overlay)
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.0, 0.01, 0.03, 0.82)
+	_asc_overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_asc_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _asc_panel_style())
+	center.add_child(panel)
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	panel.add_child(root)
+
+	# header: kicker + class name on the left, star count on the right
+	var head := HBoxContainer.new()
+	root.add_child(head)
+	var head_l := VBoxContainer.new()
+	head_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(head_l)
+	var kicker := Label.new()
+	kicker.text = "ASCENSION"
+	kicker.add_theme_font_size_override("font_size", 13)
+	kicker.add_theme_color_override("font_color", MAGENTA)
+	head_l.add_child(kicker)
+	var cname := Label.new()
+	cname.text = str(selected_profile.get("name", "???")).to_upper()
+	cname.add_theme_font_size_override("font_size", 30)
+	cname.add_theme_color_override("font_color", Color(1.0, 0.95, 0.99))
+	cname.add_theme_color_override("font_outline_color", Color(CYAN.r, CYAN.g, CYAN.b, 0.55))
+	cname.add_theme_constant_override("outline_size", 4)
+	head_l.add_child(cname)
+	var head_r := HBoxContainer.new()
+	head_r.add_theme_constant_override("separation", 8)
+	head_r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(head_r)
+	var hs := AscStar.new(26.0)
+	hs.setup(true, Color(1.0, 0.82, 0.25), Color(1.0, 0.95, 0.6))
+	head_r.add_child(hs)
+	_asc_stars_label = Label.new()
+	_asc_stars_label.add_theme_font_size_override("font_size", 24)
+	_asc_stars_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
+	head_r.add_child(_asc_stars_label)
+	root.add_child(_make_divider())
+
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 34)
+	root.add_child(body)
+
+	# left: the 25 stars
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 10)
+	body.add_child(left)
+	var lh := Label.new()
+	lh.text = "CHOOSE A LEVEL"
+	lh.add_theme_font_size_override("font_size", 17)
+	lh.add_theme_color_override("font_color", CYAN)
+	left.add_child(lh)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	left.add_child(grid)
+	for n in range(1, Ascension.MAX_LEVEL + 1):
+		var t := AscTile.new()
+		t.custom_minimum_size = Vector2(66, 66)
+		t.focus_mode = Control.FOCUS_NONE
+		t.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		t.tooltip_text = "ASCENSION %d\n%s" % [n, Ascension.level_text(n)]
+		var star := AscStar.new(30.0)
+		star.name = "Star"
+		star.set_anchors_preset(Control.PRESET_FULL_RECT)
+		star.offset_left = 12
+		star.offset_right = -12
+		star.offset_top = 7
+		star.offset_bottom = -20
+		t.add_child(star)
+		var num := Label.new()
+		num.name = "Num"
+		num.text = str(n)
+		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		num.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		num.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		num.offset_top = -22
+		num.offset_bottom = -3
+		num.add_theme_font_size_override("font_size", 13)
+		t.add_child(num)
+		t.pressed.connect(_on_asc_tile_pressed.bind(n))
+		t.mouse_entered.connect(_on_asc_tile_hover.bind(n))
+		t.mouse_exited.connect(_on_asc_tile_hover.bind(-1))
+		grid.add_child(t)
+		_asc_tiles[n] = t
+	var std_btn := _make_button("STANDARD RUN  (NO ASCENSION)", false, Vector2(0, 40))
+	std_btn.add_theme_font_size_override("font_size", 14)
+	std_btn.pressed.connect(_on_asc_tile_pressed.bind(0))
+	left.add_child(std_btn)
+
+	# right: detail of the hovered star + every modifier that is on
+	var right := VBoxContainer.new()
+	right.custom_minimum_size = Vector2(470, 0)
+	right.add_theme_constant_override("separation", 8)
+	body.add_child(right)
+	_asc_detail_title = Label.new()
+	_asc_detail_title.add_theme_font_size_override("font_size", 22)
+	_asc_detail_title.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
+	right.add_child(_asc_detail_title)
+	_asc_detail_text = Label.new()
+	_asc_detail_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_asc_detail_text.custom_minimum_size = Vector2(0, 58)
+	_asc_detail_text.add_theme_font_size_override("font_size", 17)
+	_asc_detail_text.add_theme_color_override("font_color", TEXT_MAIN)
+	right.add_child(_asc_detail_text)
+	right.add_child(_make_divider())
+	var mh := Label.new()
+	mh.text = "ACTIVE MODIFIERS"
+	mh.add_theme_font_size_override("font_size", 17)
+	mh.add_theme_color_override("font_color", CYAN)
+	right.add_child(mh)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 250)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(scroll)
+	_asc_mods = VBoxContainer.new()
+	_asc_mods.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_asc_mods.add_theme_constant_override("separation", 3)
+	scroll.add_child(_asc_mods)
+
+	root.add_child(_make_divider())
+	var foot := HBoxContainer.new()
+	root.add_child(foot)
+	var hint := Label.new()
+	hint.text = "Win the game at your highest level to earn the next star."
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hint.add_theme_font_size_override("font_size", 14)
+	hint.add_theme_color_override("font_color", TEXT_DIM)
+	foot.add_child(hint)
+	var close := _make_button("CONFIRM", true, Vector2(220, 52))
+	close.pressed.connect(_close_ascension_menu)
+	foot.add_child(close)
+	_refresh_ascension_menu()
+
+func _on_asc_tile_pressed(n: int) -> void:
+	var cid := str(selected_profile.get("id", ""))
+	if n > Ascension.stars_of(cid):
+		return
+	Ascension.set_selected(cid, n)
+	_asc_hover = -1
+	_refresh_ascension_menu()
+
+func _on_asc_tile_hover(n: int) -> void:
+	_asc_hover = n
+	_refresh_asc_detail()
+
+func _refresh_asc_detail() -> void:
+	if _asc_overlay == null:
+		return
+	var cid := str(selected_profile.get("id", ""))
+	var sel := Ascension.selected_of(cid)
+	var shown := _asc_hover if _asc_hover > 0 else sel
+	if shown <= 0:
+		_asc_detail_title.text = "STANDARD RUN"
+		_asc_detail_text.text = "No ascension rules. Beat the game to earn your first star."
+		return
+	var locked := shown > Ascension.stars_of(cid)
+	_asc_detail_title.text = "ASCENSION %d%s" % [shown, "   LOCKED" if locked else ""]
+	_asc_detail_title.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3) if locked else Color(1.0, 0.9, 0.5))
+	_asc_detail_text.text = Ascension.level_text(shown)
+
+func _refresh_ascension_menu() -> void:
+	if _asc_overlay == null:
+		return
+	var cid := str(selected_profile.get("id", ""))
+	var stars := Ascension.stars_of(cid)
+	var sel := Ascension.selected_of(cid)
+	_asc_stars_label.text = "%d / %d" % [stars, Ascension.MAX_LEVEL]
+	for n in _asc_tiles.keys():
+		var t: Button = _asc_tiles[n]
+		var unlocked: bool = int(n) <= stars
+		var on: bool = int(n) <= sel and sel > 0
+		var picked: bool = int(n) == sel
+		var sb := StyleBoxFlat.new()
+		sb.set_border_width_all(2)
+		sb.corner_radius_top_right = 8
+		sb.corner_radius_bottom_left = 8
+		sb.corner_radius_top_left = 2
+		sb.corner_radius_bottom_right = 2
+		var star_fill := Color(0.16, 0.2, 0.28)
+		var star_edge := Color(0.3, 0.36, 0.46)
+		var num_col := Color(0.4, 0.46, 0.55)
+		if picked:
+			sb.bg_color = Color(0.2, 0.16, 0.04, 0.95)
+			sb.border_color = Color(1.0, 0.82, 0.25)
+			sb.shadow_color = Color(1.0, 0.8, 0.2, 0.45)
+			sb.shadow_size = 12
+			star_fill = Color(1.0, 0.82, 0.25)
+			star_edge = Color(1.0, 0.95, 0.6)
+			num_col = Color(1.0, 0.92, 0.6)
+		elif on:
+			sb.bg_color = Color(0.1, 0.09, 0.05, 0.92)
+			sb.border_color = Color(0.85, 0.68, 0.2, 0.85)
+			star_fill = Color(0.85, 0.68, 0.2)
+			star_edge = Color(1.0, 0.9, 0.5)
+			num_col = Color(0.95, 0.85, 0.5)
+		elif unlocked:
+			sb.bg_color = Color(0.04, 0.075, 0.14, 0.92)
+			sb.border_color = Color(CYAN.r, CYAN.g, CYAN.b, 0.6)
+			star_fill = Color(0.12, 0.3, 0.38)
+			star_edge = Color(CYAN.r, CYAN.g, CYAN.b, 0.85)
+			num_col = Color(0.6, 0.9, 1.0)
+		else:
+			sb.bg_color = Color(0.03, 0.04, 0.06, 0.85)
+			sb.border_color = Color(0.2, 0.24, 0.3, 0.7)
+		var hover := sb.duplicate() as StyleBoxFlat
+		if unlocked:
+			hover.border_color = Color(MAGENTA.r, MAGENTA.g, MAGENTA.b, 1.0)
+			hover.shadow_color = Color(1.0, 0.24, 0.82, 0.35)
+			hover.shadow_size = 10
+		t.add_theme_stylebox_override("normal", sb)
+		t.add_theme_stylebox_override("hover", hover)
+		t.add_theme_stylebox_override("pressed", hover)
+		t.add_theme_stylebox_override("focus", sb)
+		t.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if unlocked else Control.CURSOR_FORBIDDEN
+		(t.get_node("Star") as AscStar).setup(unlocked or on, star_fill, star_edge)
+		(t.get_node("Num") as Label).add_theme_color_override("font_color", num_col)
+	for ch in _asc_mods.get_children():
+		ch.queue_free()
+	if sel <= 0:
+		var none := Label.new()
+		none.text = "None. This is a standard run."
+		none.add_theme_font_size_override("font_size", 15)
+		none.add_theme_color_override("font_color", TEXT_DIM)
+		_asc_mods.add_child(none)
+	for n in range(sel, 0, -1): # newest rule on top
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var num := Label.new()
+		num.text = "%02d" % n
+		num.custom_minimum_size = Vector2(30, 0)
+		num.add_theme_font_size_override("font_size", 14)
+		num.add_theme_color_override("font_color", Color(1.0, 0.82, 0.25))
+		row.add_child(num)
+		var txt := Label.new()
+		txt.text = Ascension.level_text(n)
+		txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		txt.add_theme_font_size_override("font_size", 14)
+		txt.add_theme_color_override("font_color", TEXT_MAIN)
+		row.add_child(txt)
+		_asc_mods.add_child(row)
+	_refresh_asc_detail()
+	_refresh_asc_button()
+
+func _close_ascension_menu() -> void:
+	if _asc_overlay != null:
+		_asc_overlay.queue_free()
+		_asc_overlay = null
+	_asc_tiles.clear()
+	_refresh_asc_button()
 
 # ---------------------------------------------------------------- confirm / back
 

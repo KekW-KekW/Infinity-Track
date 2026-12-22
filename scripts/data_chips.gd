@@ -1,4 +1,5 @@
 extends RefCounted
+const Ascension := preload("res://scripts/ascension.gd")
 ## Global "DATA CHIPS" currency, shared by every car (preload this script, like player_health.gd). State is static,
 ## so the balance survives car transitions; health_hud.gd resets it when a new run starts (after YOU DIED).
 ## Enemy scripts call:  DataChips.note_hit(self) when taking damage, DataChips.on_enemy_defeated(self) on death.
@@ -181,7 +182,7 @@ static func roll_potion_for(enemy: Node3D) -> void:
 static func _maybe_drop_potion(parent: Node, origin: Vector3) -> void:
 	# Every kill path ends here, so the chainsaw fuel can roll (10%, only while a chainsaw is equipped) rides along.
 	load("res://scripts/chainsaw_fuel.gd").call("maybe_drop", parent, origin + Vector3(0.25, 0.0, -0.2))
-	var chance: float = potion_drop_chance_lucky if CheatState.cheat_lucky else potion_drop_chance
+	var chance: float = (potion_drop_chance_lucky if CheatState.cheat_lucky else potion_drop_chance) * Ascension.stim_drop_mult() # ascension 10
 	if randf() >= chance:
 		return
 	var potion := Node3D.new()
