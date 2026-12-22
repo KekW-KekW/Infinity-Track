@@ -119,7 +119,7 @@ signal run_won
 @export var apply_max_age_only_when_equipped: bool = true
 @export_group("Boss Car Progression")
 ## Dec 22: added to the HP multiplier of every boss and miniboss for each Boss Car cleared (Conductor slain) this run (0.2 = +20% each).
-## Regular enemies stay at normal stats, and incoming enemy damage is no longer scaled.
+## Regular enemies stay at normal stats. Incoming damage scales by the same factor while a boss / miniboss is alive.
 @export var boss_enemy_scale_step: float = 0.2
 ## Dec 22: per boss or miniboss defeated this run: added to each of the Rare / Epic / Legendary drop probabilities (0.03 = 3 points).
 @export var boss_luck_high_tier_bonus: float = 0.03
@@ -718,7 +718,7 @@ func _reset_progression() -> void:
 
 func _apply_progression() -> void:
 	enemy_stat_multiplier = 1.0 + boss_cars_cleared * boss_enemy_scale_step # bosses + minibosses only (see _scale_enemy)
-	PlayerHealth.enemy_damage_multiplier = 1.0
+	_refresh_damage_multiplier()
 	ItemRarity.boss_luck_bonus = bosses_defeated * boss_luck_high_tier_bonus
 	ItemRarity.boss_luck_penalty = bosses_defeated * boss_luck_low_tier_penalty
 
@@ -746,6 +746,8 @@ func _on_node_added(node: Node) -> void:
 	if scr != null and scr.resource_path.ends_with("_boss.gd") and node.has_signal("defeated") \
 			and not node.is_connected("defeated", _show_boss_slain):
 		node.connect("defeated", _show_boss_slain, CONNECT_ONE_SHOT)
+	if node.is_in_group("blade_target") and _is_boss_or_mini(node):
+		_track_boss.call_deferred(node)
 	if not node.is_node_ready() and not node.ready.is_connected(_scale_enemy):
 		node.ready.connect(_scale_enemy.bind(node), CONNECT_ONE_SHOT) # after _ready(), when hp is final
 
@@ -763,6 +765,27 @@ func _scale_enemy(node: Node) -> void:
 		node.set("max_hp", float(node.get("max_hp")) * mult)
 		if node.has_signal("hp_changed"):
 			node.emit_signal("hp_changed", node.get("hp"), node.get("max_hp"))
+
+## Incoming damage is one global number, so it is scaled while a boss or miniboss is alive in the scene (its attacks and the
+## hazards of its fight), and stays normal otherwise.
+var _live_bosses: Dictionary = {}
+
+func _refresh_damage_multiplier() -> void:
+	for id in _live_bosses.keys():
+		if not is_instance_valid(_live_bosses[id]):
+			_live_bosses.erase(id)
+	PlayerHealth.enemy_damage_multiplier = enemy_stat_multiplier if (run_active and not _live_bosses.is_empty()) else 1.0
+
+func _boss_gone(node: Node) -> void:
+	_live_bosses.erase(node.get_instance_id())
+	_refresh_damage_multiplier()
+
+func _track_boss(node: Node) -> void:
+	_live_bosses[node.get_instance_id()] = node
+	node.tree_exiting.connect(func() -> void: _boss_gone(node), CONNECT_ONE_SHOT)
+	if node.has_signal("defeated"):
+		node.connect("defeated", func(_a = null) -> void: _boss_gone(node), CONNECT_ONE_SHOT)
+	_refresh_damage_multiplier()
 
 func _is_boss_or_mini(node: Node) -> bool:
 	var scr := node.get_script() as Script
