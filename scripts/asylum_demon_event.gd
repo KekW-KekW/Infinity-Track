@@ -1,17 +1,27 @@
 extends Node3D
-## Undead Asylum return visit (scenes/asylum_return_car_1.tscn, the asylum_car_1.gd script with asylum_completed on): the floor
-## collapse and the UNDEAD DEMON fight (asylum_demon_boss_event). The hall is quiet and empty; once Space Nomad steps onto the
-## weakened flagstones (after floor_collapse_trigger_distance up the walkway, 0 = at once), the floor rumbles for
-## floor_rumble_duration: camera shake, dust and stone chips spurting from the joints, groaning and cracking stone, and (with
-## prevent_escape_during_rumble) Space Nomad can't step back off the breaking section. Then the middle of the courtyard drops
-## into the canal vault below (scripts/asylum_canal.gd), taking Space Nomad with it; the fall is slowed to last
-## fall_watch_duration with the camera pulled back so it can be watched. Then the demon (scripts/asylum_demon_boss.gd) swoops
-## down through the same hole. Beating him pays a Data Chip jackpot, drops his totem and raises the canal portcullis, the EXIT.
+## Undead Asylum return visit (scenes/asylum_return_car_1.tscn, the asylum_car_1.gd script with asylum_completed on): the
+## UNDEAD DEMON fight (asylum_demon_boss_event), in two floors since the Dec 21 rework:
+##   QUIET     The hall is silent and empty in the rain. Space Nomad walks in.
+##   INTRO     Entrance cutscene (scripts/asylum_demon_cinematics.gd): pots rattle, a shadow crosses, the demon drops from
+##             the roofline in front of Space Nomad, the floor cracks, nearby pots burst, the gate slams, name card.
+##   FIGHT1    Phase 1 in the courtyard. Stone pillars stand in the yard: a WINGED LUNGE that runs into one smashes it and
+##             stuns him. His HP stops at demon_phase2_hp_threshold.
+##   CRACKING  He walks to the middle of the weak flagstones and drives the greataxe into them; the floor rumbles for
+##             floor_rumble_duration (shake, dust, chips) and gives way.
+##   FALLING   The middle of the courtyard drops into the cells below (scripts/asylum_canal.gd) with both of them; the fall
+##             is slowed to fall_watch_duration with the camera pulled back.
+##   FIGHT     Phase 2, the raw fight in the cells: he tears a cell grille off and carries it as a shield (get round it or
+##             break it), and at demon_dive_hp_threshold he flies up the shaft and dives: the screen brightens as he nears,
+##             the vault round the shaft comes down, and the slam costs demon_dive_slam_damage unless Space Nomad is inside
+##             an open cell.
+## Beating him pays a Data Chip jackpot, drops his totem and raises the canal portcullis, the EXIT.
 ## Everything is in hall metres (the car scales the hall node by asylum_car_scale) except the boss, who lives in car space.
 
 const Kit := preload("res://scripts/pirate_kit.gd")
 const M := preload("res://scripts/asylum_materials.gd")
 const Canal := preload("res://scripts/asylum_canal.gd")
+const Court := preload("res://scripts/asylum_courtyard.gd")
+const Cinematics := preload("res://scripts/asylum_demon_cinematics.gd")
 const DemonScript := preload("res://scripts/asylum_demon_boss.gd")
 const CheatState := preload("res://scripts/cheats.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
@@ -21,10 +31,9 @@ const DataChips := preload("res://scripts/data_chips.gd")
 const HOLE := Rect2(-4.0, -6.0, 8.8, 12.5)
 const HOLE_CORNER := 1.2   # rounded corners of the hole
 const SPAWN_Z := 22.4      # where Space Nomad starts (asylum_car_1 _post_build)
-const DEMON_DELAY := 2.4   # after Space Nomad lands, before the demon drops
 const BOSS_NAME := "UNDEAD DEMON"
 
-enum Phase { QUIET, CRACKING, FALLING, LANDED, FIGHT, WON }
+enum Phase { QUIET, INTRO, FIGHT1, CRACKING, FALLING, LANDED, FIGHT, WON }
 
 var car: Node3D
 var hall: Node3D
@@ -32,7 +41,7 @@ var court: RefCounted
 var canal: Canal
 var canal_root: Node3D
 var depth: float = 8.0
-var trigger_distance: float = 19.0
+var trigger_distance: float = 19.0 # unused since Dec 21 (the floor breaks at half health now)
 var demon_max_hp: float = 60.0
 var demon_scale: float = 1.0
 var demon_damage: float = 24.0
@@ -45,6 +54,13 @@ var prevent_escape: bool = true
 var fall_camera_pullback: float = 1.6
 ## Copied onto the boss before he is built (see asylum_demon_boss.gd for what each does).
 var boss_settings: Dictionary = {}
+## Copied onto the staging node (asylum_demon_cinematics.gd TUNABLES) before it is set up.
+var cinematic_settings: Dictionary = {}
+var cin: Cinematics
+var _struck: bool = false
+var _shield_bar: ColorRect
+var _shield_fill: ColorRect
+var _cell_light_ids: Dictionary = {}
 
 var phase: int = Phase.QUIET
 var boss: Node3D
@@ -102,7 +118,22 @@ func build_below(owner_car: Node3D, hall_node: Node3D) -> void:
 		_canal_torch_base.append(l.light_energy)
 	for w in car.find_children("*", "WorldEnvironment", false, false):
 		_env = (w as WorldEnvironment).environment
+	for i in canal.torches.size():
+		if canal.cell_lights.has(canal.torches[i]):
+			_cell_light_ids[i] = true
 	_prepare_boss()
+	cin = Cinematics.new()
+	cin.name = "DemonCinematics"
+	for key: String in cinematic_settings:
+		cin.set(key, cinematic_settings[key])
+	add_child(cin)
+	cin.setup(self, car, hall, court, canal, HOLE)
+	var s := _s()
+	var pl: Array = []
+	for d: Dictionary in cin.pillars:
+		pl.append({"pos": _hp(d.pos as Vector3), "r": cin.pillar_radius * 1.2 * s, "alive": true})
+	boss.set("pillars", pl)
+	_use_courtyard_arena()
 
 func _hp(p: Vector3) -> Vector3:
 	return car.to_local(hall.to_global(p))
@@ -132,23 +163,8 @@ func _prepare_boss() -> void:
 	boss.set("boss_scale", demon_scale)
 	for k: String in boss_settings:
 		boss.set(k, boss_settings[k])
-	var s := _s()
-	# He keeps to the central walk between the water channels, where the vault is high enough for his horns.
-	var reach := 1.0 * demon_scale
-	var a := _hp(Vector3(-Canal.CH_IN + 0.3, canal.fy, Canal.CZ_N + 2.0))
-	var b := _hp(Vector3(Canal.CH_IN - 0.3, canal.fy, Canal.CZ_S - 2.0))
-	boss.set("bounds", Rect2(a.x + reach, a.z + reach, (b.x - a.x) - reach * 2.0, (b.z - a.z) - reach * 2.0))
-	boss.set("floor_y", canal_floor_y())
-	var obs: Array = []
-	for o: Vector3 in canal.obstacles:
-		var p := _hp(Vector3(o.x, canal.fy, o.y))
-		obs.append([p, o.z * s])
-	boss.set("obstacles", obs)
-	# The shaft he leaves and comes back through on the sky dive (car space), and the height just under the courtyard floor.
-	var h0 := _hp(Vector3(HOLE.position.x, -0.6, HOLE.position.y))
-	var h1 := _hp(Vector3(HOLE.end.x, -0.6, HOLE.end.y))
-	boss.set("sky_hole", Rect2(minf(h0.x, h1.x), minf(h0.z, h1.z), absf(h1.x - h0.x), absf(h1.z - h0.z)))
-	boss.set("sky_ceiling_y", h0.y)
+	boss.set("fight_phase", 1)
+	boss.set("dive_safe_check", Callable(self, "_player_sheltered"))
 	boss.position = Vector3(0.0, 80.0, 0.0)
 	car.add_child(boss)
 	boss.connect("defeated", _on_boss_defeated)
@@ -158,6 +174,42 @@ func _prepare_boss() -> void:
 	boss.connect("attack_started", _on_boss_attack_started)
 	boss.connect("landed", _on_boss_landed)
 	boss.connect("shake", _add_shake)
+	boss.connect("touched_down", _on_boss_touched_down)
+	boss.connect("half_health", _on_half_health)
+	boss.connect("pillar_smashed", _on_pillar_smashed)
+	boss.connect("rip_grab", _on_rip_grab)
+	boss.connect("shield_changed", _on_shield_changed)
+	boss.connect("dive_landed", _on_dive_landed)
+
+## Phase 1: the open flagstones of the courtyard, between the arcades, the terrace steps and the landing steps.
+func _use_courtyard_arena() -> void:
+	var s := _s()
+	var reach := 1.0 * demon_scale
+	var a := _hp(Vector3(-(Court.CX - 1.3), 0.0, Court.TER_Z0 + 1.2))
+	var b := _hp(Vector3(Court.CX - 1.3, 0.0, Court.LAND_RAMP_Z0 - 0.6))
+	var obs: Array = []
+	for o: Vector3 in court.get("obstacles"):
+		if absf(o.x) < 1.0e4:
+			obs.append([_hp(Vector3(o.x, 0.0, o.y)), o.z * s])
+	var h0 := _hp(Vector3(HOLE.position.x, -0.6, HOLE.position.y))
+	var h1 := _hp(Vector3(HOLE.end.x, -0.6, HOLE.end.y))
+	boss.call("set_arena", Rect2(a.x + reach, a.z + reach, (b.x - a.x) - reach * 2.0, (b.z - a.z) - reach * 2.0), _hp(Vector3.ZERO).y, obs,
+		Rect2(minf(h0.x, h1.x), minf(h0.z, h1.z), absf(h1.x - h0.x), absf(h1.z - h0.z)), h0.y)
+
+## Phase 2: the central walk of the cells, between the water channels, where the vault is high enough for his horns.
+func _use_canal_arena() -> void:
+	var s := _s()
+	var reach := 1.0 * demon_scale
+	var a := _hp(Vector3(-Canal.CH_IN + 0.3, canal.fy, Canal.CZ_N + 2.0))
+	var b := _hp(Vector3(Canal.CH_IN - 0.3, canal.fy, Canal.CZ_S - 2.0))
+	var obs: Array = []
+	for o: Vector3 in canal.obstacles:
+		obs.append([_hp(Vector3(o.x, canal.fy, o.y)), o.z * s])
+	# The shaft he leaves and comes back through on the sky dive (car space), and the height just under the courtyard floor.
+	var h0 := _hp(Vector3(HOLE.position.x, -0.6, HOLE.position.y))
+	var h1 := _hp(Vector3(HOLE.end.x, -0.6, HOLE.end.y))
+	boss.call("set_arena", Rect2(a.x + reach, a.z + reach, (b.x - a.x) - reach * 2.0, (b.z - a.z) - reach * 2.0), canal_floor_y(), obs,
+		Rect2(minf(h0.x, h1.x), minf(h0.z, h1.z), absf(h1.x - h0.x), absf(h1.z - h0.z)), h0.y)
 
 # ---------------------------------------------------------------- per frame (called by the car)
 
@@ -170,28 +222,166 @@ func process_event(delta: float) -> void:
 	_update_pieces(delta)
 	if canal_root.visible:
 		var pt: float = car.get("pulse_time")
+		# While he is in the sky the candles in the open cells burn up: that is where to be when he lands.
+		var cell_glow := 1.0
+		if boss != null and is_instance_valid(boss) and bool(boss.call("in_sky")):
+			cell_glow = 3.0 + 0.8 * sin(pt * 9.0)
 		for i in canal.torches.size():
 			var l := canal.torches[i]
 			if is_instance_valid(l):
-				l.light_energy = _canal_torch_base[i] * (0.84 + 0.11 * sin(pt * 7.9 + i * 1.3) + 0.06 * sin(pt * 19.0 + i * 2.3))
+				l.light_energy = _canal_torch_base[i] * (0.84 + 0.11 * sin(pt * 7.9 + i * 1.3) + 0.06 * sin(pt * 19.0 + i * 2.3)) * (cell_glow if _cell_light_ids.has(i) else 1.0)
 		for wi in canal.water_mats.size():
 			canal.water_mats[wi].uv1_offset = Vector3(0.0, pt * 0.018 * (1.0 if wi == 0 else 0.8), 0.0)
 	var p := hall.to_local(player.global_position)
 	match phase:
 		Phase.QUIET:
-			if (trigger_distance <= 0.0 or p.z <= SPAWN_Z - trigger_distance) and HOLE.grow(-0.8).has_point(Vector2(p.x, p.z)):
-				_start_cracking()
+			if p.z <= SPAWN_Z - cin.intro_trigger_distance:
+				phase = Phase.INTRO
+				_t = 0.0
+				if _boss_bar == null:
+					_build_boss_bar() # the car builds its HUD after the world, so the bar is made here
+					_on_boss_hp_changed(float(boss.get("hp")), float(boss.get("max_hp")))
+				car.call("_set_prompt", "")
+				car.call("_update_counter")
+				cin.start_intro()
 		Phase.CRACKING:
-			if prevent_escape:
-				_hold_on_weak_floor(player, p)
-			_update_cracking(delta)
+			if _struck:
+				if prevent_escape:
+					_hold_on_weak_floor(player, p)
+				_update_cracking(delta)
 		Phase.FALLING:
 			if player.is_on_floor() and p.y < canal.fy + 1.0:
 				_on_player_landed(player)
 		Phase.LANDED:
-			if _t >= DEMON_DELAY:
+			if _t >= 0.3:
 				phase = Phase.FIGHT
-				_drop_demon(player)
+				_queue_grille_rip()
+
+# ---------------------------------------------------------------- phase 1: the entrance and the courtyard fight
+
+## The staging's cue: he drops from `from` onto `land` (hall metres) in the courtyard.
+func drop_boss_into_courtyard(from: Vector3, land: Vector3) -> void:
+	boss.call("drop_in", _hp(from), _hp(land))
+	BossMusic.play()
+	car.call("_update_counter")
+
+func _on_boss_touched_down() -> void:
+	cin.on_touchdown()
+
+## The entrance is over (played out, or skipped): the fight is on.
+func intro_finished() -> void:
+	if phase == Phase.INTRO:
+		phase = Phase.FIGHT1
+		car.call("_update_counter")
+
+func _on_pillar_smashed(i: int) -> void:
+	var dir: Vector3 = boss.get("_lunge_dir")
+	cin.smash_pillar(i, dir)
+
+# ---------------------------------------------------------------- half health: he breaks the floor
+
+func _on_half_health() -> void:
+	if phase != Phase.FIGHT1 and phase != Phase.INTRO:
+		return
+	phase = Phase.CRACKING
+	_struck = false
+	_t = 0.0
+	cin.start_floor_break(Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y))
+
+## Space Nomad is put on the weak flagstones, a few strides from the middle where he will strike (done on a camera cut).
+func place_player_on_weak_floor() -> void:
+	var player := car.get("player") as CharacterBody3D
+	if player == null:
+		return
+	var p := hall.to_local(player.global_position)
+	var c := HOLE.get_center()
+	if HOLE.grow(-1.5).has_point(Vector2(p.x, p.z)) and Vector2(p.x - c.x, p.z - c.y).length() > 3.6:
+		return
+	var side := 1.0 if p.z >= c.y else -1.0
+	player.global_position = hall.to_global(Vector3(c.x + clampf(p.x - c.x, -2.2, 2.2), 0.06, c.y + side * 4.3))
+	player.velocity = Vector3.ZERO
+
+## The greataxe has bitten into the flagstones: the rumble starts.
+func strike_floor() -> void:
+	if phase != Phase.CRACKING or _struck:
+		return
+	_struck = true
+	_start_cracking()
+
+## The floor-break cutscene has let go. If it was skipped (or is switched off) before the floor went, it goes now.
+func finish_floor_break() -> void:
+	if phase != Phase.CRACKING:
+		return
+	place_player_on_weak_floor()
+	if boss != null and is_instance_valid(boss):
+		var c := _hp(Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y))
+		boss.position = Vector3(c.x, boss.position.y, c.z)
+	_struck = true
+	_collapse()
+
+## He goes down with the floor: onto the far half of the heap from Space Nomad.
+func _send_boss_below() -> void:
+	if boss == null or not is_instance_valid(boss) or not bool(boss.get("alive")):
+		return
+	var player := car.get("player") as Node3D
+	var pp := hall.to_local(player.global_position)
+	boss.call("begin_phase2")
+	_use_canal_arena()
+	var land_z := HOLE.position.y + 2.0 if pp.z > HOLE.get_center().y else HOLE.end.y - 2.0
+	var land := Vector3(HOLE.get_center().x, canal.fy, land_z)
+	boss.call("drop_in", boss.position, _hp(land))
+
+# ---------------------------------------------------------------- phase 2: the grille shield and the sky dive
+
+func _queue_grille_rip() -> void:
+	if boss == null or not is_instance_valid(boss) or not bool(boss.get("alive")):
+		return
+	var zc := Canal.bay_z(Canal.RIP_BAY)
+	var stand := Vector3(Canal.RIP_SIDE * (Canal.CW - 2.2 * demon_scale), canal.fy, zc)
+	var look := Vector3(Canal.RIP_SIDE * (Canal.CW + 0.3), canal.fy, zc)
+	boss.call("queue_rip", _hp(stand), _hp(look))
+
+## His hand is on the grille: it comes off its hinges into his grip, and that cell stands open from now on.
+func _on_rip_grab() -> void:
+	var key := Canal.cell_key(Canal.RIP_SIDE, Canal.RIP_BAY)
+	var node := canal.cell_grilles.get(key) as Node3D
+	if node == null or not is_instance_valid(node):
+		return
+	canal.cell_grilles.erase(key)
+	var blocker := canal.cell_blockers.get(key) as Node
+	if blocker != null and is_instance_valid(blocker):
+		blocker.queue_free()
+	canal.cell_blockers.erase(key)
+	var zc := Canal.bay_z(Canal.RIP_BAY)
+	canal.open_cells.append(Vector3(Canal.RIP_SIDE, zc, Canal.RIP_BAY))
+	_dust(Vector3(Canal.RIP_SIDE * (Canal.CW + 0.2), canal.fy + 1.6, zc), 40, 0.9, 3.5, 1.2, Color(0.6, 0.56, 0.5, 0.45), 1.4)
+	_chips(Vector3(Canal.RIP_SIDE * (Canal.CW - 0.2), canal.fy, zc), 22)
+	boss.call("take_shield", node)
+
+func _on_shield_changed(hp: float, max_hp: float) -> void:
+	if _shield_bar == null:
+		return
+	_shield_bar.visible = hp > 0.0
+	_shield_fill.anchor_right = clampf(hp / maxf(max_hp, 0.01), 0.0, 1.0)
+
+## True while Space Nomad stands inside an open cell (the only shelter from the sky dive).
+func _player_sheltered() -> bool:
+	var player := car.get("player") as Node3D
+	if player == null or canal == null:
+		return false
+	var p := hall.to_local(player.global_position)
+	return p.y < canal.fy + 3.0 and canal.in_open_cell(p.x, p.z)
+
+## The dive has hit the floor of the cells (`at` in car space).
+func _on_dive_landed(at: Vector3) -> void:
+	cin.on_dive_landed(hall.to_local(car.to_global(at)))
+	_add_shake(1.0)
+	# The blast guts half the torches and lets more daylight down the widened shaft.
+	for i in _canal_torch_base.size():
+		if i % 2 == 1 and not _cell_light_ids.has(i):
+			_canal_torch_base[i] *= 0.25
+	if _env != null:
+		create_tween().tween_property(_env, "ambient_light_energy", 0.2, 1.5)
 
 # ---------------------------------------------------------------- the floor gives way
 
@@ -276,6 +466,8 @@ func _collapse() -> void:
 	_drop_slabs()
 	_add_shake(1.0)
 	car.call("_set_prompt", "")
+	cin.on_collapse()
+	_send_boss_below()
 	_start_fall_watch()
 	var c := Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y)
 	_sfx_accent("debris", c, 8.0)
@@ -440,7 +632,7 @@ func _on_player_landed(player: Node3D) -> void:
 	_end_fall_watch(player)
 	_add_shake(0.7)
 	_dust(hall.to_local(player.global_position), 60, 1.2, 3.0, 2.0, Color(0.58, 0.55, 0.5, 0.5), 1.6)
-	car.call("_set_prompt", "SOMETHING MOVES ABOVE THE VAULT")
+	car.call("_set_prompt", "")
 	# Open-sky ash and sky reflections belong to the courtyard, not down here.
 	var ash := hall.get_node_or_null("AshMotes")
 	if ash != null:
@@ -456,30 +648,14 @@ func _on_player_landed(player: Node3D) -> void:
 		_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		_env.ambient_light_color = Color(0.5, 0.47, 0.45)
 
-# ---------------------------------------------------------------- the demon drops in
-
-func _drop_demon(player: Node3D) -> void:
-	if _boss_bar == null:
-		_build_boss_bar() # the car builds its HUD after the world, so the bar is made here
-		_on_boss_hp_changed(float(boss.get("hp")), float(boss.get("max_hp")))
-	var pp := hall.to_local(player.global_position)
-	# Lands on the far half of the hole from Space Nomad, onto the heap of fallen slabs.
-	var land_z := HOLE.position.y + 2.0 if pp.z > HOLE.get_center().y else HOLE.end.y - 2.0
-	var land := Vector3(HOLE.get_center().x, canal.fy, land_z)
-	if Vector2(land.x - pp.x, land.z - pp.z).length() < 4.0:
-		land.z = clampf(pp.z + (-5.0 if pp.z > HOLE.get_center().y else 5.0), Canal.CZ_N + 3.0, Canal.CZ_S - 3.0)
-	# Swoops in from high above the courtyard, down through the shaft (the start stays over the hole, so the whole path does).
-	var from := Vector3(clampf(land.x + (3.0 if pp.x < land.x else -3.0), HOLE.position.x + 1.0, HOLE.end.x - 1.0), 16.0,
-		clampf(land.z + (5.0 if land.z > pp.z else -5.0), HOLE.position.y + 1.0, HOLE.end.y - 1.0))
-	boss.call("drop_in", _hp(from), _hp(land))
-	BossMusic.play()
-	car.call("_show_banner", CheatState.display_name(BOSS_NAME))
-	car.call("_set_prompt", "IT COMES DOWN THROUGH THE VAULT")
-	car.call("_update_counter")
-	_sfx_accent("debris", Vector3(land.x, 0.0, land.z), 6.0)
+# ---------------------------------------------------------------- boss signals
 
 func _on_boss_landed() -> void:
+	if phase == Phase.INTRO and not cin.active:
+		intro_finished()
 	car.call("_set_prompt", "LEFT CLICK TO SLASH // DEFEAT THE " + CheatState.display_name(BOSS_NAME))
+	if _boss_bar == null:
+		return
 	create_tween().tween_property(_boss_bar, "modulate:a", 1.0, 0.5).set_delay(0.2)
 	var cl := car.get("counter_label") as Label
 	if cl != null:
@@ -491,7 +667,7 @@ func _on_boss_attack_started(attack: String) -> void:
 		"GREATAXE CLEAVE":
 			tip = "STEP OUT OF THE CHOP // JUMP THE SHOCKWAVE"
 		"SKY DIVE":
-			tip = "HE DIVES IN %d S // JUMP AS HE LANDS" % int(round(float(boss.get("sky_duration"))))
+			tip = "HE DIVES IN %d S // GET INSIDE AN OPEN CELL" % int(round(float(boss.get("sky_duration"))))
 		"WINGED LUNGE":
 			tip = "SPRINT OR ROLL OUT OF THE LANE"
 		"DEMON SWEEP":
@@ -531,10 +707,11 @@ func _on_boss_defeated(b: Node3D) -> void:
 	var lo := mini(chip_min, chip_max)
 	var hi := maxi(chip_min, chip_max)
 	_drop_boss_chips(b.global_position + Vector3(0.0, 1.4, 0.0), randi_range(lo, hi))
-	var tw := create_tween()
-	tw.tween_interval(0.7) # let the last of the bar drain
-	tw.tween_property(_boss_bar, "modulate:a", 0.0, 0.5)
-	tw.tween_callback(_boss_bar.hide)
+	if _boss_bar != null:
+		var tw := create_tween()
+		tw.tween_interval(0.7) # let the last of the bar drain
+		tw.tween_property(_boss_bar, "modulate:a", 0.0, 0.5)
+		tw.tween_callback(_boss_bar.hide)
 	var cl := car.get("counter_label") as Label
 	if cl != null:
 		create_tween().tween_property(cl, "position:y", 40.0, 0.5).set_delay(1.2)
@@ -645,6 +822,8 @@ func _sfx_accent(name: String, hall_pos: Vector3, db: float) -> void:
 
 func _add_shake(strength: float) -> void:
 	_shake = maxf(_shake, clampf(strength, 0.0, 1.0))
+	if cin != null and cin.active: # the cutscene camera shakes with it
+		cin.add_shake(clampf(strength, 0.0, 1.0) * 0.14)
 
 ## Shifts only the picture (lens offset), so it adds to the train's own wobble and never moves the player.
 func _update_shake(delta: float, player: Node3D) -> void:
@@ -689,6 +868,18 @@ func _build_boss_bar() -> void:
 	_bar_fill = _bar_rect(back, Color(0.86, 0.26, 0.1), 0.0)
 	_bar_rect(_bar_fill, Color(1.0, 0.7, 0.45, 0.45), 0.0).anchor_bottom = 0.35
 	_bar_flash = _bar_rect(back, Color(1.0, 1.0, 1.0, 0.0), 0.0)
+	# The grille shield: a thin iron strip under the bar while he carries it.
+	_shield_bar = ColorRect.new()
+	_shield_bar.color = Color(0.05, 0.05, 0.06, 0.9)
+	_shield_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_shield_bar.offset_left = 110.0
+	_shield_bar.offset_right = -110.0
+	_shield_bar.offset_top = 3.0
+	_shield_bar.offset_bottom = 11.0
+	_shield_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shield_bar.visible = false
+	_boss_bar.add_child(_shield_bar)
+	_shield_fill = _bar_rect(_shield_bar, Color(0.7, 0.74, 0.8), 1.5)
 
 func _bar_rect(parent: Control, col: Color, inset: float) -> ColorRect:
 	var r := ColorRect.new()

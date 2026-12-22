@@ -12,6 +12,15 @@ extends Node3D
 ##   SKY DIVE         once, at dive_hp_threshold of his HP: he leaps and beats his way up out of the shaft for sky_duration
 ##                    seconds (out of reach), tracks Space Nomad from above, then dives down onto them and slams the floor:
 ##                    dive_slam_damage to anyone on the ground at impact, nothing to someone in the air -> jump as he lands
+## Dec 21 rework (asylum_demon_event.gd stages it): the fight has two floors.
+##   Phase 1, the courtyard (fight_phase 1): he drops in from the roofline. A WINGED LUNGE that runs into one of the standing
+##     stone pillars (pillars) smashes it and leaves him stunned (circling yellow stars) for pillar_stun_time. His HP stops at
+##     phase2_hp_threshold: there he stands (State.HELD), emits half_health and the event has him break the floor.
+##   Phase 2, the cells below (fight_phase 2): he tears a cell grille off (queue_rip -> rip_grab -> take_shield) and carries it:
+##     blade hits from his front (shield_block_half_angle) land on the grille until shield_max_hp of them break it; hits from
+##     the flank or behind reach him. The SKY DIVE happens here, at dive_hp_threshold: dive_closeness() tells the event how near
+##     he is (the screen brightens with it), dive_landed fires at impact and the slam is skipped when dive_safe_check says
+##     Space Nomad is sheltering in a cell.
 ## Contract like the other bosses: joins "blade_target" (alive / get_hit_center() / take_hit()), emits defeated and hp_changed; the
 ## car pushes the tunables in before add_child and deals the damage sent with hit_player. The *_boss.gd name makes RunManager show
 ## CONDUCTOR SLAIN when he dies.
@@ -27,8 +36,21 @@ signal landed
 signal shake(strength: float)
 ## The sky-dive slam: a flat amount (dive_slam_damage), not scaled by elements.
 signal slam_hit_player(source: Node3D, damage: float)
+## Feet meet the floor at the end of a drop (the entrance and the fall into the cells).
+signal touched_down
+## Phase 1 is over: he is standing still (State.HELD) and waits for the event's floor-break cutscene.
+signal half_health
+## A lunge ran into pillar `index` of `pillars`.
+signal pillar_smashed(index: int)
+## The moment his hand closes on the cell grille (the event hands it over with take_shield()).
+signal rip_grab
+signal shield_changed(hp: float, max_hp: float)
+signal shield_broken
+## The sky dive has hit the floor at `at` (car space).
+signal dive_landed(at: Vector3)
 
-enum State { WAITING, DROP, LAND, ROAR, CHASE, CLEAVE, LUNGE_WINDUP, LUNGE, SWEEP, BLAST, RECOVER, DEAD, SKY_LAUNCH, SKY_HOLD, SKY_DIVE, SKY_LAND }
+enum State { WAITING, DROP, LAND, ROAR, CHASE, CLEAVE, LUNGE_WINDUP, LUNGE, SWEEP, BLAST, RECOVER, DEAD, SKY_LAUNCH, SKY_HOLD, SKY_DIVE, SKY_LAND,
+	HELD, STUN, RIP_WALK, RIP }
 
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
 const Kit := preload("res://scripts/pirate_kit.gd")
@@ -239,6 +261,37 @@ var sky_hole: Rect2 = Rect2(-4.0, -6.0, 8.0, 12.0)
 var sky_ceiling_y: float = -0.5
 ## How high above the courtyard floor he circles while in the sky.
 var sky_height: float = 14.0
+
+## --- two-floor fight (Dec 21) ---
+## 1 = the courtyard (pillars, HP stops at phase2_hp_threshold), 2 = the cells below (grille shield, sky dive).
+var fight_phase: int = 2
+## Fraction of max HP where phase 1 ends.
+var phase2_hp_threshold: float = 0.5
+## Standing stone pillars of the courtyard: {"pos": Vector3 (car space), "r": radius, "alive": bool}.
+var pillars: Array = []
+## Seconds he is stunned after running into a pillar, and the share of his max HP the collision costs him.
+var pillar_stun_time: float = 4.0
+var pillar_hit_damage_fraction: float = 0.04
+## Blade hits (in damage points) the grille shield takes before it breaks, and the half-angle in front of him that it covers.
+var shield_max_hp: float = 8.0
+var shield_block_half_angle: float = 70.0
+## Size of the carried grille against the one on the cell.
+var shield_scale: float = 0.8
+## Asked at the dive's impact: true = Space Nomad is sheltered (in a cell) and the slam does nothing.
+var dive_safe_check: Callable
+var shield_hp: float = 0.0
+var _phase_pending: bool = false
+var _phase_fired: bool = false
+var _stun_time: float = 0.0
+var _stun_stars: Node3D
+var _all_obs: Array = []
+var _shield: Node3D
+var _shield_hand: int = -1
+var _shield_t: float = 0.0
+var _rip_pending: bool = false
+var _rip_stand := Vector3.ZERO
+var _rip_look := Vector3.ZERO
+var _dive_from_y: float = 1.0
 
 var state: int = State.WAITING
 var _sky_pending: bool = false
@@ -772,8 +825,9 @@ func _bone_pos(b: int) -> Vector3:
 
 ## Keeps a spot on the canal floor: inside the walls and out of the rubble.
 func _on_floor(p: Vector3) -> Vector3:
+	var obs: Array = obstacles if state == State.LUNGE else _all_obs # a lunge runs straight into the pillars
 	for pass_n in 2:
-		for o: Array in obstacles:
+		for o: Array in obs:
 			var d := p - (o[0] as Vector3)
 			d.y = 0.0
 			var r := float(o[1]) + 0.5 * _k()
@@ -786,7 +840,7 @@ func _on_floor(p: Vector3) -> Vector3:
 
 func _steer(to: Vector3) -> Vector3:
 	var dir := to.normalized()
-	for o: Array in obstacles:
+	for o: Array in _all_obs:
 		var d := (o[0] as Vector3) - position
 		d.y = 0.0
 		var r := float(o[1]) + 0.6 * _k()
@@ -813,11 +867,14 @@ func _lane_clear(dir: Vector3, length: float) -> bool:
 
 ## Falls from `from` (car space, high above the shaft) onto `to` on the canal floor.
 func drop_in(from: Vector3, to: Vector3) -> void:
-	if state != State.WAITING:
+	if state != State.WAITING and state != State.HELD:
 		return
 	visible = true
 	alive = true
 	set_process(true)
+	_rebuild_obs()
+	_mark.visible = false
+	_reset_windup_pose()
 	_to = _on_floor(to)
 	_from = from
 	position = from
@@ -846,6 +903,7 @@ func _update_drop(delta: float) -> void:
 	_anim.speed_scale = 1.0
 	_impact("slam")
 	shake.emit(1.0)
+	touched_down.emit()
 	_dust(position, 160, 2.6 * _k(), 7.5)
 	_rocks(position, 40, 9.0)
 	_start_wave(position, false)
@@ -903,13 +961,32 @@ func _process(delta: float) -> void:
 		_rig.rotation.y = lerpf(_rig.rotation.y, _pose_yaw, pk)
 		_rig.rotation.z = lerpf(_rig.rotation.z, _pose_roll, pk)
 		_rig.position.y = lerpf(_rig.position.y, -_pose_dip, pk)
+	_update_shield(delta)
 	if not alive:
 		return
 	_t += delta
 	_pause -= delta
-	if _sky_pending and (state == State.CHASE or state == State.RECOVER):
+	if _phase_pending and (state == State.CHASE or state == State.RECOVER or state == State.STUN):
+		_phase_pending = false
+		_hide_stars()
+		hold()
+		half_health.emit()
+	elif _rip_pending and (state == State.CHASE or state == State.RECOVER):
+		_rip_pending = false
+		_mark.visible = false
+		attack_name = "RIP"
+		_enter(State.RIP_WALK)
+	elif _sky_pending and (state == State.CHASE or state == State.RECOVER):
 		_start_sky()
 	match state:
+		State.HELD:
+			pass
+		State.STUN:
+			_update_stun(delta)
+		State.RIP_WALK:
+			_update_rip_walk(delta)
+		State.RIP:
+			_update_rip(delta)
 		State.SKY_LAUNCH:
 			_update_sky_launch(delta)
 		State.SKY_HOLD:
@@ -953,6 +1030,15 @@ func _update_chase(delta: float) -> void:
 		return
 	var to := _flat_to_player()
 	var dist := to.length()
+	# Off his floor (after the grille, or shoved by a pillar): he walks back onto it instead of snapping there.
+	var home := _on_floor(position)
+	var back := Vector3(home.x - position.x, 0.0, home.z - position.z)
+	if back.length() > 0.4:
+		_face(back, delta, 260.0)
+		position += back.normalized() * minf(move_speed * 1.8 * delta, back.length())
+		position.y = floor_y
+		_keep("walk", clampf(move_speed * 1.8 / (WALK_REF * _k()), 0.45, 2.2))
+		return
 	if _spammed():
 		_start_attack("DEMON ROAR")
 		return
@@ -1183,6 +1269,16 @@ func _update_lunge(delta: float) -> void:
 	position = _on_floor(position + _lunge_dir * step)
 	position.y = floor_y + 0.35 * _k() * sin(clampf(_t * 2.0, 0.0, 1.0) * PI) # half-borne on the wingbeats
 	_lunge_left -= step
+	if fight_phase == 1:
+		for i in pillars.size():
+			var pl: Dictionary = pillars[i]
+			if not bool(pl.alive):
+				continue
+			var pd := (pl.pos as Vector3) - position
+			pd.y = 0.0
+			if pd.length() < float(pl.r) + 0.95 * _k():
+				_hit_pillar(i)
+				return
 	if _tick(delta, 10.0):
 		_dust(Vector3(position.x, floor_y, position.z), 14, 1.0 * _k(), 3.5)
 		shake.emit(0.3)
@@ -1374,6 +1470,7 @@ func _start_dive() -> void:
 	var entry := _hole_clamp(target, 1.2 * _k())
 	entry.y = sky_ceiling_y - 1.0 * _k()
 	_sky_path = [position, entry, target]
+	_dive_from_y = position.y
 	var length := position.distance_to(entry) + entry.distance_to(target)
 	_enter(State.SKY_DIVE)
 	_sky_t = 0.0
@@ -1419,7 +1516,9 @@ func _dive_impact() -> void:
 	_rocks(position, 50, 10.0)
 	_sfx_accent("debris", position, 8.0)
 	_start_wave(position, false) # the shockwave itself; the damage is the slam below
-	if _player_ok():
+	dive_landed.emit(position)
+	var sheltered := dive_safe_check.is_valid() and bool(dive_safe_check.call())
+	if _player_ok() and not sheltered:
 		var cb := player as CharacterBody3D
 		var airborne := cb != null and not cb.is_on_floor() and player.global_position.y > floor_y + dive_jump_clear_height
 		var in_reach := dive_slam_radius <= 0.0 or _flat_to_player().length() <= dive_slam_radius * _k()
@@ -1429,6 +1528,292 @@ func _dive_impact() -> void:
 	_spread_to = 1.0
 	_flap_amp = 0.3
 	_enter(State.SKY_LAND)
+
+## 0..1: how near the sky dive is to landing (rises slowly while he circles, fast as he comes down). 0 outside the dive.
+func dive_closeness() -> float:
+	match state:
+		State.SKY_HOLD:
+			return 0.4 * clampf(_sky_t / maxf(sky_duration, 0.1), 0.0, 1.0)
+		State.SKY_DIVE:
+			return 0.4 + 0.6 * clampf(1.0 - (position.y - floor_y) / maxf(_dive_from_y - floor_y, 0.1), 0.0, 1.0)
+	return 0.0
+
+func in_sky() -> bool:
+	return state == State.SKY_LAUNCH or state == State.SKY_HOLD or state == State.SKY_DIVE
+
+# ---------------------------------------------------------------- two-floor fight: arena, hold, pillars, stun, grille shield
+
+## Moves the fight to another floor (car space): where he may walk, its height, what he goes round, and the shaft above it.
+func set_arena(b: Rect2, y: float, obs: Array, hole: Rect2, ceiling_y: float) -> void:
+	bounds = b
+	floor_y = y
+	obstacles = obs
+	sky_hole = hole
+	sky_ceiling_y = ceiling_y
+	_rebuild_obs()
+
+func _rebuild_obs() -> void:
+	_all_obs = obstacles.duplicate()
+	if fight_phase == 1:
+		for pl: Dictionary in pillars:
+			if bool(pl.alive):
+				_all_obs.append([pl.pos, float(pl.r)])
+
+## Stands still and takes no hits until release() / drop_in() (the event's cutscenes).
+func hold() -> void:
+	_mark.visible = false
+	_reset_windup_pose()
+	if _fx != null:
+		_fx.stop_all()
+	_set_demon_tint(Color(1.0, 0.45, 0.15))
+	_glow_to = 0.0
+	_flap_amp = 0.0
+	_spread_to = 0.35
+	position.y = floor_y
+	_enter(State.HELD)
+	_keep("idle", 1.0)
+
+func hold_play(clip: String, from_second: float = 0.0, blend: float = 0.25) -> void:
+	if state == State.HELD:
+		_play(clip, from_second, blend)
+
+## Walks (HELD) toward `to` on his floor; true once he is there. Call every frame.
+func hold_walk(to: Vector3, delta: float, speed_mult: float = 1.6) -> bool:
+	if state != State.HELD:
+		return true
+	var d := Vector3(to.x - position.x, 0.0, to.z - position.z)
+	if d.length() < 0.3:
+		return true
+	_face(d, delta, 300.0)
+	var sp := move_speed * speed_mult
+	position += d.normalized() * minf(sp * delta, d.length())
+	position.y = floor_y
+	_keep("walk", clampf(sp / (WALK_REF * _k()), 0.45, 2.2))
+	return false
+
+func hold_face(dir: Vector3, delta: float) -> void:
+	if state == State.HELD:
+		_face(Vector3(dir.x, 0.0, dir.z), delta, 240.0)
+
+func hold_clip_time() -> float:
+	return _clip_t()
+
+func release() -> void:
+	if state != State.HELD:
+		return
+	_pause = 0.9
+	_enter(State.CHASE)
+
+## The cells: from here on the grille shield and the sky dive are live.
+func begin_phase2() -> void:
+	fight_phase = 2
+	_rebuild_obs()
+
+func _hit_pillar(i: int) -> void:
+	var pl: Dictionary = pillars[i]
+	pl.alive = false
+	_rebuild_obs()
+	position.y = floor_y
+	_impact("slam")
+	_say("growl", 4.0)
+	shake.emit(0.9)
+	var at := pl.pos as Vector3
+	_dust(Vector3(at.x, floor_y + 1.0, at.z), 120, 1.6 * _k(), 6.5)
+	_rocks(Vector3(at.x, floor_y + 1.4, at.z), 36, 8.0)
+	pillar_smashed.emit(i)
+	if pillar_hit_damage_fraction > 0.0:
+		var stop_at := max_hp * clampf(phase2_hp_threshold, 0.0, 1.0)
+		hp = maxf(hp - max_hp * pillar_hit_damage_fraction, stop_at)
+		hp_changed.emit(hp, max_hp)
+		if hp <= stop_at and not _phase_fired:
+			_phase_fired = true
+			_phase_pending = true
+	# Thrown back off the stone.
+	position = _on_floor(position - _lunge_dir * 0.8 * _k())
+	stun(pillar_stun_time)
+
+## Dazed: slumped and swaying under circling yellow stars, every hit lands. False when he can't be stunned right now.
+func stun(duration: float) -> bool:
+	if not alive or duration <= 0.0 or state == State.WAITING or state == State.DROP or state == State.LAND or state == State.HELD \
+			or state == State.DEAD or in_sky() or state == State.SKY_LAND:
+		return false
+	_mark.visible = false
+	_reset_windup_pose()
+	if _fx != null:
+		_fx.stop_all()
+	_set_demon_tint(Color(1.0, 0.45, 0.15))
+	_glow_to = 0.0
+	_flap_amp = 0.0
+	_spread_to = 0.15
+	position.y = floor_y
+	_stun_time = duration
+	_enter(State.STUN)
+	_play("idle", 0.0, 0.3)
+	_anim.speed_scale = 0.45
+	if _stun_stars == null:
+		_build_stun_stars()
+	if _stun_stars != null:
+		_stun_stars.visible = true
+	return true
+
+func _update_stun(delta: float) -> void:
+	_stun_time -= delta
+	_pose_pitch = 0.3 + 0.05 * sin(_time * 2.3)
+	_pose_roll = 0.1 * sin(_time * 1.7)
+	_pose_dip = 0.3 * _k()
+	if _stun_stars != null:
+		_stun_stars.rotation.y += delta * 3.2
+		_stun_stars.position.y = body_height * 0.93 + 0.08 * sin(_time * 3.0)
+	if _stun_time <= 0.0:
+		_hide_stars()
+		_recover()
+
+func _hide_stars() -> void:
+	if _stun_stars != null:
+		_stun_stars.visible = false
+
+## The Hivemind car's stun stars (hivemind_enemy.gd), sized for him and circling his horns.
+func _build_stun_stars() -> void:
+	var hive: Script = load("res://scripts/hivemind_enemy.gd") if ResourceLoader.exists("res://scripts/hivemind_enemy.gd") else null
+	if hive == null:
+		return
+	if hive.get("_star_mesh") == null:
+		hive.call("_make_star")
+	var mesh := hive.get("_star_mesh") as Mesh
+	if mesh == null:
+		return
+	_stun_stars = Node3D.new()
+	_stun_stars.name = "StunStars"
+	_stun_stars.position = Vector3(0.0, body_height * 0.93, 0.35 * _k())
+	_stun_stars.visible = false
+	add_child(_stun_stars)
+	for i in 5:
+		var a := TAU * float(i) / 5.0
+		var star := MeshInstance3D.new()
+		star.mesh = mesh
+		star.material_override = hive.get("_star_mat") as Material
+		star.position = Vector3(cos(a), 0.1 * sin(a * 2.0), sin(a)) * 1.25 * _k()
+		star.rotation.y = -a + PI * 0.5
+		star.scale = Vector3.ONE * 2.6 * _k()
+		star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_stun_stars.add_child(star)
+
+## After his next move he walks to `stand` (car space, may be off his usual floor), turns to `look` and tears the grille off.
+func queue_rip(stand: Vector3, look: Vector3) -> void:
+	_rip_stand = stand
+	_rip_look = look
+	_rip_pending = true
+
+func _update_rip_walk(delta: float) -> void:
+	var d := Vector3(_rip_stand.x - position.x, 0.0, _rip_stand.z - position.z)
+	if d.length() < 0.35 or _t > 7.0:
+		_enter(State.RIP)
+		_hit_done = false
+		_play("sweep", 0.0, 0.2)
+		_glow_to = 1.0
+		_spread_to = 0.7
+		return
+	_face(d, delta, 320.0)
+	var sp := move_speed * 2.0
+	position += d.normalized() * minf(sp * delta, d.length())
+	position.y = floor_y
+	_keep("run", clampf(sp / (RUN_REF * _k()), 0.45, 2.2))
+
+func _update_rip(delta: float) -> void:
+	var t := _clip_t()
+	if not _hit_done:
+		_face(Vector3(_rip_look.x - position.x, 0.0, _rip_look.z - position.z), delta, 320.0)
+		if t >= SWEEP_HIT:
+			_hit_done = true
+			_impact("slam")
+			_say("roar", 5.0)
+			shake.emit(0.7)
+			_sfx_accent("chain", position, 6.0)
+			_dust(Vector3(_rip_look.x, floor_y + 1.2, _rip_look.z), 60, 1.2, 4.0)
+			rip_grab.emit()
+		return
+	if t >= SWEEP_END:
+		_recover()
+
+## The event hands him the torn-off grille (any Node3D): from now on it is his shield.
+func take_shield(node: Node3D) -> void:
+	if node == null or not alive:
+		return
+	if _shield != null and is_instance_valid(_shield):
+		_shield.queue_free()
+	var xf := node.global_transform
+	if node.get_parent() != null:
+		node.get_parent().remove_child(node)
+	_rig.add_child(node)
+	node.global_transform = xf
+	_shield = node
+	_shield_t = 0.0
+	_shield_hand = MixamoModel.bone(_skel, "LeftHand")
+	shield_hp = shield_max_hp
+	shield_changed.emit(shield_hp, shield_max_hp)
+
+## Carried upright on his left arm, across his front: it follows the hand but stays square to where he faces.
+func _update_shield(delta: float) -> void:
+	if _shield == null or not is_instance_valid(_shield):
+		return
+	_shield_t = minf(_shield_t + delta * 1.6, 1.0)
+	var u := _k()
+	var want := Vector3(0.55, 0.5, 1.15) * u
+	if _shield_hand >= 0:
+		var hand := _rig.to_local(_bone_pos(_shield_hand))
+		want = Vector3(clampf(hand.x, 0.2 * u, 1.1 * u) + 0.15 * u, clampf(hand.y - 1.6 * u, 0.15 * u, 1.2 * u), maxf(hand.z, 0.5 * u) + 0.55 * u)
+	if not alive:
+		want = Vector3(1.2 * u, 0.1, 0.9 * u)
+	# The grille's hinge is its origin and its bars run along local -z: turned to lie across his front, a little open to his left.
+	var b := Basis(Vector3.UP, PI * 0.5 + 0.22).scaled(Vector3.ONE * shield_scale * u)
+	var target := Transform3D(b, want + b * Vector3(0.0, 0.0, 1.5))
+	_shield.transform = _shield.transform.interpolate_with(target, clampf((4.0 + 10.0 * _shield_t) * delta, 0.0, 1.0))
+
+func _shield_blocks() -> bool:
+	if shield_hp <= 0.0 or _shield == null or state == State.STUN or state == State.RIP or state == State.RIP_WALK:
+		return false
+	if player == null or not is_instance_valid(player):
+		return false
+	return absf(rad_to_deg(_angle_to(_flat_to_player()))) <= shield_block_half_angle
+
+func _shield_take(dmg: float) -> void:
+	shield_hp = maxf(shield_hp - dmg, 0.0)
+	_recent_hits.append(_time)
+	_sfx_accent("chain", position, 3.0)
+	_impact("whoosh")
+	var p := _particles(26, 0.45, Color(2.6, 2.1, 1.2, 1.0), 0.07)
+	p.direction = Vector3.UP
+	p.spread = 85.0
+	p.initial_velocity_min = 2.5
+	p.initial_velocity_max = 7.0
+	p.gravity = Vector3(0.0, -12.0, 0.0)
+	p.top_level = true
+	add_child(p)
+	p.global_position = get_hit_center() + Vector3(0.0, 0.5, 0.0)
+	p.emitting = true
+	get_tree().create_timer(1.0).timeout.connect(p.queue_free)
+	if _shield != null and is_instance_valid(_shield): # the grille jolts under the blow
+		_shield.position += Vector3(randf_range(-0.12, 0.12), randf_range(-0.05, 0.1), -0.25) * _k()
+	shield_changed.emit(shield_hp, shield_max_hp)
+	if shield_hp <= 0.0:
+		_break_shield()
+		if alive and (state == State.CHASE or state == State.RECOVER):
+			_say("growl", 5.0)
+			_recover()
+
+func _break_shield() -> void:
+	shield_hp = 0.0
+	if _shield != null and is_instance_valid(_shield):
+		var at := _shield.global_position + Vector3(0.0, 1.4 * _k(), 0.0)
+		_shield.queue_free()
+		var local := (get_parent() as Node3D).to_local(at) if get_parent() != null else at
+		_rocks(local, 30, 9.0)
+		_embers(local, 40)
+		_sfx_accent("chain", position, 8.0)
+		_sfx_accent("debris", position, 2.0)
+		shake.emit(0.6)
+	_shield = null
+	shield_broken.emit()
 
 func _wingbeat(delta: float) -> void:
 	_sky_beat += delta
@@ -1603,12 +1988,23 @@ func get_hit_center() -> Vector3:
 	return global_position + w_to.normalized() * minf(0.75 * _k(), w_to.length()) + Vector3(0.0, 1.2, 0.0)
 
 func take_hit(dmg: float) -> void:
-	if not alive or state == State.DROP or state == State.LAND or state == State.WAITING:
+	if not alive or state == State.DROP or state == State.LAND or state == State.WAITING or state == State.HELD:
 		return
 	if state == State.SKY_LAUNCH and _t >= SKY_WINDUP or state == State.SKY_HOLD or state == State.SKY_DIVE:
 		return # out of reach
-	hp = maxf(hp - dmg, 0.0)
-	if not _sky_done and hp > 0.0 and hp <= max_hp * dive_hp_threshold:
+	if _shield_blocks():
+		_shield_take(dmg)
+		return
+	if fight_phase == 1:
+		# The courtyard half of the fight ends at phase2_hp_threshold: he can't be worn down past it up here.
+		var stop_at := max_hp * clampf(phase2_hp_threshold, 0.0, 1.0)
+		hp = maxf(hp - dmg, stop_at)
+		if hp <= stop_at and not _phase_fired:
+			_phase_fired = true
+			_phase_pending = true
+	else:
+		hp = maxf(hp - dmg, 0.0)
+	if fight_phase == 2 and not _sky_done and hp > 0.0 and hp <= max_hp * dive_hp_threshold:
 		_sky_pending = true
 	hp_changed.emit(hp, max_hp)
 	_recent_hits.append(_time)
@@ -1648,6 +2044,10 @@ func _die() -> void:
 	_mark.visible = false
 	if _fx != null:
 		_fx.stop_all()
+	_hide_stars()
+	_reset_windup_pose()
+	if _shield != null:
+		_break_shield()
 	_glow_to = 1.0
 	_spread_to = 0.0
 	_flap_amp = 0.0

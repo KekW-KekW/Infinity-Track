@@ -87,13 +87,13 @@ const CROSSBOW_SPOTS := [
 
 @export_group("Undead Asylum - Return Visit")
 ## True only in the return-visit car, scenes/asylum_return_car_1.tscn (RunManager.asylum_return_boss_scene): the hall is
-## empty, the floor gives way into the canal vault below and the UNDEAD DEMON comes down after Space Nomad.
+## empty in the rain, the UNDEAD DEMON drops in from the roofline, and at half health he breaks the floor and the fight
+## falls into the cells below (scripts/asylum_demon_event.gd; the groups below tune it).
 ## scenes/asylum_car_1.tscn (false) is always the normal arena. Load either scene on its own to test it.
 @export var asylum_completed: bool = false
-## How far up the central walkway (metres from the entrance landing) Space Nomad walks before the floor gives way. It only gives
-## way once they are also over the weakened middle flagstones. 0 = the moment they step onto the weakened flagstones.
+## Unused since the Dec 21 rework (the floor now breaks at demon_phase2_hp_threshold); kept so the scene file still loads clean.
 @export var floor_collapse_trigger_distance: float = 19.0
-## How far below the courtyard the canal floor lies.
+## How far below the courtyard the floor of the cells lies.
 @export_range(6.0, 12.0, 0.1) var canal_depth: float = 8.0
 @export var undead_demon_max_hp: float = 60.0
 ## Size of the demon (1.0 = about 4.4 m to the top of his head).
@@ -107,7 +107,7 @@ const CROSSBOW_SPOTS := [
 @export_range(0, 4) var demon_boss_relic_drop_count: int = 1
 
 @export_group("Undead Asylum - Return Visit: Floor Collapse")
-## Seconds the floor rumbles (shake, dust, stone chips, cracking) after Space Nomad steps onto it, before it gives way.
+## Seconds the floor rumbles (shake, dust, stone chips, cracking) after his greataxe bites into it, before it gives way.
 @export_range(0.3, 8.0, 0.1) var floor_rumble_duration: float = 2.6
 ## While the floor rumbles, Space Nomad can't step (or roll) back off the breaking section.
 @export var prevent_escape_during_rumble: bool = true
@@ -124,20 +124,77 @@ const CROSSBOW_SPOTS := [
 ## Use flight clips ("fly" / "hover" / "dive") when the demon's clip library has them; otherwise the battle cry and the leap and
 ## fall of his "land" clip.
 @export var auto_bind_best_available_animations: bool = true
-## SKY DIVE: at or below this fraction of his max HP he flies up out of reach (once per fight).
-@export_range(0.05, 0.95, 0.01) var demon_dive_hp_threshold: float = 0.5
-## Seconds he stays up in the sky before diving.
-@export_range(2.0, 30.0, 0.5) var demon_sky_duration: float = 10.0
-## Flat damage of the dive slam to Space Nomad on the ground at impact (not scaled by elements).
-@export_range(0, 200) var demon_dive_slam_damage: int = 50
-## Share of the slam damage taken when jumping / airborne at impact (0 = a well-timed jump takes nothing).
-@export_range(0.0, 1.0, 0.05) var demon_dive_airborne_damage_scale: float = 0.0
-## Reach of the slam in metres. 0 = the whole canal floor (only a jump or a roll's i-frames beat it).
+## SKY DIVE (phase 2, in the cells): at or below this fraction of his max HP he flies up the shaft out of reach (once per fight).
+@export_range(0.05, 0.95, 0.01) var demon_dive_hp_threshold: float = 0.25
+## Seconds he stays up in the sky before diving: the time Space Nomad has to reach an open cell.
+@export_range(2.0, 30.0, 0.5) var demon_sky_duration: float = 6.0
+## Flat damage of the dive slam to Space Nomad anywhere outside an open cell at impact (not scaled by elements).
+@export_range(0, 200) var demon_dive_slam_damage: int = 60
+## Share of the slam damage taken when jumping / airborne at impact (1 = a jump does not save you; only a cell does).
+@export_range(0.0, 1.0, 0.05) var demon_dive_airborne_damage_scale: float = 1.0
+## Reach of the slam in metres. 0 = the whole floor of the cells.
 @export_range(0.0, 30.0, 0.5) var demon_dive_slam_radius: float = 0.0
-## Dive speed in metres per second.
-@export_range(8.0, 60.0, 1.0) var demon_dive_speed: float = 24.0
+## Dive speed in metres per second (slower = the screen brightens for longer on his way down).
+@export_range(8.0, 60.0, 1.0) var demon_dive_speed: float = 16.0
 ## Seconds at the end of the sky time he spends lining up over Space Nomad before he commits to the dive.
 @export_range(0.2, 3.0, 0.1) var demon_dive_track_time: float = 0.8
+
+@export_group("Undead Asylum - Return Visit: Entrance")
+## Play the entrance cutscene (off = he just drops in; the landing still cracks the floor, breaks the pots and shuts the gate).
+@export var demon_intro_cinematic_enabled: bool = true
+## How far up the walk from the entry landing Space Nomad gets before it starts.
+@export_range(1.0, 20.0, 0.5) var intro_trigger_distance: float = 5.0
+## Seconds of quiet first: grit trickling down, the pots rattling.
+@export_range(0.4, 8.0, 0.1) var intro_quiet_time: float = 3.0
+## Seconds the winged shadow takes to cross the flagstones.
+@export_range(0.3, 5.0, 0.1) var intro_shadow_time: float = 1.8
+## Height he drops from (metres above the courtyard floor).
+@export_range(8.0, 40.0, 0.5) var intro_drop_height: float = 20.0
+## How far in front of Space Nomad he lands.
+@export_range(4.0, 14.0, 0.5) var intro_land_distance: float = 7.0
+## Seconds the name card stays up.
+@export_range(1.0, 8.0, 0.1) var intro_name_hold: float = 3.4
+## Every clay pot within this many metres of the landing shatters.
+@export_range(0.0, 40.0, 0.5) var pot_shatter_radius: float = 9.0
+@export var demon_intro_title: String = "UNDEAD DEMON"
+@export var demon_intro_subtitle: String = "LAST WARDEN OF THE ASYLUM"
+## Height of the black cutscene bars (pixels).
+@export_range(0.0, 200.0, 1.0) var cutscene_letterbox_height: float = 86.0
+## Rain over the courtyard (and down the shaft once the floor is open).
+@export var rain_enabled: bool = true
+@export_range(100, 6000, 50) var rain_amount: int = 1500
+@export_range(0.0, 2.0, 0.05) var rain_volume: float = 0.5
+
+@export_group("Undead Asylum - Return Visit: Pillars (Phase 1)")
+## Free-standing stone pillars in the courtyard: a WINGED LUNGE that runs into one smashes it and stuns him.
+@export var pillars_enabled: bool = true
+@export_range(0, 4) var pillar_count: int = 4
+@export_range(3.0, 8.0, 0.1) var pillar_height: float = 5.4
+@export_range(0.35, 0.9, 0.01) var pillar_radius: float = 0.55
+## Seconds he is stunned (circling yellow stars) after running into a pillar.
+@export_range(0.5, 10.0, 0.1) var pillar_stun_time: float = 4.0
+## Share of his max HP the collision costs him.
+@export_range(0.0, 0.3, 0.01) var pillar_hit_damage_fraction: float = 0.04
+
+@export_group("Undead Asylum - Return Visit: Cells (Phase 2)")
+## Fraction of his max HP where he breaks the courtyard floor and the fight drops to the cells.
+@export_range(0.1, 0.9, 0.01) var demon_phase2_hp_threshold: float = 0.5
+## Play the floor-break cutscene (off = the floor goes at once).
+@export var floor_break_cinematic_enabled: bool = true
+## Blade damage the torn-off cell grille soaks up before it breaks (blade_damage is 1.0 per slash).
+@export_range(0.0, 40.0, 0.5) var grille_shield_hits: float = 8.0
+## Half-angle (degrees) in front of him the grille covers: hits from outside it reach him.
+@export_range(20.0, 120.0, 1.0) var grille_shield_block_half_angle: float = 70.0
+## Size of the carried grille against the one on the cell.
+@export_range(0.4, 1.2, 0.01) var grille_shield_scale: float = 0.8
+## How bright (0..1 of full white) the screen gets by the moment the sky dive lands.
+@export_range(0.0, 1.0, 0.01) var dive_flash_max: float = 0.85
+## Seconds the white-out takes to clear after the impact.
+@export_range(0.2, 5.0, 0.1) var dive_flash_fade_time: float = 1.5
+## The dive brings down the vault round the shaft.
+@export var dive_breaks_vault: bool = true
+## Vault stones that fall when it does.
+@export_range(0, 120) var dive_rubble_count: int = 46
 
 var court: Court
 var hall: Node3D
@@ -167,7 +224,7 @@ func _start_prompt() -> String:
 
 func _counter_text() -> String:
 	if _return_visit:
-		if demon_event == null or demon_event.phase == DemonEvent.Phase.QUIET or demon_event.phase == DemonEvent.Phase.CRACKING:
+		if demon_event == null or demon_event.phase == DemonEvent.Phase.QUIET:
 			return "THE HALL IS EMPTY"
 		return _helper("EXIT SEALED // DEFEAT THE UNDEAD DEMON", "EXIT SEALED")
 	return "EXIT SEALED // UNDEAD LEFT %d" % _mobs_left()
@@ -265,7 +322,15 @@ func _build_world() -> void:
 			"dive_slam_radius": demon_dive_slam_radius,
 			"dive_speed": demon_dive_speed,
 			"dive_track_time": demon_dive_track_time,
+			"phase2_hp_threshold": demon_phase2_hp_threshold,
+			"pillar_stun_time": pillar_stun_time,
+			"pillar_hit_damage_fraction": pillar_hit_damage_fraction,
+			"shield_max_hp": grille_shield_hits,
+			"shield_block_half_angle": grille_shield_block_half_angle,
+			"shield_scale": grille_shield_scale,
 		}
+		for key in DemonEvent.Cinematics.TUNABLES:
+			demon_event.cinematic_settings[key] = get(key)
 		demon_event.prepare_courtyard(court)
 	court.build(self, hall)
 	for pot in court.pots:

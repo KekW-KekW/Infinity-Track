@@ -11,25 +11,33 @@ extends "res://scripts/asylum_courtyard.gd"
 ##   - South end: culvert grates where the channels run out, a bricked-up arch
 ##   - Chains hang from the ribs, rubble lies along the walls, braziers either side of the gate
 ## The car scales the hall node, so everything here scales with asylum_car_scale too.
+## Dec 21 rework (the Undead Demon's second phase is fought here): the vault is wider and longer, the side walks stand ankle
+## deep in water, and the cells are real rooms behind the wall. Every other cell stands open (its grille swung back inside):
+## those are the only shelter from the demon's sky dive. Each grille is its own node (cell_grilles) so the demon can rip one
+## off (RIP_SIDE / RIP_BAY) to carry as a shield. The ring of vault round the shaft (hole grown by BREAK_GROW) is built as
+## its own meshes (break_root) with a wider shaft behind it (wide_shaft): break_vault() brings it down when the dive lands.
 
 # ---------------------------------------------------------------- layout (hall-local metres)
-const CW := 9.2            # half-width (inner face of the side walls)
-const CZ_N := -21.0        # inner face of the north wall (gate)
-const CZ_S := 13.0         # inner face of the south wall (culverts)
-const CH_IN := 5.2         # water channel, inner edge
-const CH_OUT := 6.8        # water channel, outer edge
+const CW := 12.0           # half-width (inner face of the side walls)
+const CZ_N := -24.0       # inner face of the north wall (gate)
+const CZ_S := 17.0        # inner face of the south wall (culverts)
+const CH_IN := 7.6        # water channel, inner edge
+const CH_OUT := 9.0       # water channel, outer edge
 const CH_DEEP := 0.42      # channel bed below the floor
 const WALL_T_C := 0.9
 const SPRING_H := 3.9      # wall top / vault springing, above the floor
 const CROWN_Y := -0.62     # vault crown (absolute): just under the courtyard floor
-const BAYS_C := 6
-const CELL_HW := 1.35      # cell opening half-width
+const BAYS_C := 8
+const CELL_HW := 1.5      # cell opening half-width
 const CELL_SPRING := 1.25  # cell arch springing, above the floor
-const CELL_DEEP := 1.7     # cell depth behind the wall
+const CELL_DEEP := 3.6     # cell depth behind the wall
 const GATE_HW := 2.1
 const GATE_SPRING := 2.9   # gate arch springing, above the floor
 const PASSAGE_LEN := 9.0   # passage + stairs behind the gate
 const STAIR_RISE := 2.8
+const RIP_SIDE := 1.0      # the cell whose grille the demon tears off: east wall ...
+const RIP_BAY := 3         # ... fourth bay from the south (level with the shaft)
+const BREAK_GROW := 3.2    # how far round the shaft the vault comes down when the sky dive lands
 
 var fy: float = -8.0
 ## The broken-open part of the vault (x, z rectangle, hall metres): the same rectangle as the courtyard hole.
@@ -39,6 +47,20 @@ var gate_light: OmniLight3D
 var shaft: MeshInstance3D
 var shaft_dust: GPUParticles3D
 var water_mats: Array[StandardMaterial3D] = []
+## Cell grilles by key ("E3" = east wall, bay 3; "W0" ...): Node3D at the hinge (south jamb), bars running along local -z.
+var cell_grilles: Dictionary = {}
+## Thin blockers across the barred cells' openings, same keys (freed when a grille is ripped off).
+var cell_blockers: Dictionary = {}
+## Open cells: Vector3(side, centre z, bay index).
+var open_cells: Array[Vector3] = []
+## Candle lights of the open cells (the event flares them while the demon is in the sky).
+var cell_lights: Array[OmniLight3D] = []
+## The vault ring that falls when the sky dive lands, the rectangle it covers, and the wider shaft shown after.
+var break_root: Node3D
+var break_rect: Rect2
+var wide_shaft: Node3D
+var _narrow_shaft: Array[MeshInstance3D] = []
+var vault_broken: bool = false
 var _vr: float = 0.0       # vault radius
 var _vyc: float = 0.0      # vault centre height
 
@@ -61,10 +83,22 @@ func build_canal(owner_car: Node3D, root: Node3D, depth: float, hole_rect: Rect2
 	for s: float in [-1.0, 1.0]:
 		_side_wall(s)
 		k.commit(hall, true, "CanalWall%s" % ("E" if s > 0 else "W"))
+	break_rect = hole.grow(BREAK_GROW)
 	_vault()
 	k.commit(hall, true, "CanalVault")
-	_shaft_walls()
-	k.commit(hall, true, "CanalShaft")
+	break_root = Node3D.new()
+	break_root.name = "CanalVaultBreak"
+	hall.add_child(break_root)
+	_vault_break()
+	k.commit(break_root, true, "CanalVaultBreak")
+	_shaft_walls(hole)
+	_narrow_shaft = k.commit(hall, true, "CanalShaft")
+	wide_shaft = Node3D.new()
+	wide_shaft.name = "CanalShaftWide"
+	wide_shaft.visible = false
+	hall.add_child(wide_shaft)
+	_shaft_walls(break_rect)
+	k.commit(wide_shaft, true, "CanalShaftWide")
 	_north_gate()
 	k.commit(hall, true, "CanalGate")
 	_south_wall()
@@ -80,6 +114,56 @@ func vault_y(x: float) -> float:
 
 func _in_hole(x: float, z: float, pad: float = 0.0) -> bool:
 	return x > hole.position.x - pad and x < hole.end.x + pad and z > hole.position.y - pad and z < hole.end.y + pad
+
+func _in_break(x: float, z: float) -> bool:
+	return break_rect.has_point(Vector2(x, z))
+
+static func cell_key(s: float, idx: int) -> String:
+	return ("E" if s > 0.0 else "W") + str(idx)
+
+static func cell_open(_s: float, idx: int) -> bool:
+	return idx % 2 == 0
+
+## Centre z of bay `idx` (0 = southernmost).
+static func bay_z(idx: int) -> float:
+	var bay := (CZ_S - CZ_N) / BAYS_C
+	return CZ_S - bay * (idx + 0.5)
+
+## True when (x, z) (hall metres) is inside one of the open cells, behind the wall line.
+func in_open_cell(x: float, z: float) -> bool:
+	if absf(x) < CW + 0.25:
+		return false
+	for c: Vector3 in open_cells:
+		if signf(x) == c.x and absf(z - c.y) < CELL_HW + 0.55:
+			return true
+	return false
+
+## The dive has landed: the vault ring round the shaft is gone and the wider shaft shows the sky.
+func break_vault() -> void:
+	if vault_broken:
+		return
+	vault_broken = true
+	break_root.visible = false
+	wide_shaft.visible = true
+	for mi in _narrow_shaft:
+		if is_instance_valid(mi):
+			mi.visible = false
+	# The narrow column of light gives way to open daylight falling through the wider break.
+	if shaft != null:
+		shaft.visible = false
+	var day := SpotLight3D.new()
+	day.name = "ShaftDaylight"
+	day.light_color = Color(0.74, 0.8, 0.95)
+	day.light_energy = 0.0
+	day.spot_range = absf(fy) + 8.0
+	day.spot_angle = 46.0
+	day.spot_angle_attenuation = 0.7
+	day.spot_attenuation = 0.6
+	day.shadow_enabled = true
+	day.position = Vector3(break_rect.get_center().x, 4.0, break_rect.get_center().y)
+	day.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	hall.add_child(day)
+	day.create_tween().tween_property(day, "light_energy", 5.5, 1.6)
 
 # ---------------------------------------------------------------- floor + channels
 
@@ -112,7 +196,7 @@ func _floor() -> void:
 			_box(M.ASHLAR, p, Vector3(rng.randf_range(0.15, 0.45), 0.12, rng.randf_range(0.12, 0.4)), Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), rng.randf() * TAU, 0.0)), 0.03, _tint(0.3, 0.5))
 	# One flat floor collider (water is walked through ankle deep: flush with the floor), out under the gate passage too.
 	var zn := CZ_N - PASSAGE_LEN - 1.0
-	_solid_box(Vector3(0, fy - 0.25, (zn + CZ_S + 1.0) * 0.5), Vector3(CW * 2.0 + 2.0, 0.5, CZ_S + 1.0 - zn))
+	_solid_box(Vector3(0, fy - 0.25, (zn + CZ_S + 1.0) * 0.5), Vector3((CW + WALL_T_C + CELL_DEEP + 1.0) * 2.0, 0.5, CZ_S + 1.0 - zn))
 	# Water strips: their own thin bodies so footsteps splash there (RoomCharacterSfxManager reads footstep_surface).
 	var wet := StaticBody3D.new()
 	wet.name = "CanalWater"
@@ -121,9 +205,11 @@ func _floor() -> void:
 	for s: float in [-1.0, 1.0]:
 		var cs := CollisionShape3D.new()
 		var sh := BoxShape3D.new()
-		sh.size = Vector3(CH_OUT - CH_IN, 0.1, CZ_S - CZ_N)
+		# The channel and the flooded side walk beyond it, out to the back of the cells.
+		var x_out := CW + WALL_T_C + CELL_DEEP
+		sh.size = Vector3(x_out - CH_IN, 0.1, CZ_S - CZ_N)
 		cs.shape = sh
-		cs.position = Vector3(s * (CH_IN + CH_OUT) * 0.5, fy - 0.048, (CZ_N + CZ_S) * 0.5)
+		cs.position = Vector3(s * (CH_IN + x_out) * 0.5, fy - 0.048, (CZ_N + CZ_S) * 0.5)
 		wet.add_child(cs)
 
 func _bed(x0: float, x1: float, z0: float, z1: float) -> void:
@@ -169,6 +255,52 @@ func _water() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.position = Vector3(s * (CH_IN + CH_OUT) * 0.5, fy - 0.07, (CZ_N + CZ_S) * 0.5)
 		hall.add_child(mi)
+		# Standing water over the side walk and into the cells: a thin dark film a finger deep over the paving.
+		var film := StandardMaterial3D.new()
+		film.albedo_color = Color(0.03, 0.045, 0.04, 0.62)
+		film.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		film.roughness = 0.08
+		film.metallic_specular = 0.7
+		film.normal_enabled = true
+		film.normal_texture = nt
+		film.normal_scale = 0.22
+		film.uv1_scale = Vector3(1.6, 5.0, 1.0)
+		water_mats.append(film)
+		var x_out := CW + WALL_T_C + CELL_DEEP
+		var fm := MeshInstance3D.new()
+		fm.name = "CanalFloodFilm"
+		var fpm := PlaneMesh.new()
+		fpm.size = Vector2(x_out - CH_OUT - 0.1, CZ_S - CZ_N)
+		fm.mesh = fpm
+		fm.material_override = film
+		fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fm.position = Vector3(s * (CH_OUT + 0.1 + x_out) * 0.5, fy + 0.055, (CZ_N + CZ_S) * 0.5)
+		hall.add_child(fm)
+	# Shallow pools on the central walk under the shaft and by the gate (rain and seep).
+	var pools := [Vector3(-2.6, 9.5, 2.4), Vector3(3.4, -12.5, 2.0), Vector3(-4.6, -17.5, 1.6), Vector3(4.8, 12.6, 1.5), Vector3(0.6, -1.0, 3.0)]
+	for pl: Vector3 in pools:
+		var pm2 := StandardMaterial3D.new()
+		pm2.albedo_color = Color(0.03, 0.045, 0.04, 0.55)
+		pm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pm2.roughness = 0.06
+		pm2.metallic_specular = 0.75
+		pm2.normal_enabled = true
+		pm2.normal_texture = nt
+		pm2.normal_scale = 0.18
+		var pool := MeshInstance3D.new()
+		pool.name = "CanalPool"
+		var disc := CylinderMesh.new()
+		disc.top_radius = pl.z
+		disc.bottom_radius = pl.z
+		disc.height = 0.004
+		disc.radial_segments = 28
+		pool.mesh = disc
+		pool.material_override = pm2
+		pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pool.position = Vector3(pl.x, fy + 0.012, pl.y)
+		pool.scale = Vector3(1.0, 1.0, rng.randf_range(0.6, 0.9))
+		pool.rotation.y = rng.randf() * TAU
+		hall.add_child(pool)
 
 # ---------------------------------------------------------------- side walls: arcades over barred cells
 
@@ -218,8 +350,38 @@ func _side_wall(s: float) -> void:
 		_solid_box(Vector3(x_face - s * 0.14, (fy + top) * 0.5, z), Vector3(0.36, top - fy, 0.95))
 		if i > 0 and i < BAYS_C:
 			_wall_torch(Vector3(x_face - s * 0.34, fy + 2.35, z), Vector3(-s, 0, 0))
-	# The wall itself is one solid slab (cells are behind bars).
-	_solid_box(Vector3(xc, (fy + CROWN_Y) * 0.5, (CZ_N + CZ_S) * 0.5), Vector3(WALL_T_C, CROWN_Y - fy, CZ_S - CZ_N + 2.0))
+	# The wall is solid between the cell openings and over them; every opening is a doorway (a barred cell has a thin blocker
+	# across it instead, which goes when its grille is torn off).
+	var open_hw := CELL_HW - 0.06
+	var z_edge := CZ_S + 1.0
+	for i in BAYS_C:
+		var zc2 := CZ_S - bay * (i + 0.5)
+		_solid_box(Vector3(xc, (fy + CROWN_Y) * 0.5, (z_edge + zc2 + open_hw) * 0.5), Vector3(WALL_T_C, CROWN_Y - fy, z_edge - (zc2 + open_hw)))
+		z_edge = zc2 - open_hw
+		var head := fy + CELL_SPRING + 1.75
+		_solid_box(Vector3(xc, (head + CROWN_Y) * 0.5, zc2), Vector3(WALL_T_C, CROWN_Y - head, open_hw * 2.0))
+		# The cell: back wall, both side walls, ceiling.
+		var cell_h := CELL_SPRING + sqrt(3.0) * CELL_HW + 0.3
+		var cx0 := s * (CW + WALL_T_C)
+		var cx1 := s * (CW + WALL_T_C + CELL_DEEP)
+		_solid_box(Vector3(cx1 + s * 0.2, fy + cell_h * 0.5, zc2), Vector3(0.4, cell_h, CELL_HW * 2.0 + 1.4))
+		for e: float in [-1.0, 1.0]:
+			_solid_box(Vector3((cx0 + cx1) * 0.5, fy + cell_h * 0.5, zc2 + e * (CELL_HW + 0.65)), Vector3(CELL_DEEP, cell_h, 0.3))
+		_solid_box(Vector3((cx0 + cx1) * 0.5, fy + cell_h + 0.15, zc2), Vector3(CELL_DEEP, 0.3, CELL_HW * 2.0 + 1.6))
+		if cell_open(s, i):
+			open_cells.append(Vector3(s, zc2, i))
+		else:
+			var body := StaticBody3D.new()
+			body.name = "CellBars" + cell_key(s, i)
+			var bcs := CollisionShape3D.new()
+			var bsh := BoxShape3D.new()
+			bsh.size = Vector3(0.2, 3.6, open_hw * 2.0)
+			bcs.shape = bsh
+			body.add_child(bcs)
+			body.position = Vector3(s * (CW + 0.32), fy + 1.8, zc2)
+			hall.add_child(body)
+			cell_blockers[cell_key(s, i)] = body
+	_solid_box(Vector3(xc, (fy + CROWN_Y) * 0.5, (z_edge + CZ_N - 1.0) * 0.5), Vector3(WALL_T_C, CROWN_Y - fy, z_edge - (CZ_N - 1.0)))
 	# Wall above the springing, behind the vault (closes the gap when looking up the shaft).
 	k.tint = Color(0.5, 0.5, 0.5)
 	k.box(M.RUBBLE, Vector3(xc, (top + CROWN_Y) * 0.5, (CZ_N + CZ_S) * 0.5), Vector3(WALL_T_C, CROWN_Y - top + 0.3, CZ_S - CZ_N + 2.0), Basis.IDENTITY, 0, 0.0)
@@ -282,27 +444,53 @@ func _canal_cell(s: float, zc: float, idx: int) -> void:
 			k.tint = Color(1, 1, 1)
 		_:
 			_place_prop("Skull2", Vector3((x0 + x1) * 0.5 + s * 0.4, fy + 0.04, zc - 0.5), Vector3(0, rng.randf() * TAU, 0.0), 0.3, M.get_mat(M.BONE))
-	if idx == 2 or idx == 4:
-		# A candle stub left burning in a couple of cells: a little warm glow behind the bars.
-		torches.append(_light(Vector3((x0 + x1) * 0.5, fy + 0.8, zc), Color(1.0, 0.5, 0.2), 0.7, 3.0))
-		_flame(Vector3(x1 - s * 0.3, fy + 0.06, zc + 0.7), 0.22)
+	if cell_open(s, idx):
+		# Candle stubs burn in the open cells: a warm glow in the doorway that marks them out as shelter.
+		var cl := _light(Vector3((x0 + x1) * 0.5, fy + 1.1, zc), Color(1.0, 0.55, 0.22), 0.9, 4.6)
+		torches.append(cl)
+		cell_lights.append(cl)
+		_flame(Vector3(x1 - s * 0.3, fy + 0.34, zc + 0.9), 0.24)
+		_flame(Vector3(x1 - s * 0.45, fy + 0.2, zc - 1.0), 0.2)
+		for cb: Vector3 in [Vector3(x1 - s * 0.3, 0.0, zc + 0.9), Vector3(x1 - s * 0.45, 0.0, zc - 1.0)]:
+			k.tint = Color(0.82, 0.78, 0.66)
+			k.cyl(M.BONE, Vector3(cb.x, fy + 0.04, cb.z), Vector3(cb.x, fy + (0.34 if cb.z > zc else 0.2), cb.z), 0.045, 0.035, 8, true)
+			k.tint = Color(1, 1, 1)
+		# A stone bench against the back wall.
+		_box(M.ASHLAR, Vector3(x1 - s * 0.45, fy + 0.42, zc), Vector3(0.7, 0.16, 1.5), Basis.IDENTITY, 0.03, _tint(0.42, 0.6))
+		for e2: float in [-1.0, 1.0]:
+			_box(M.ASHLAR, Vector3(x1 - s * 0.45, fy + 0.19, zc + e2 * 0.55), Vector3(0.55, 0.34, 0.26), Basis.IDENTITY, 0.03, _tint(0.4, 0.56))
 
-## Iron grille filling a cell's arch: square bars up to the arch curve, three straps, spiked foot.
+## Iron grille filling a cell's arch: square bars up to the arch curve, three straps, spiked foot, two hinge straps. Its own
+## node, hinged on the south jamb: shut across a barred cell, swung back into an open one.
 func _cell_grille(s: float, zc: float, idx: int) -> void:
-	var x := s * (CW + 0.32)
-	k.tint = Color(0.55, 0.5, 0.48) if idx % 2 == 0 else Color(0.62, 0.52, 0.45)
+	var node := Node3D.new()
+	node.name = "CellGrille" + cell_key(s, idx)
+	node.position = Vector3(s * (CW + 0.32), fy, zc + CELL_HW)
+	hall.add_child(node)
+	var gk := Kit.new()
+	gk.tint = Color(0.55, 0.5, 0.48) if idx % 2 == 0 else Color(0.62, 0.52, 0.45)
 	var n := 13
 	for i in n:
-		var z := zc - CELL_HW + 0.1 + (CELL_HW * 2.0 - 0.2) * i / (n - 1)
-		var d := absf(z - zc)
+		var lz := -(0.1 + (CELL_HW * 2.0 - 0.2) * i / (n - 1))
+		var d := absf(lz + CELL_HW)
 		var r := CELL_HW * 2.0
 		var h := CELL_SPRING + sqrt(maxf(r * r - pow(CELL_HW + d, 2.0), 0.0)) - 0.05
-		k.box(M.IRON, Vector3(x, fy + h * 0.5, z), Vector3(0.05, h, 0.05), Basis.IDENTITY, 0, 0.008)
-		k.cyl(M.IRON, Vector3(x, fy, z), Vector3(x, fy - 0.08, z), 0.03, 0.0, 4, false)
+		gk.box(M.IRON, Vector3(0, h * 0.5, lz), Vector3(0.05, h, 0.05), Basis.IDENTITY, 0, 0.008)
+		gk.cyl(M.IRON, Vector3(0, 0.0, lz), Vector3(0, -0.08, lz), 0.03, 0.0, 4, false)
 	for yy: float in [0.35, 1.2, CELL_SPRING + 0.9]:
 		var hw := _cell_half_width(yy) - 0.05
-		k.box(M.IRON, Vector3(x + s * 0.02, fy + yy, zc), Vector3(0.06, 0.08, hw * 2.0), Basis.IDENTITY, 0, 0.01)
-	k.tint = Color(1, 1, 1)
+		gk.box(M.IRON, Vector3(s * 0.02, yy, -CELL_HW), Vector3(0.06, 0.08, hw * 2.0), Basis.IDENTITY, 0, 0.01)
+	# Lock plate and ring on the latch side, hinge knuckles on the jamb side.
+	gk.tint = Color(0.44, 0.4, 0.38)
+	gk.box(M.IRON, Vector3(-s * 0.03, 1.2, -CELL_HW * 2.0 + 0.24), Vector3(0.05, 0.3, 0.24), Basis.IDENTITY, 0, 0.012)
+	gk.ring(M.IRON, Vector3(-s * 0.07, 1.1, -CELL_HW * 2.0 + 0.24), Vector3(1, 0, 0), 0.07, 0.014, 12, 5)
+	for hy: float in [0.35, 1.2]:
+		gk.cyl(M.IRON, Vector3(0, hy - 0.09, -0.04), Vector3(0, hy + 0.09, -0.04), 0.045, 0.045, 8, true)
+	gk.tint = Color(1, 1, 1)
+	gk.commit(node, true, "Grille")
+	if cell_open(s, idx):
+		node.rotation.y = -s * deg_to_rad(80.0 + 4.0 * (idx % 3))
+	cell_grilles[cell_key(s, idx)] = node
 
 # ---------------------------------------------------------------- vault
 
@@ -316,11 +504,40 @@ func _vault() -> void:
 	var out := Vector3(0, 60.0, 0)
 	var shade := func(_u: float, _v: float) -> Color:
 		return _tint(0.62, 0.8)
-	# Four pieces round the hole: north, south, and the two strips beside it.
+	# Four pieces round the ring that comes down later (break_rect): north, south, and the two strips beside it.
+	hx0 = maxf(break_rect.position.x, -CW)
+	hx1 = minf(break_rect.end.x, CW)
+	hz0 = break_rect.position.y
+	hz1 = break_rect.end.y
 	_vault_piece(-CW, CW, zn, hz0, out, shade)
 	_vault_piece(-CW, CW, hz1, zs, out, shade)
 	_vault_piece(-CW, hx0, hz0, hz1, out, shade)
 	_vault_piece(hx1, CW, hz0, hz1, out, shade)
+	_vault_ribs(false)
+
+## The ring between the shaft and break_rect: its own meshes, so break_vault() can take it away.
+func _vault_break() -> void:
+	var out := Vector3(0, 60.0, 0)
+	var shade := func(_u: float, _v: float) -> Color:
+		return _tint(0.6, 0.78)
+	var bx0 := maxf(break_rect.position.x, -CW)
+	var bx1 := minf(break_rect.end.x, CW)
+	var bz0 := break_rect.position.y
+	var bz1 := break_rect.end.y
+	_vault_piece(bx0, bx1, bz0, hole.position.y, out, shade)
+	_vault_piece(bx0, bx1, hole.end.y, bz1, out, shade)
+	_vault_piece(bx0, hole.position.x, hole.position.y, hole.end.y, out, shade)
+	_vault_piece(hole.end.x, bx1, hole.position.y, hole.end.y, out, shade)
+	_vault_ribs(true)
+	# Fill between the vault and the courtyard bed over the ring (what shows when you look up past the lip).
+	k.tint = Color(0.42, 0.4, 0.38)
+	for r: Rect2 in [Rect2(bx0, bz0, bx1 - bx0, hole.position.y - bz0), Rect2(bx0, hole.end.y, bx1 - bx0, bz1 - hole.end.y),
+			Rect2(bx0, hole.position.y, hole.position.x - bx0, hole.size.y), Rect2(hole.end.x, hole.position.y, bx1 - hole.end.x, hole.size.y)]:
+		if r.size.x > 0.1 and r.size.y > 0.1:
+			k.box(M.RUBBLE, Vector3(r.get_center().x, -0.2, r.get_center().y), Vector3(r.size.x, 0.16, r.size.y), Basis.IDENTITY, 0, 0.0)
+	k.tint = Color(1, 1, 1)
+
+func _vault_ribs(in_break: bool) -> void:
 	# Transverse ribs on every pier and between: dressed voussoirs, broken off where the shaft cut through.
 	var bay := (CZ_S - CZ_N) / BAYS_C
 	for i in BAYS_C * 2 + 1:
@@ -330,7 +547,7 @@ func _vault() -> void:
 			var x0 := lerpf(-CW, CW, float(q) / n)
 			var x1 := lerpf(-CW, CW, float(q + 1) / n)
 			var xm := (x0 + x1) * 0.5
-			if _in_hole(xm, z, 0.25):
+			if _in_hole(xm, z, 0.25) or _in_break(xm, z) != in_break:
 				continue
 			var y0 := vault_y(x0)
 			var y1 := vault_y(x1)
@@ -351,11 +568,11 @@ func _vault_piece(x0: float, x1: float, z0: float, z1: float, out: Vector3, shad
 	k.surf(M.RUBBLE, nu, nv, pf, Vector2(x1 - x0, z1 - z0) * 0.9, out, shade)
 
 ## Cut faces round the broken shaft (vault + fill + the courtyard bed), with jagged blocks hanging off the lip.
-func _shaft_walls() -> void:
-	var hx0 := hole.position.x
-	var hx1 := hole.end.x
-	var hz0 := hole.position.y
-	var hz1 := hole.end.y
+func _shaft_walls(rect: Rect2) -> void:
+	var hx0 := maxf(rect.position.x, -CW + 0.3)
+	var hx1 := minf(rect.end.x, CW - 0.3)
+	var hz0 := rect.position.y
+	var hz1 := rect.end.y
 	k.tint = Color(0.5, 0.48, 0.46)
 	for x: float in [hx0, hx1]:
 		var s := signf(x)
@@ -570,8 +787,8 @@ func _south_wall() -> void:
 func _dressing() -> void:
 	# Chains hanging from the ribs, some ending in hooks or open shackles; two swags between ribs.
 	var bay := (CZ_S - CZ_N) / BAYS_C
-	var spots := [Vector2(-3.4, CZ_S - bay * 0.5), Vector2(4.2, CZ_S - bay * 1.0), Vector2(-7.2, -10.0), Vector2(7.6, -4.3),
-		Vector2(2.8, -12.9), Vector2(-2.2, -15.6), Vector2(-7.4, 6.2), Vector2(6.9, 9.4)]
+	var spots := [Vector2(-3.4, CZ_S - bay * 0.5), Vector2(4.2, CZ_S - bay * 1.0), Vector2(-10.4, -10.0), Vector2(10.6, -4.3),
+		Vector2(2.8, -12.9), Vector2(-2.2, -15.6), Vector2(-10.4, 6.2), Vector2(10.3, 9.4), Vector2(-5.6, -20.4), Vector2(5.2, 13.8)]
 	for sp: Vector2 in spots:
 		if _in_hole(sp.x, sp.y, 0.6):
 			continue
@@ -591,16 +808,16 @@ func _dressing() -> void:
 	k.chain(Vector3(1.6, vault_y(1.6) - 0.35, 9.6), Vector3(7.4, vault_y(7.4) - 0.35, 9.6), 0.9, 0.11, M.IRON)
 	k.tint = Color(1, 1, 1)
 	# Rubble along the walls (cover, and things the demon has to go round).
-	_rubble_heap(Vector3(-7.9, fy, -13.2), 1.4, 0.8)
-	_rubble_heap(Vector3(8.0, fy, 3.4), 1.2, 0.65)
-	_rubble_heap(Vector3(-8.1, fy, 9.8), 1.0, 0.55)
-	_rubble_heap(Vector3(7.9, fy, -17.6), 1.1, 0.6)
+	_rubble_heap(Vector3(-10.7, fy, -14.6), 1.2, 0.8)
+	_rubble_heap(Vector3(10.8, fy, 4.6), 1.1, 0.65)
+	_rubble_heap(Vector3(-10.9, fy, 9.3), 0.9, 0.55)
+	_rubble_heap(Vector3(10.8, fy, -19.8), 1.0, 0.6)
 	# A fallen column drum by the south wall.
 	k.tint = _tint(0.55, 0.72)
-	k.cyl(M.ASHLAR, Vector3(-3.4, fy + 0.38, 11.4), Vector3(-1.9, fy + 0.4, 11.9), 0.38, 0.37, 14, true)
+	k.cyl(M.ASHLAR, Vector3(-3.4, fy + 0.38, 15.4), Vector3(-1.9, fy + 0.4, 15.9), 0.38, 0.37, 14, true)
 	k.tint = Color(1, 1, 1)
-	_solid_cyl(Vector3(-2.65, fy, 11.65), 0.6, 0.78)
-	_ob(-2.65, 11.65, 0.85)
+	_solid_cyl(Vector3(-2.65, fy, 15.65), 0.6, 0.78)
+	_ob(-2.65, 15.65, 0.85)
 	# Bones washed up along the channel kerbs.
 	for i in 6:
 		var s := -1.0 if i % 2 == 0 else 1.0
