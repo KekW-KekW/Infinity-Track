@@ -166,6 +166,8 @@ const EDGES: Array = [
 ## Chance (0-1) that each node on shop_layer is a Shop; the rest become Enemy cars, so some routes end up with 0 Shops.
 @export_range(0.0, 1.0, 0.01) var shop_layer_chance: float = 0.6
 @export var min_treasures: int = 1
+## Most Treasure rooms allowed on any one route (extras beyond this become Enemy cars). Dec 22: every route has 1-2.
+@export var max_treasures: int = 2
 ## Layer that is Treasure on every route / layer that is a Shop on every route (the rest is random and repaired to meet the minimums).
 @export var treasure_layer: int = 4
 @export var shop_layer: int = 7
@@ -458,6 +460,20 @@ func _try_generate(force: bool) -> bool:
 		if extra.is_empty():
 			break
 		kinds[extra[rng.randi() % extra.size()]] = Kind.ENEMY
+	# trim: no route may pass more than max_treasures Treasure rooms (the guaranteed treasure_layer room always stays)
+	trim_guard = 0
+	while trim_guard < 60:
+		trim_guard += 1
+		var rich: Array = _weakest(Kind.TREASURE, kinds, parents, by_layer, true)
+		if int(rich[0]) <= max_treasures:
+			break
+		var surplus: Array = []
+		for s in rich[1]:
+			if int(kinds[s]) == Kind.TREASURE and int(LAYER_OF[s]) != treasure_layer:
+				surplus.append(s)
+		if surplus.is_empty():
+			break
+		kinds[surplus[rng.randi() % surplus.size()]] = Kind.ENEMY
 	# the map must show every icon: at least one Elite and one Mystery
 	if not _has_kind(kinds, Kind.ELITE):
 		var c: Array = _convertible(kinds, elite_min_layer)
