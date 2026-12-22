@@ -69,6 +69,34 @@ const KIND_BRUTE := 2
 @export_range(0, 12) var small_minion_count: int = 4
 ## Wardens: bigger, tougher, harder-hitting thralls.
 @export_range(0, 4) var big_minion_count: int = 1
+## 5% ice finale (frost_boss.gd): pushed into the boss under the same names.
+const FINALE_VARS: PackedStringArray = ["finale_enabled", "finale_hp_fraction", "finale_clip", "finale_clip_speed", "finale_hold_fraction",
+	"finale_look_up_pitch", "finale_roar_time", "finale_glow_time", "finale_glow_energy", "finale_impale_time", "finale_radius",
+	"finale_damage", "finale_spike_count", "finale_spike_height", "finale_spike_linger", "finale_color"]
+@export_group("Ice Finale")
+## His health stops at this share of max (0.05 = 5%); he turns invulnerable and plays the finale, then dies.
+@export var finale_enabled: bool = true
+@export_range(0.01, 0.5, 0.01) var finale_hp_fraction: float = 0.05
+## Boss clip that raises his arms (held while he roars).
+@export var finale_clip: String = "nova"
+@export_range(0.2, 2.0, 0.05) var finale_clip_speed: float = 0.7
+## Share of that clip at which the raised-arms pose is held.
+@export_range(0.05, 1.0, 0.05) var finale_hold_fraction: float = 0.5
+## Body tilt while looking up, radians (negative = back).
+@export_range(-1.0, 0.0, 0.01) var finale_look_up_pitch: float = -0.38
+@export var finale_roar_time: float = 5.0
+@export var finale_glow_time: float = 3.5
+@export var finale_glow_energy: float = 14.0
+@export var finale_impale_time: float = 0.45
+## Burst radius in metres (4.572 = 15 ft).
+@export var finale_radius: float = 4.572
+## Flat HP taken by a player inside the radius.
+@export var finale_damage: float = 40.0
+@export var finale_spike_count: int = 26
+@export var finale_spike_height: float = 3.6
+@export var finale_spike_linger: float = 2.2
+@export var finale_color: Color = Color(0.35, 0.75, 1.0)
+@export_group("")
 ## Lord of Snow max health (Dec 15: was lord_of_snow_max_hp).
 @export var frost_throne_max_hp: float = 60.0
 ## Height of the Lord of Snow in metres (the throne is sized to him).
@@ -554,6 +582,8 @@ func _spawn_boss() -> void:
 	boss.set("relic_drop_count", frost_boss_relic_drop_count)
 	for v: String in BOSS_MOVESET_VARS:
 		boss.set(v, get(v))
+	for v: String in FINALE_VARS:
+		boss.set(v, get(v))
 	boss.set("bounds", _field(1.6))
 	boss.set("obstacles", _obstacles())
 	boss.set("descend_to", room.get("descend_to"))
@@ -567,6 +597,7 @@ func _spawn_boss() -> void:
 	if rm != null and boss.is_connected("defeated", Callable(rm, "_drop_boss_reward")):
 		boss.disconnect("defeated", Callable(rm, "_drop_boss_reward"))
 	boss.connect("hit_player", _on_boss_hit_player)
+	boss.connect("finale_burst", _on_boss_finale_burst)
 	boss.connect("hp_changed", _on_boss_hp_changed)
 	boss.connect("attack_started", _on_boss_attack_started)
 	boss.connect("shake", _add_shake)
@@ -646,6 +677,30 @@ func _on_boss_hit_player(_src: Node3D, fraction: float) -> void:
 		kb = float(boss.get("last_hit_knockback"))
 	if away.length_squared() > 0.0001:
 		player.velocity += away.normalized() * kb
+	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
+		player.call("play_action_clip", &"hit_chest", 1.0)
+
+## His self-impaling ice burst: flat finale_damage to a player inside the radius.
+func _on_boss_finale_burst(center: Vector3, radius: float, damage: float) -> void:
+	_add_shake(0.8)
+	if is_exiting or player == null or PlayerHealth.is_dead:
+		return
+	var off := player.global_position - center
+	off.y = 0.0
+	if off.length() > radius:
+		return
+	if not PlayerHealth.damage(damage):
+		return # rolling i-frames
+	_show_banner("ICE BURST // -%d HP" % int(round(damage)))
+	if player.has_method("apply_slow"):
+		player.call("apply_slow", chilled_slow_multiplier, chill_slow_duration)
+	if frost_chill_stacks_per_hit > 0:
+		Elements.chill_player(player, frost_chill_stacks_per_hit)
+	if chill_flash != null:
+		chill_flash.color = frost_flash_color
+		create_tween().tween_property(chill_flash, "color:a", 0.0, 0.6)
+	if off.length_squared() > 0.0001:
+		player.velocity += off.normalized() * 9.0
 	if not PlayerHealth.is_dead and player.has_method("play_action_clip"):
 		player.call("play_action_clip", &"hit_chest", 1.0)
 

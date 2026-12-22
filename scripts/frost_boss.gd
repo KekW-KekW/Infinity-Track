@@ -257,6 +257,34 @@ var phase2_threshold: float = 0.5
 ## True while a car cutscene poses him: his own state machine waits (no moves, no hazards).
 var cinematic_hold: bool = false
 var _half_done: bool = false
+
+# ---------------------------------------------------------------- 5% ice finale
+## His health cannot drop below finale_hp_fraction. Reaching it makes him invulnerable and starts the finale: he looks up, arms raised,
+## roars finale_roar_time seconds, glows brighter and brighter blue for finale_glow_time, then impales himself; ice erupts in finale_radius
+## and the car deals finale_damage to a player inside it. He dies afterwards (normal defeat: relic, reward, EXIT).
+signal finale_started
+signal finale_burst(center: Vector3, radius: float, damage: float)
+var finale_enabled: bool = true
+var finale_hp_fraction: float = 0.05
+## Clip that raises his arms (held at finale_hold_fraction of its length while he roars).
+var finale_clip: String = "nova"
+var finale_clip_speed: float = 0.7
+var finale_hold_fraction: float = 0.5
+## Head/body tilt back while looking up (radians, negative = back).
+var finale_look_up_pitch: float = -0.38
+var finale_roar_time: float = 5.0
+var finale_glow_time: float = 3.5
+var finale_glow_energy: float = 14.0
+var finale_impale_time: float = 0.45
+## 15 ft in metres.
+var finale_radius: float = 4.572
+var finale_damage: float = 40.0
+var finale_spike_count: int = 26
+var finale_spike_height: float = 3.6
+var finale_spike_linger: float = 2.2
+var finale_color: Color = Color(0.35, 0.75, 1.0)
+var _finale_state: int = 0
+var _finale_glow_k: float = 0.0
 var _t: float = 0.0
 var _atk: int = Atk.CLEAVE
 var _last_atk: int = -1
@@ -1449,15 +1477,125 @@ func take_hit(damage: float) -> void:
 		# The ice seal turns the blade: a spray of frost and no damage.
 		Look.burst(get_parent(), get_hit_center(), false)
 		return
-	hp = maxf(hp - damage, 0.0)
+	if _finale_state != 0:
+		# Invulnerable through the finale: a spray of frost and no damage.
+		Look.burst(get_parent(), get_hit_center(), false)
+		return
+	var floor_hp := max_hp * finale_hp_fraction if finale_enabled else 0.0
+	hp = maxf(hp - damage, floor_hp)
 	hp_changed.emit(hp, max_hp)
 	_flash()
 	Look.burst(get_parent(), get_hit_center(), false)
 	if hp > 0.0 and not _half_done and hp <= max_hp * phase2_threshold:
 		_half_done = true
 		half_health.emit()
-	if hp <= 0.0:
+	if floor_hp > 0.0 and hp <= floor_hp + 0.0001:
+		_start_finale()
+	elif hp <= 0.0:
 		_die()
+
+func _start_finale() -> void:
+	_finale_state = 1
+	remove_from_group("blade_target")
+	finale_started.emit()
+	var clip := StringName(finale_clip)
+	cinematic_begin(clip, finale_clip_speed)
+	_pose_pitch = finale_look_up_pitch
+	_set_frost_tint(finale_color)
+	var raise_t := 0.6
+	if _lib != null and _lib.has_animation(clip):
+		raise_t = _clip(clip).length * clampf(finale_hold_fraction, 0.05, 1.0) / maxf(finale_clip_speed, 0.05)
+	var tw := create_tween()
+	# 1) arms go up, then hold while he roars
+	tw.tween_interval(raise_t)
+	tw.tween_callback(func() -> void:
+		if _anim != null:
+			_anim.speed_scale = 0.0
+		_sfx("roar", 2.0, 0.8))
+	var roar_beats := maxi(int(finale_roar_time / 1.2), 1)
+	for i in roar_beats:
+		tw.tween_callback(func() -> void:
+			shake.emit(0.35)
+			_sfx("roar", 0.0, randf_range(0.75, 0.9)))
+		tw.tween_interval(finale_roar_time / float(roar_beats))
+	# 2) glow brighter and brighter blue
+	tw.tween_callback(func() -> void:
+		if _fx != null:
+			_fx.body_aura_pulse(self, model_scale * 0.7, finale_glow_time, "ice_violet", 8)
+			_fx.vortex_pull(self, Vector3(0.0, model_scale * 0.6, 0.0), finale_glow_time, "ice_violet", 3.0)
+			_fx.windup_sfx(global_position, "whine_rise", 0.8, -1.0))
+	tw.tween_method(_finale_glow, 0.0, 1.0, finale_glow_time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	# 3) impales himself, then the burst
+	tw.tween_callback(func() -> void:
+		if _anim != null:
+			_anim.speed_scale = 1.0
+		_pose_pitch = 0.5
+		_pose_dip = 0.5)
+	tw.tween_interval(maxf(finale_impale_time, 0.05))
+	tw.tween_callback(_finale_burst)
+	tw.tween_interval(0.5)
+	tw.tween_callback(func() -> void:
+		_finale_state = 2
+		_reset_windup_pose()
+		hp = 0.0
+		hp_changed.emit(hp, max_hp)
+		_die())
+
+func _finale_glow(v: float) -> void:
+	_finale_glow_k = v
+	_set_charge(v)
+	if _glow != null:
+		_glow.light_color = finale_color
+		_glow.light_energy = 0.6 + v * finale_glow_energy
+		_glow.omni_range = 7.0 + v * 8.0
+	if _eye_mat != null:
+		_eye_mat.albedo_color = Color(finale_color.r * (2.0 + v * 4.0), finale_color.g * (2.0 + v * 4.0), finale_color.b * (2.2 + v * 4.0))
+	_armor.set_shader_parameter("flash", v * 0.55)
+	if v > 0.4 and randf() < 0.25:
+		shake.emit(0.15 + v * 0.3)
+
+func _finale_burst() -> void:
+	shake.emit(1.0)
+	_sfx("crack", 6.0, 0.7)
+	_sfx_impact("hit", 4.0, 0.6)
+	_armor.set_shader_parameter("flash", 1.0)
+	var tf := create_tween()
+	tf.tween_method(func(f: float) -> void: _armor.set_shader_parameter("flash", f), 1.0, 0.0, 0.8)
+	if _glow != null:
+		_glow.light_energy = 0.6 + finale_glow_energy * 1.6
+	_set_charge(0.0)
+	var origin := Vector3(global_position.x, 0.0, global_position.z)
+	_frost_ring(origin, finale_radius * 1.6, false, 14.0)
+	_frost_ring(origin, finale_radius * 1.0, false, 8.0)
+	for i in 8:
+		Look.burst(get_parent(), origin + Vector3(randf_range(-1.0, 1.0), randf_range(0.2, 2.2), randf_range(-1.0, 1.0)), i % 2 == 0)
+	# Ice spikes fill the circle: a ring at the edge, inner rings, and a tall cluster round him.
+	for i in finale_spike_count:
+		var u := float(i) / float(maxi(finale_spike_count, 1))
+		var ang := u * TAU * 3.0 + randf() * 0.3
+		var rr := finale_radius * (0.25 + 0.75 * fmod(u * 3.0, 1.0))
+		_finale_spike(origin + Vector3(sin(ang) * rr, 0.0, cos(ang) * rr), 0.6 + (1.0 - rr / finale_radius) * 0.7, u * 0.35)
+	for i in 10:
+		var a2 := TAU * i / 10.0
+		_finale_spike(origin + Vector3(sin(a2), 0.0, cos(a2)) * finale_radius, 0.8, 0.05)
+	finale_burst.emit(origin, finale_radius, finale_damage)
+
+func _finale_spike(at: Vector3, size: float, delay: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _pillar(randi() % 3)
+	mi.top_level = true
+	add_child(mi)
+	var h := finale_spike_height * size * randf_range(0.8, 1.2)
+	var w := pillar_radius * size * randf_range(0.9, 1.2)
+	mi.global_position = at
+	mi.rotation = Vector3(randf_range(-0.2, 0.2), randf() * TAU, randf_range(-0.2, 0.2))
+	mi.scale = Vector3(w, 0.05, w)
+	var tw := mi.create_tween()
+	tw.tween_interval(delay)
+	tw.tween_property(mi, "scale", Vector3(w, h, w), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(finale_spike_linger)
+	tw.tween_property(mi, "scale", Vector3(w * 0.7, 0.02, w * 0.7), 0.5).set_ease(Tween.EASE_IN)
+	tw.tween_callback(mi.queue_free)
 
 func _flash() -> void:
 	if _flash_tween != null and _flash_tween.is_valid():
@@ -1530,7 +1668,7 @@ func _shatter() -> void:
 ## Cutscene hooks (frost_car_cinematics.gd). cinematic_begin stops whatever he was doing, clears his hazards and plays `clip`;
 ## cinematic_play swaps the clip; cinematic_end hands him back to the fight. Returns the clip's hit moment in seconds.
 func cinematic_begin(clip: StringName, speed: float = 1.0) -> float:
-	if not alive:
+	if not alive or _finale_state == 1:
 		return 0.0
 	cinematic_hold = true
 	_stop_left = 0.0
@@ -1551,14 +1689,14 @@ func cinematic_play(clip: StringName, speed: float = 1.0) -> float:
 	return _hit_of(clip) / maxf(speed, 0.05)
 
 func cinematic_end() -> void:
-	if not cinematic_hold:
+	if not cinematic_hold or _finale_state == 1:
 		return
 	cinematic_hold = false
 	if alive and not dormant:
 		_enter_pace()
 
 func reset_to_idle() -> void:
-	if alive and not dormant:
+	if alive and not dormant and _finale_state != 1:
 		_stop_left = 0.0
 		_anim.speed_scale = 1.0
 		_clear_hazards()
