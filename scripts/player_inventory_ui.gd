@@ -596,6 +596,9 @@ func _quick_action(kind: String, key: Variant) -> void:
 			return
 		_try_move("armor", key, "grid", free_idx)
 		return
+	if kind == "grid" and WeaponDrops.is_g_weapon(item) and not SpellSystem.is_scroll(item): # throwables / explosives go to the G slot, main weapon stays in hand
+		_try_move("grid", key, "offhand", "offhand")
+		return
 	match str(item.get("type", "")):
 		"weapon":
 			if _is_weapon_equipped(item):

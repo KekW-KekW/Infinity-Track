@@ -110,6 +110,8 @@ const DEFAULT_WEAPON_MODELS := {
 @export var inventory_toggle_key: String = "I"
 ## Key that swaps the held weapon with the offhand item (grenades for now).
 @export var offhand_swap_key: String = "G"
+## Mouse wheel (either direction) also toggles the G item in / out of hand, same as the G key.
+@export var offhand_wheel_toggle: bool = true
 ## Size of archetype weapons (weapon_drops.gd items) in the hand, on top of weapon_hand_scale.
 @export var archetype_weapon_scale: float = 1.4
 ## Size of a held spell staff inside the hand mount (staff_models.gd builds it in metres; 2.5 x the 0.40 mount = life size).
@@ -767,6 +769,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if not inventory_open and spell_system != null and bool(spell_system.call("handle_input", event)):
 		get_viewport().set_input_as_handled() # staff held: right-click loads / charges, left-click shoots (no blade slash)
+		return
+	if offhand_wheel_toggle and not inventory_open and event is InputEventMouseButton and event.pressed \
+			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		if inventory_ui != null and inventory_ui.has_method("swap_offhand") and bool(inventory_ui.call("swap_offhand")):
+			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if _is_inventory_toggle_event(event):
