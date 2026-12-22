@@ -10,6 +10,15 @@ const SCHEME_META := "infinity_train_control_scheme"
 const CheatState := preload("res://scripts/cheats.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
 const ControlsList := preload("res://scripts/controls_list.gd")
+const PlayerOvercharge := preload("res://scripts/player_overcharge.gd")
+const StimPacks := preload("res://scripts/stim_packs.gd")
+const DataChips := preload("res://scripts/data_chips.gd")
+## Dec 21: QUIT TO MENU returns here (the hub's main menu), and is hidden while this scene is already open.
+@export var main_menu_scene_path: String = "res://scenes/hub.tscn"
+var _confirm_box: VBoxContainer
+var _confirm_text: Label
+var _confirm_action: Callable
+var _quit_menu_btn: Button
 
 var _font: Font = null
 var _root: Control
@@ -114,7 +123,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	if not _is_open:
 		_open()
-	elif _settings_box.visible:
+	elif _settings_box.visible or _confirm_box.visible:
 		_show_main()
 	else:
 		_resume()
@@ -144,6 +153,28 @@ func _resume() -> void:
 func _show_main() -> void:
 	_main_box.visible = true
 	_settings_box.visible = false
+	_confirm_box.visible = false
+	var scene := get_tree().current_scene
+	_quit_menu_btn.visible = scene != null and scene.scene_file_path != main_menu_scene_path
+
+func _ask_confirm(text: String, action: Callable) -> void:
+	_confirm_text.text = text
+	_confirm_action = action
+	_main_box.visible = false
+	_confirm_box.visible = true
+
+## Ends the run like the YOU DIED screen's "back to menu" does (HUD state reset), then loads the hub's main menu.
+func _quit_to_menu() -> void:
+	_is_open = false
+	_root.visible = false
+	get_tree().paused = false
+	PlayerHealth.reset()
+	PlayerOvercharge.reset()
+	StimPacks.reset()
+	DataChips.reset_on_death()
+	Engine.set_meta("infinity_train_return_to_hub", false) # false => the hub plays the full intro sequence
+	if ResourceLoader.exists(main_menu_scene_path):
+		get_tree().change_scene_to_file(main_menu_scene_path)
 
 func _show_settings() -> void:
 	for c in _audio_box.get_children():
@@ -158,6 +189,7 @@ func _show_settings() -> void:
 	_scheme_btn.text = _control_scheme_label()
 	_select_tab(false)
 	_main_box.visible = false
+	_confirm_box.visible = false
 	_settings_box.visible = true
 
 ## GENERAL / CHEATS tab switch inside SETTINGS. The cheats page is rebuilt each time so it shows the current state.
@@ -232,9 +264,35 @@ func _build_ui() -> void:
 	var settings_btn := _button("SETTINGS", false)
 	settings_btn.pressed.connect(_show_settings)
 	_main_box.add_child(settings_btn)
-	var exit_btn := _button("EXIT GAME", false)
-	exit_btn.pressed.connect(func() -> void: get_tree().quit())
+	_quit_menu_btn = _button("QUIT TO MENU", false)
+	_quit_menu_btn.pressed.connect(_ask_confirm.bind("Quit to the main menu?\nThis run ends.", _quit_to_menu))
+	_main_box.add_child(_quit_menu_btn)
+	var exit_btn := _button("EXIT TO DESKTOP", false)
+	exit_btn.pressed.connect(_ask_confirm.bind("Exit to desktop?\nThe game closes.", func() -> void: get_tree().quit()))
 	_main_box.add_child(exit_btn)
+
+	# Confirm page (ARE YOU SURE?  YES / NO) for QUIT TO MENU and EXIT TO DESKTOP
+	_confirm_box = VBoxContainer.new()
+	_confirm_box.add_theme_constant_override("separation", 14)
+	_confirm_box.visible = false
+	holder.add_child(_confirm_box)
+	_confirm_box.add_child(_title("ARE YOU SURE?", 36))
+	_confirm_text = Label.new()
+	_confirm_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_confirm_text.add_theme_font_size_override("font_size", 20)
+	_confirm_text.add_theme_color_override("font_color", Color(0.85, 0.92, 1.0))
+	if _font != null:
+		_confirm_text.add_theme_font_override("font", _font)
+	_confirm_box.add_child(_confirm_text)
+	var yes_btn := _button("YES", true)
+	yes_btn.pressed.connect(func() -> void:
+		if _confirm_action.is_valid():
+			_confirm_action.call()
+	)
+	_confirm_box.add_child(yes_btn)
+	var no_btn := _button("NO", false)
+	no_btn.pressed.connect(_show_main)
+	_confirm_box.add_child(no_btn)
 
 	# Settings page
 	_settings_box = VBoxContainer.new()

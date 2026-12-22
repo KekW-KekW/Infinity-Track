@@ -167,12 +167,12 @@ var menu_orbit_time: float = 0.0
 
 @export_group("Character Select Zoom")
 ## Dec 21: clicking a class on Character Select pushes the menu camera in on the bench character (profile card sits on the right).
-@export var class_zoom_distance: float = 2.7
-@export var class_zoom_height: float = 1.2
+@export var class_zoom_distance: float = 4.2
+@export var class_zoom_height: float = 1.5
 ## Metres the camera aims to the right of the character, so the character sits on the left of the screen.
-@export var class_zoom_side_shift: float = 0.95
-@export var class_zoom_look_height: float = 0.95
-@export var class_zoom_fov: float = 42.0
+@export var class_zoom_side_shift: float = 1.35
+@export var class_zoom_look_height: float = 0.8
+@export var class_zoom_fov: float = 40.0
 @export var class_zoom_time: float = 0.7
 var class_zoom_blend: float = 0.0
 var _class_zoom_tween: Tween = null

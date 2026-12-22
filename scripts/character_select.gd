@@ -58,11 +58,12 @@ void fragment() {
 
 @export var fade_duration: float = 0.35
 ## Class card size (height is 40% shorter than the old 400 so all cards sit side by side on screen).
-@export var card_size: Vector2 = Vector2(170, 210)
+@export var card_size: Vector2 = Vector2(160, 176)
 ## Profile panel never gets narrower than this; the class cards shrink (down to min_card_width) so everything fits the window.
 @export var profile_panel_min_width: float = 440.0
 @export var min_card_width: float = 110.0
-@export var profile_panel_height: float = 540.0
+@export var back_button_position: Vector2 = Vector2(28, 24)
+@export var profile_panel_height: float = 530.0
 ## Stat bars (HP / Over Charge): number of segments, and the value that fills the whole bar.
 @export var bar_segments: int = 12
 @export var hp_bar_max: float = 160.0
@@ -198,9 +199,12 @@ func _build_ui() -> void:
 	bottom.add_theme_constant_override("separation", 18)
 	root.add_child(bottom)
 
-	_back_btn = _make_button("BACK", false, Vector2(220, 50))
+	# Dec 21: BACK sits top-left (it used to be bottom-left)
+	_back_btn = _make_button("BACK", false, Vector2(160, 46))
 	_back_btn.pressed.connect(_on_back_pressed)
-	bottom.add_child(_back_btn)
+	_back_btn.position = Vector2(back_button_position)
+	_back_btn.size = _back_btn.custom_minimum_size
+	add_child(_back_btn)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -335,8 +339,8 @@ func _build_profile_panel() -> PanelContainer:
 	psb.shadow_size = 14
 	psb.content_margin_left = 26
 	psb.content_margin_right = 26
-	psb.content_margin_top = 22
-	psb.content_margin_bottom = 22
+	psb.content_margin_top = 16
+	psb.content_margin_bottom = 14
 	panel.add_theme_stylebox_override("panel", psb)
 
 	var stack := Control.new()
@@ -354,7 +358,7 @@ func _build_profile_panel() -> PanelContainer:
 
 	_profile_content = VBoxContainer.new()
 	_profile_content.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_profile_content.add_theme_constant_override("separation", 12)
+	_profile_content.add_theme_constant_override("separation", 6)
 	_profile_content.visible = false
 	stack.add_child(_profile_content)
 
@@ -401,8 +405,8 @@ func _build_profile_panel() -> PanelContainer:
 	ssb.shadow_size = 8
 	ssb.content_margin_left = 14
 	ssb.content_margin_right = 14
-	ssb.content_margin_top = 10
-	ssb.content_margin_bottom = 10
+	ssb.content_margin_top = 6
+	ssb.content_margin_bottom = 6
 	slot.add_theme_stylebox_override("panel", ssb)
 	_profile_content.add_child(slot)
 
@@ -411,7 +415,7 @@ func _build_profile_panel() -> PanelContainer:
 	slot.add_child(slot_row)
 
 	_weapon_icon = TextureRect.new()
-	_weapon_icon.custom_minimum_size = Vector2(120, 84)
+	_weapon_icon.custom_minimum_size = Vector2(110, 56)
 	_weapon_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_weapon_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_weapon_icon.material = _key_material
@@ -445,7 +449,7 @@ func _build_profile_panel() -> PanelContainer:
 	_profile_content.add_child(spec_row)
 	_spec_desc = Label.new()
 	_spec_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_spec_desc.add_theme_font_size_override("font_size", 14)
+	_spec_desc.add_theme_font_size_override("font_size", 13)
 	_spec_desc.add_theme_color_override("font_color", TEXT_DIM)
 	_profile_content.add_child(_spec_desc)
 
