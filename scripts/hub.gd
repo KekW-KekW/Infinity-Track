@@ -165,6 +165,24 @@ var intro_clock: float = 0.0
 var current_shot_index: int = -1
 var menu_orbit_time: float = 0.0
 
+@export_group("Character Select Zoom")
+## Dec 21: clicking a class on Character Select pushes the menu camera in on the bench character (profile card sits on the right).
+@export var class_zoom_distance: float = 2.7
+@export var class_zoom_height: float = 1.2
+## Metres the camera aims to the right of the character, so the character sits on the left of the screen.
+@export var class_zoom_side_shift: float = 0.95
+@export var class_zoom_look_height: float = 0.95
+@export var class_zoom_fov: float = 42.0
+@export var class_zoom_time: float = 0.7
+var class_zoom_blend: float = 0.0
+var _class_zoom_tween: Tween = null
+
+func _set_class_zoom(target: float) -> void:
+	if _class_zoom_tween != null:
+		_class_zoom_tween.kill()
+	_class_zoom_tween = create_tween()
+	_class_zoom_tween.tween_property(self, "class_zoom_blend", target, class_zoom_time).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+
 var logo_bounce_elapsed: float = -1.0
 var logo_frame_accum: float = 0.0
 var logo_total_frames: int = 0
@@ -629,7 +647,14 @@ func _update_menu_orbit_camera(delta: float) -> void:
 		1.95,
 		-1.85
 	)
-	intro_camera.fov = 58.0
+	var fov := 58.0
+	if class_zoom_blend > 0.0:
+		var zoom_pos := BENCH_SEAT_POS + Vector3(sin(menu_orbit_time * 0.3) * 0.08, class_zoom_height, class_zoom_distance)
+		var zoom_look := BENCH_SEAT_POS + Vector3(class_zoom_side_shift, class_zoom_look_height, 0.0)
+		cam_pos = cam_pos.lerp(zoom_pos, class_zoom_blend)
+		look_target = look_target.lerp(zoom_look, class_zoom_blend)
+		fov = lerpf(fov, class_zoom_fov, class_zoom_blend)
+	intro_camera.fov = fov
 	intro_camera.look_at_from_position(cam_pos, look_target, Vector3.UP)
 
 func _update_logo_animation_and_bounce(delta: float) -> void:
@@ -762,9 +787,11 @@ func _open_character_select() -> void:
 func _on_character_previewed(profile: Dictionary) -> void:
 	if player != null and player.has_method("preview_class_palette"):
 		player.call("preview_class_palette", profile)
+	_set_class_zoom(1.0)
 
 func _on_character_select_back() -> void:
 	character_select_ui = null
+	_set_class_zoom(0.0)
 	logo_holder.visible = true
 	logo_holder.modulate.a = 1.0
 	menu_buttons_box.visible = true

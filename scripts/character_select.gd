@@ -58,10 +58,19 @@ void fragment() {
 
 @export var fade_duration: float = 0.35
 ## Class card size (height is 40% shorter than the old 400 so all cards sit side by side on screen).
-@export var card_size: Vector2 = Vector2(190, 240)
+@export var card_size: Vector2 = Vector2(170, 210)
 ## Profile panel never gets narrower than this; the class cards shrink (down to min_card_width) so everything fits the window.
-@export var profile_panel_min_width: float = 340.0
+@export var profile_panel_min_width: float = 440.0
 @export var min_card_width: float = 110.0
+@export var profile_panel_height: float = 540.0
+## Stat bars (HP / Over Charge): number of segments, and the value that fills the whole bar.
+@export var bar_segments: int = 12
+@export var hp_bar_max: float = 160.0
+@export var oc_bar_max: float = 140.0
+## Darkening of the hub behind Character Select (low so the zoomed bench character stays visible).
+@export_range(0.0, 1.0, 0.01) var backdrop_alpha: float = 0.28
+## Specialization pips shown next to the label (lit = the "+N" level).
+@export var spec_pips_total: int = 3
 
 var selected_profile: Dictionary = {}
 var _card_styles: Dictionary = {}      # character id -> StyleBoxFlat (normal)
@@ -78,6 +87,9 @@ var _profile_content: VBoxContainer
 var _name_value: Label
 var _age_value: Label
 var _hp_value: Label
+var _hp_bar: HBoxContainer
+var _oc_bar: HBoxContainer
+var _spec_pips: HBoxContainer
 var _oc_value: Label
 var _chips_value: Label
 var _spec_value: Label
@@ -122,7 +134,7 @@ func _apply_ui_font() -> void:
 func _build_ui() -> void:
 	var backdrop := ColorRect.new()
 	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color(0.01, 0.02, 0.05, 0.72)
+	backdrop.color = Color(0.01, 0.02, 0.05, backdrop_alpha)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(backdrop)
 
@@ -165,15 +177,21 @@ func _build_ui() -> void:
 	roster.alignment = BoxContainer.ALIGNMENT_CENTER
 	roster.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	roster.add_theme_constant_override("separation", 14)
-	body.add_child(roster)
 	# Fit: cards share whatever width is left after margins, gaps and the profile panel
 	var n := maxi(CharacterRoster.get_characters().size(), 1)
-	var avail := get_viewport_rect().size.x - 112.0 - 36.0 - profile_panel_min_width - 14.0 * (n - 1)
+	var avail := get_viewport_rect().size.x - 112.0 - 14.0 * (n - 1)
 	_card_w = clampf(avail / n, min_card_width, card_size.x)
 	for c in CharacterRoster.get_characters():
 		roster.add_child(_make_character_card(c))
 
-	body.add_child(_build_profile_panel())
+	var body_spacer := Control.new() # left: the hub's zoomed bench character shows through here
+	body_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(body_spacer)
+	var prof_panel := _build_profile_panel()
+	prof_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
+	body.add_child(prof_panel)
+	root.add_child(roster) # class cards: one strip along the bottom, above BACK / PLAY
 
 	# Bottom bar: BACK (left) ... PLAY (right)
 	var bottom := HBoxContainer.new()
@@ -298,7 +316,7 @@ func _make_character_card(c: Dictionary) -> Button:
 
 func _build_profile_panel() -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(profile_panel_min_width, 400)
+	panel.custom_minimum_size = Vector2(profile_panel_min_width, profile_panel_height)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_panel = panel
 	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -347,7 +365,7 @@ func _build_profile_panel() -> PanelContainer:
 	_profile_content.add_child(header)
 
 	_name_value = Label.new()
-	_name_value.add_theme_font_size_override("font_size", 28)
+	_name_value.add_theme_font_size_override("font_size", 26)
 	_name_value.add_theme_color_override("font_color", Color(1.0, 0.95, 0.99))
 	_name_value.add_theme_color_override("font_outline_color", Color(CYAN.r, CYAN.g, CYAN.b, 0.55))
 	_name_value.add_theme_constant_override("outline_size", 4)
@@ -355,38 +373,13 @@ func _build_profile_panel() -> PanelContainer:
 
 	_profile_content.add_child(_make_divider())
 
-	var age_row := HBoxContainer.new()
-	var age_lbl := Label.new()
-	age_lbl.text = "AGE"
-	age_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	age_lbl.add_theme_font_size_override("font_size", 17)
-	age_lbl.add_theme_color_override("font_color", CYAN)
-	age_row.add_child(age_lbl)
-	_age_value = Label.new()
-	_age_value.add_theme_font_size_override("font_size", 22)
-	_age_value.add_theme_color_override("font_color", TEXT_MAIN)
-	age_row.add_child(_age_value)
-	_profile_content.add_child(age_row)
-	# Dec 21: class stats (HP, Over Charge, starting Data Chips) and the starting Weapon Specialization "+1"
-	_hp_value = _add_stat_row("HEALTH (HP)")
-	_oc_value = _add_stat_row("OVER CHARGE")
-	_chips_value = _add_stat_row("STARTING DATA CHIPS")
-	_profile_content.add_child(_make_divider())
-	var spec_hdr := Label.new()
-	spec_hdr.text = "WEAPON SPECIALIZATION"
-	spec_hdr.add_theme_font_size_override("font_size", 17)
-	spec_hdr.add_theme_color_override("font_color", CYAN)
-	_profile_content.add_child(spec_hdr)
-	_spec_value = Label.new()
-	_spec_value.add_theme_font_size_override("font_size", 22)
-	_spec_value.add_theme_color_override("font_color", Color(1.0, 0.82, 0.97))
-	_profile_content.add_child(_spec_value)
-	_spec_desc = Label.new()
-	_spec_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_spec_desc.add_theme_font_size_override("font_size", 14)
-	_spec_desc.add_theme_color_override("font_color", TEXT_DIM)
-	_profile_content.add_child(_spec_desc)
-
+	# Dec 21: stat rows (label left, bar middle, value right), same look as the reference profile card
+	_age_value = _add_stat_row("AGE", Color(0.55, 0.9, 1.0))
+	_hp_value = _add_stat_row("HP", Color(0.4, 0.95, 1.0), true)
+	_hp_bar = _bar_of(_hp_value)
+	_oc_value = _add_stat_row("OVER CHARGE", Color(0.78, 0.45, 1.0), true)
+	_oc_bar = _bar_of(_oc_value)
+	_chips_value = _add_stat_row("STARTING DATA CHIPS", Color(1.0, 0.85, 0.3))
 	_profile_content.add_child(_make_divider())
 
 	var weapon_hdr := Label.new()
@@ -418,7 +411,7 @@ func _build_profile_panel() -> PanelContainer:
 	slot.add_child(slot_row)
 
 	_weapon_icon = TextureRect.new()
-	_weapon_icon.custom_minimum_size = Vector2(120, 150)
+	_weapon_icon.custom_minimum_size = Vector2(120, 84)
 	_weapon_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_weapon_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_weapon_icon.material = _key_material
@@ -432,23 +425,72 @@ func _build_profile_panel() -> PanelContainer:
 	_weapon_name_value.add_theme_color_override("font_color", Color(1.0, 0.82, 0.97))
 	slot_row.add_child(_weapon_name_value)
 
+	_profile_content.add_child(_make_divider())
+	var spec_hdr := Label.new()
+	spec_hdr.text = "SPECIALIZATION"
+	spec_hdr.add_theme_font_size_override("font_size", 17)
+	spec_hdr.add_theme_color_override("font_color", CYAN)
+	_profile_content.add_child(spec_hdr)
+	var spec_row := HBoxContainer.new()
+	spec_row.add_theme_constant_override("separation", 12)
+	_spec_value = Label.new()
+	_spec_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_spec_value.add_theme_font_size_override("font_size", 22)
+	_spec_value.add_theme_color_override("font_color", Color(1.0, 0.82, 0.97))
+	spec_row.add_child(_spec_value)
+	_spec_pips = HBoxContainer.new() # one lit pip per "+" level
+	_spec_pips.add_theme_constant_override("separation", 3)
+	_spec_pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	spec_row.add_child(_spec_pips)
+	_profile_content.add_child(spec_row)
+	_spec_desc = Label.new()
+	_spec_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_spec_desc.add_theme_font_size_override("font_size", 14)
+	_spec_desc.add_theme_color_override("font_color", TEXT_DIM)
+	_profile_content.add_child(_spec_desc)
+
 	return panel
 
-## One "LABEL ........ value" row in the profile panel; returns the value label.
-func _add_stat_row(label_text: String) -> Label:
+## One stat row: LABEL ..... [segmented bar] value. Returns the value label (its "bar" meta holds the bar box, if any).
+func _add_stat_row(label_text: String, col: Color, with_bar: bool = false) -> Label:
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
 	var lbl := Label.new()
 	lbl.text = label_text
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl.add_theme_font_size_override("font_size", 17)
-	lbl.add_theme_color_override("font_color", CYAN)
+	lbl.add_theme_color_override("font_color", col)
 	row.add_child(lbl)
 	var val := Label.new()
+	val.custom_minimum_size = Vector2(52, 0)
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	val.add_theme_font_size_override("font_size", 22)
 	val.add_theme_color_override("font_color", TEXT_MAIN)
+	if with_bar:
+		var bar := HBoxContainer.new()
+		bar.add_theme_constant_override("separation", 2)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		for i in bar_segments:
+			var seg := ColorRect.new()
+			seg.custom_minimum_size = Vector2(9, 16)
+			seg.color = Color(0.1, 0.13, 0.2)
+			bar.add_child(seg)
+		bar.set_meta("color", col)
+		row.add_child(bar)
+		val.set_meta("bar", bar)
 	row.add_child(val)
 	_profile_content.add_child(row)
 	return val
+
+func _bar_of(val: Label) -> HBoxContainer:
+	return val.get_meta("bar") as HBoxContainer
+
+## Lights ceil(value / max_value * segments) bars.
+func _fill_bar(bar: HBoxContainer, value: float, max_value: float) -> void:
+	var col: Color = bar.get_meta("color")
+	var lit := clampi(int(ceil(value / maxf(max_value, 1.0) * float(bar_segments))), 0, bar_segments)
+	for i in bar.get_child_count():
+		(bar.get_child(i) as ColorRect).color = col if i < lit else Color(0.1, 0.13, 0.2)
 
 func _make_divider() -> ColorRect:
 	var d := ColorRect.new()
@@ -535,14 +577,26 @@ func _highlight_card(selected_id: String) -> void:
 
 func _show_profile(c: Dictionary) -> void:
 	var weapon: Dictionary = c.get("starting_weapon", {})
-	_name_value.text = str(c.get("name", "???")).to_upper()
+	_name_value.text = "%s DATA PROFILE" % str(c.get("name", "???")).to_upper()
 	_age_value.text = str(c.get("age", "--"))
-	_hp_value.text = str(int(c.get("hp", 100)))
-	_oc_value.text = str(int(c.get("overcharge", 100)))
-	_chips_value.text = str(int(c.get("starting_chips", 0)))
+	var hp := float(c.get("hp", 100))
+	var oc := float(c.get("overcharge", 100))
+	_hp_value.text = str(int(hp))
+	_oc_value.text = str(int(oc))
+	_fill_bar(_hp_bar, hp, hp_bar_max)
+	_fill_bar(_oc_bar, oc, oc_bar_max)
+	_chips_value.text = "$ %d" % int(c.get("starting_chips", 0))
 	var spec: Dictionary = c.get("specialization", {})
 	_spec_value.text = str(spec.get("label", "NONE"))
 	_spec_desc.text = str(spec.get("desc", ""))
+	var level := int(round(float(spec.get("stamina_reduction", 0.0))))
+	for ch in _spec_pips.get_children():
+		ch.queue_free()
+	for i in spec_pips_total:
+		var pip := ColorRect.new()
+		pip.custom_minimum_size = Vector2(12, 12)
+		pip.color = CYAN if i < level else Color(0.1, 0.13, 0.2)
+		_spec_pips.add_child(pip)
 	_weapon_name_value.text = str(weapon.get("name", "NONE")).to_upper()
 	_weapon_icon.texture = CharacterRoster.load_texture(str(weapon.get("icon_path", "")))
 
