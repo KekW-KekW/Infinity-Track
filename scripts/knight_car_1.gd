@@ -30,13 +30,14 @@ const BossScript := preload("res://scripts/knight_boss.gd")
 const HiddenChest := preload("res://scripts/hidden_chest.gd")
 const Cathedral := preload("res://scripts/knight_cathedral.gd")
 const Peasant := preload("res://scripts/praying_peasant_npc.gd")
+const Cinematics := preload("res://scripts/knight_car_cinematics.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const BANNER_KEY := "knight_car_1"
 const BANNER_TEXT := "ENTERING: BLACK KNIGHT HALL"
 const SLASH_HALF_ANGLE_DEG := 70.0
 ## Car exports pushed into knight_boss.gd under the same names.
 const BOSS_MOVESET_VARS := ["knight_tracking_turn_rate", "show_attack_destination_indicators", "auto_bind_best_available_animations",
-	"unarmed_melee_move_count", "toss_distance", "half_hp_throne_threshold", "sword_dash_speed", "sword_dash_distance",
+	"unarmed_melee_move_count", "toss_distance", "half_hp_throne_threshold", "two_health_bars", "kneel_clip_fraction", "kneel_clip_speed", "kneel_hold_time", "second_bar_refill_time", "sword_dash_speed", "sword_dash_distance",
 	"sword_dash_damage", "cleave_damage", "sweep_damage", "shadow_wave_damage", "lunge_damage", "hook_damage", "knee_damage",
 	"backfist_damage", "pound_damage", "tremor_damage", "tackle_damage", "heavy_knockback", "tackle_knockback", "lunge_speed",
 	"tackle_distance", "shadow_wave_reach", "tremor_radius", "hit_stop_time", "summon_sink_time", "summon_clip_speed"]
@@ -81,6 +82,12 @@ enum Phase { THRONE, RISING, FIGHT, CLEARED }
 @export var toss_distance: float = 7.0
 ## Health fraction that triggers the summon cutscene (the sword comes back to him, then he opens with the Sword Dash).
 @export_range(0.05, 0.95, 0.01) var half_hp_throne_threshold: float = 0.5
+## Two health bars (half_hp_throne_threshold is only used when this is off): the first empties, he kneels, phase 2 starts and the bar refills.
+@export var two_health_bars: bool = true
+@export_range(0.05, 1.0, 0.05) var kneel_clip_fraction: float = 0.4
+@export_range(0.2, 2.0, 0.05) var kneel_clip_speed: float = 0.9
+@export var kneel_hold_time: float = 3.0
+@export var second_bar_refill_time: float = 2.0
 ## Hold Space Nomad still, letterbox the picture and show the cutscene camera during the summon cutscene.
 @export var half_hp_cutscene_locks_player: bool = true
 ## Cutscene camera: distance from the knight and height above the floor (metres).
@@ -112,6 +119,50 @@ enum Phase { THRONE, RISING, FIGHT, CLEARED }
 ## Seconds the sword takes to sink through the floor, and playback speed of his stoop-and-draw clip, in the summon cutscene.
 @export var summon_sink_time: float = 0.9
 @export var summon_clip_speed: float = 1.2
+@export_group("Cinematics")
+## Master switch for knight_car_cinematics.gd (dark entrance, candle reveal, phase-2 windows and chandeliers).
+@export var knight_cinematics_enabled: bool = true
+## The dark-hall entrance cutscene. Off = the hall is lit and he wakes when you walk up, as before.
+@export var knight_intro_cinematic_enabled: bool = true
+@export var intro_start_delay: float = 0.9
+## Seconds before the first beat of candles, and between the four beats.
+@export var candle_first_delay: float = 1.3
+@export var candle_interval: float = 0.9
+## Seconds the camera stays on the seated knight before he wakes.
+@export var reveal_hold_time: float = 1.8
+## Seconds he holds the bare-handed fighting stance under his name card before the fight starts.
+@export var intro_stance_time: float = 2.6
+@export_range(0.0, 1.0, 0.01) var dark_ambient_energy: float = 0.1
+## Moonlight through the windows while the hall is dark (share of its normal strength).
+@export_range(0.0, 1.0, 0.01) var dark_window_light: float = 0.12
+@export var cinematic_bar_height: float = 86.0
+@export var cinematic_skippable: bool = true
+@export_group("Chandelier Phase")
+## Phase 2: after taking the sword back he raises it and drives it into the floor.
+@export var phase2_plunge_enabled: bool = true
+@export var plunge_raise_hold: float = 0.9
+## Seconds he stays down on the buried sword while the windows go and the first chandelier falls.
+@export var plunge_hold_time: float = 3.8
+## Seconds for the shattering to travel from the nearest window to the furthest.
+@export var window_blow_duration: float = 1.3
+@export_range(0.3, 1.0, 0.01) var window_broken_amount: float = 0.85
+## Share of the hall's candles the gust puts out.
+@export_range(0.0, 1.0, 0.05) var gust_snuff_fraction: float = 0.5
+@export var chandelier_height: float = 7.4
+@export var chandelier_radius: float = 1.25
+@export var chandelier_light_energy: float = 2.4
+## Seconds after the sword goes in before the first chandelier is cut loose (inside the cutscene).
+@export var chandelier_first_drop_delay: float = 1.9
+## Seconds between the chandeliers that fall during the fight, and how long each one groans and sways first.
+@export var chandelier_drop_interval: float = 9.0
+@export var chandelier_warning_time: float = 1.6
+@export var chandelier_impact_radius: float = 2.3
+## Share of max health a falling chandelier takes, and the fire per tick.
+@export_range(0.0, 1.0, 0.01) var chandelier_impact_damage: float = 0.2
+@export var wreck_collision_radius: float = 0.9
+@export var wreck_burn_radius: float = 1.7
+@export_range(0.0, 0.5, 0.01) var wreck_burn_damage: float = 0.04
+@export var wreck_burn_tick: float = 0.6
 @export_group("Red Hair")
 ## How firmly the red hair-plume holds its swept-back shape (0 = limp, 1 = stiff).
 @export_range(0.0, 1.0, 0.01) var red_hair_flow_stiffness: float = 0.35
@@ -146,6 +197,7 @@ var arc_shader: Shader
 var hall: Cathedral
 var boss: Node3D
 var peasants: Array[Node3D] = []
+var cinematics: Node
 var phase: int = Phase.THRONE
 var exit_locked: bool = true
 var is_exiting: bool = false
@@ -193,6 +245,7 @@ func _ready() -> void:
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
 	_spawn_boss()
 	_spawn_peasants()
+	_spawn_cinematics()
 	var chest_at := hall.hidden_chest_area.get_center()
 	HiddenChest.spawn(self, Vector3(chest_at.x, 0.0, chest_at.y), 0.6, hall.hidden_chest_area) # one hidden chest, random spot
 	_set_prompt("APPROACH THE THRONE")
@@ -295,6 +348,10 @@ func _spawn_boss() -> void:
 	boss.set("obstacle_rects", hall.obstacle_rects)
 	boss.set("descend_to", hall.descend_to)
 	boss.set("sword_plant", hall.sword_plant)
+	boss.set("intro_stance_time", intro_stance_time if knight_cinematics_enabled and knight_intro_cinematic_enabled else 0.0)
+	boss.set("phase2_plunge_enabled", phase2_plunge_enabled and knight_cinematics_enabled)
+	boss.set("plunge_raise_hold", plunge_raise_hold)
+	boss.set("plunge_hold_time", plunge_hold_time)
 	boss.transform = hall.throne_xf
 	boss.connect("defeated", _on_boss_defeated)
 	boss.connect("hit_player", _on_boss_hit_player)
@@ -307,6 +364,18 @@ func _spawn_boss() -> void:
 	boss.connect("cutscene_started", _on_boss_cutscene_started)
 	boss.connect("cutscene_finished", _on_boss_cutscene_finished)
 	add_child(boss)
+
+## Dark entrance, candle reveal and the phase-2 windows and chandeliers (knight_car_cinematics.gd).
+func _spawn_cinematics() -> void:
+	if not knight_cinematics_enabled or boss == null:
+		return
+	cinematics = Cinematics.new()
+	cinematics.name = "KnightCinematics"
+	for v: String in Cinematics.TUNABLES:
+		cinematics.set(v, get(v))
+	cinematics.set("intro_enabled", knight_intro_cinematic_enabled)
+	cinematics.call("setup", self, hall, boss, player)
+	add_child(cinematics)
 
 func _on_boss_engaged() -> void:
 	phase = Phase.RISING
@@ -334,6 +403,8 @@ func _on_boss_phase_changed(phase_name: String) -> void:
 func _on_boss_cutscene_started() -> void:
 	if not half_hp_cutscene_locks_player:
 		return
+	if cinematics != null and bool(cinematics.call("phase2_started")):
+		return
 	_set_letterbox(true)
 	if player != null and player.has_method("set_controls_enabled") and not PlayerHealth.is_dead:
 		player.call("set_controls_enabled", false, false)
@@ -341,6 +412,8 @@ func _on_boss_cutscene_started() -> void:
 
 func _on_boss_cutscene_finished() -> void:
 	if not half_hp_cutscene_locks_player:
+		return
+	if cinematics != null and bool(cinematics.call("phase2_finished")):
 		return
 	_set_letterbox(false)
 	_end_cutscene_camera()
@@ -645,7 +718,7 @@ func _process(delta: float) -> void:
 	if phase == Phase.THRONE and boss != null and is_instance_valid(boss):
 		var gap := player.global_position - boss.global_position
 		gap.y = 0.0
-		if gap.length() <= black_knight_wake_distance:
+		if gap.length() <= black_knight_wake_distance and (cinematics == null or not bool(cinematics.get("holds_wake"))):
 			boss.call("wake")
 	if not exit_locked and exit_trigger != null and exit_trigger.overlaps_body(player):
 		_complete_car()

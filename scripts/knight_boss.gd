@@ -43,6 +43,8 @@ signal phase_changed(phase_name: String)
 ## The half-health throne cutscene begins / ends (the car letterboxes the picture in between).
 signal cutscene_started
 signal cutscene_finished
+## Phase 2: the point of the summoned greatsword has just been driven into the floor at `at` (the car blows the windows in).
+signal sword_plunged(at: Vector3)
 
 enum State { DORMANT, WAKING, RISING, DESCEND, ROAR, PACE, WINDUP, MOVE, STRIKE, RECOVER, TOSS, CUTSCENE, DEAD }
 enum Atk { CLEAVE, SWEEP, LUNGE, DASH, HOOK, KNEE, BACKFIST, POUND, TACKLE }
@@ -119,6 +121,19 @@ var unarmed_melee_move_count: int = 5
 var toss_distance: float = 7.0
 ## Health fraction that starts the sword-summoning cutscene (knight_half_hp_cutscene).
 var half_hp_throne_threshold: float = 0.5
+## Two health bars: emptying the first one drops him to one knee (he looks dead), then the summon cutscene plays and the bar refills for phase 2.
+## Off = the old behaviour (one bar, summon cutscene at half_hp_throne_threshold).
+var two_health_bars: bool = true
+## Share of the "death" clip played before he is held kneeling (the clip's low point on one knee), and seconds he stays down.
+var kneel_clip_fraction: float = 0.4
+var kneel_clip_speed: float = 0.9
+var kneel_hold_time: float = 3.0
+## Seconds the second bar takes to refill once the phase-2 cutscene starts.
+var second_bar_refill_time: float = 2.0
+var _bar1_down: bool = false
+var _hold_t: float = 0.0
+var _kneel_held: bool = false
+var _kneel_hold_at: float = 0.0
 ## Seconds of each wind-up at attack_speed 1 (tracking runs until track_lock_lead before the end of it).
 var cleave_windup: float = 0.85
 var sweep_windup: float = 0.8
@@ -333,6 +348,17 @@ var pound_damage: float = 1.0
 var tremor_damage: float = 0.55
 var tackle_damage: float = 0.85
 ## Cutscene pacing: seconds the sword takes to sink through the floor, playback speed of the stoop-and-draw clip.
+## Entrance: seconds he holds his bare-handed fighting stance at the foot of the dais before the fight starts (0 = the old roar).
+var intro_stance_time: float = 0.0
+## Phase 2: once the sword is back in his hands he raises it and drives it into the floor (off = straight to the Sword Dash).
+var phase2_plunge_enabled: bool = true
+## How far into the overhead swing (fraction of the way to its impact) the raised sword is held, and for how long.
+var plunge_raise_fraction: float = 0.42
+var plunge_raise_hold: float = 0.9
+var plunge_swing_speed: float = 1.15
+## Seconds he stays down on the buried sword before he tears it free and attacks.
+var plunge_hold_time: float = 3.8
+var _plunge_stage: int = 0
 var summon_sink_time: float = 0.9
 var summon_clip_speed: float = 1.2
 var toss_clip_speed: float = 1.15
@@ -1393,7 +1419,10 @@ func _update_descend(delta: float) -> void:
 		state = State.ROAR
 		_t = 0.0
 		dormant = false
-		_play(&"roar", 1.0, 0.3)
+		if _stance_intro():
+			_play(&"fist_idle", 1.0, 0.35) # he squares up bare-handed instead of roaring
+		else:
+			_play(&"roar", 1.0, 0.3)
 		_sfx("roar", 4.0)
 		shake.emit(1.0)
 		_burst(global_position + Vector3(0.0, 0.5, 0.0), true)
@@ -1433,10 +1462,14 @@ func _process(delta: float) -> void:
 				_update_descend(delta)
 			State.ROAR:
 				_face(_flat_to_player(), delta, 2.0)
-				if _t > 0.9 and _t < 1.6:
-					shake.emit(0.25)
-				if _t >= _clip_len(&"roar", 2.4) * 0.92:
-					_enter_pace()
+				if _stance_intro():
+					if _t >= intro_stance_time:
+						_enter_pace()
+				else:
+					if _t > 0.9 and _t < 1.6:
+						shake.emit(0.25)
+					if _t >= _clip_len(&"roar", 2.4) * 0.92:
+						_enter_pace()
 			State.PACE:
 				_update_pace(delta)
 			State.WINDUP, State.MOVE, State.STRIKE:
@@ -1451,6 +1484,10 @@ func _process(delta: float) -> void:
 				_update_cutscene(delta)
 		_update_glint(delta)
 	_update_hair(delta)
+
+## True when the entrance ends in the held fighting stance (intro_stance_time) instead of the roar.
+func _stance_intro() -> bool:
+	return intro_stance_time > 0.0 and not _armed and _clip(&"fist_idle") != null
 
 func _enter_pace() -> void:
 	if _phase_change_due():
@@ -1470,7 +1507,7 @@ func _phase_change_due() -> bool:
 	if not alive:
 		return false
 	var f := hp / maxf(max_hp, 1.0)
-	if _phase < 2 and not _armed and f <= half_hp_throne_threshold:
+	if _phase < 2 and not _armed and not two_health_bars and f <= half_hp_throne_threshold:
 		knight_half_hp_cutscene()
 		return true
 	return false
@@ -2106,7 +2143,44 @@ func knight_half_hp_cutscene() -> void:
 	_circle_from = _spell_circle(Vector3(at.x, _floor_y, at.z), 1.6)
 	cutscene_started.emit()
 
+## First bar empty: he sinks to one knee and stays there, so it looks like the end; then phase 2 begins.
+func _first_bar_down() -> void:
+	_bar1_down = true
+	_kneel_held = false
+	state = State.CUTSCENE
+	cutscene_active = true # untouchable while down
+	_cut_step = -2
+	_t = 0.0
+	if _fx != null:
+		_fx.stop_all()
+	_clear_waves()
+	if _mark != null:
+		_mark.visible = false
+	_set_charge(0.0)
+	var clip: StringName = &"death" if _clip(&"death") != null else &"idle"
+	_play(clip, kneel_clip_speed, 0.2)
+	_kneel_hold_at = _clip(clip).length * clampf(kneel_clip_fraction, 0.05, 1.0) if _clip(clip) != null else 1.0
+	_sfx("roar", -3.0, 0.7)
+	shake.emit(0.5)
+
+func _refill_second_bar() -> void:
+	var tw := create_tween()
+	tw.tween_method(func(v: float) -> void:
+		hp = v
+		hp_changed.emit(hp, max_hp), 0.0, max_hp, maxf(second_bar_refill_time, 0.05))
+
 func _update_cutscene(delta: float) -> void:
+	if _cut_step == -2:
+		if not _kneel_held and _clip_pos(&"death") >= _kneel_hold_at:
+			_kneel_held = true
+			_anim.speed_scale = 0.0
+		if _kneel_held:
+			_hold_t += delta
+			if _hold_t >= kneel_hold_time:
+				_hold_t = 0.0
+				knight_half_hp_cutscene()
+				_refill_second_bar()
+		return
 	match _cut_step:
 		0: # hand raised: at the top of the gesture the sword sinks through its circle
 			var clip: StringName = &"summon" if _clip(&"summon") != null else &"roar"
@@ -2164,6 +2238,52 @@ func _update_cutscene(delta: float) -> void:
 				_grip_sword(0.3)
 				_armed = true
 				_eye_mat.albedo_color = VIOLET * 2.0
+				if phase2_plunge_enabled and _clip(&"cleave") != null:
+					_cut_step = 4
+					_t = 0.0
+					_plunge_stage = 0
+					_play(&"cleave", plunge_swing_speed, 0.3)
+					_sfx("charge", 0.0, 0.6)
+				else:
+					_finish_cutscene()
+		4: # he heaves the greatsword up over his head, holds it there, then drives it down into the floor
+			var hit := _hit_of(&"cleave")
+			var pos := _clip_pos(&"cleave")
+			if _plunge_stage == 0:
+				_armor.set_shader_parameter("charge", clampf(pos / maxf(hit * plunge_raise_fraction, 0.05), 0.0, 1.0))
+				_set_sword_glow(clampf(pos / maxf(hit * plunge_raise_fraction, 0.05), 0.0, 1.0) * 0.8)
+				if pos >= hit * plunge_raise_fraction:
+					_plunge_stage = 1
+					_t = 0.0
+					if _anim != null:
+						_anim.speed_scale = 0.0
+					shake.emit(0.3)
+			elif _plunge_stage == 1:
+				if _t >= plunge_raise_hold:
+					_plunge_stage = 2
+					if _anim != null:
+						_anim.speed_scale = plunge_swing_speed * 1.25
+					_sfx("dash", 2.0, 0.7)
+			elif pos >= hit or _t > plunge_raise_hold + 3.0:
+				if _anim != null:
+					_anim.speed_scale = 0.0 # he stays down on the buried blade
+				var tip := _sword.global_transform * Vector3(0.0, _sword_len, 0.0) if _sword != null else global_position + _facing() * 2.0
+				tip.y = _floor_y
+				_set_charge(0.0)
+				_set_sword_glow(1.0)
+				shake.emit(1.0)
+				_sfx("hit", 4.0, 0.7)
+				_sfx_alt("roar", 2.0, 0.8)
+				_burst(tip + Vector3(0.0, 0.3, 0.0), true)
+				_shadow_wave(tip, melee_radius * 2.2, 0.0, Vector3.ZERO, 0.0)
+				_ooze(tip, 1.4, plunge_hold_time + 1.5)
+				_cut_step = 5
+				_t = 0.0
+				sword_plunged.emit(tip)
+		5: # kneeling on the sword while the hall comes down around him
+			_set_sword_glow(maxf(1.0 - _t / maxf(plunge_hold_time, 0.1), 0.0))
+			if _t >= plunge_hold_time:
+				_set_sword_glow(0.0)
 				_finish_cutscene()
 
 ## The rise from the summon has finished: the cutscene ends and he opens straight into the Sword Dash.
@@ -2297,6 +2417,9 @@ func take_hit(damage: float) -> void:
 	_flash()
 	_burst(get_hit_center(), false)
 	if hp <= 0.0:
+		if two_health_bars and not _bar1_down and _phase < 2:
+			_first_bar_down()
+			return
 		_die()
 		return
 	# Crossing a threshold between blows turns him straight away; mid-blow he finishes the blow first (RECOVER -> _enter_pace).
