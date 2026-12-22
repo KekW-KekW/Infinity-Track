@@ -6,8 +6,8 @@ extends Node3D
 ##             the roofline in front of Space Nomad, the floor cracks, nearby pots burst, the gate slams, name card.
 ##   FIGHT1    Phase 1 in the courtyard. Stone pillars stand in the yard: a WINGED LUNGE that runs into one smashes it and
 ##             stuns him. His HP stops at demon_phase2_hp_threshold.
-##   CRACKING  He walks to the middle of the weak flagstones and drives the greataxe into them; the floor rumbles for
-##             floor_rumble_duration (shake, dust, chips) and gives way.
+##   CRACKING  Enraged, he roars, rushes to the middle of the weak flagstones and charges the greataxe overhead for
+##             floor_rumble_duration while the floor rumbles (shake, dust, chips); the blow brings the floor down.
 ##   FALLING   The middle of the courtyard drops into the cells below (scripts/asylum_canal.gd) with both of them; the fall
 ##             is slowed to fall_watch_duration with the camera pulled back.
 ##   FIGHT     Phase 2, the raw fight in the cells: he tears a cell grille off and carries it as a shield (get round it or
@@ -316,6 +316,7 @@ func finish_floor_break() -> void:
 	if boss != null and is_instance_valid(boss):
 		var c := _hp(Vector3(HOLE.get_center().x, 0.0, HOLE.get_center().y))
 		boss.position = Vector3(c.x, boss.position.y, c.z)
+		boss.set("enraged", true)
 	_struck = true
 	_collapse()
 
@@ -453,7 +454,7 @@ func _update_cracking(delta: float) -> void:
 		_sfx_accent("stone_echo", at2, 1.0 + 5.0 * f)
 		_sfx_accent("groan", at2, -2.0 + 6.0 * f)
 		_dust(at2 + Vector3(0.0, 0.02, 0.0), 10, 0.5, 1.6, 0.7, Color(0.62, 0.58, 0.52, 0.35), 0.8)
-	if _t >= rumble_duration:
+	if _t >= rumble_duration + (1.5 if cin != null and cin.active else 0.0): # in the cutscene the axe blow sets it off
 		_collapse()
 
 func _collapse() -> void:

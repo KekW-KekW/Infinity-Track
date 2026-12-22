@@ -8,8 +8,10 @@ extends Node3D
 ##              bursts, the portcullis behind Space Nomad slams down, and the name card comes up on the landing.
 ##   Pillars    Four free-standing stone pillars in the courtyard (phase 1 only). A WINGED LUNGE that runs into one
 ##              smashes it (drums tumble, a stump is left) and stuns him; each one spent is cover gone.
-##   Floor break  At half health he walks to the middle of the weak flagstones and drives the greataxe into them: the
-##              event's rumble and collapse follow and the fight drops to the cells.
+##   Floor break  At half health he is ENRAGED: he rears up and roars (the ember in his hide stays lit from here on),
+##              rushes on his wings to the middle of the weak flagstones, raises the greataxe and holds it there while it
+##              takes fire (floor_rumble_duration: light builds, sparks stream up the blade, glowing cracks creep out,
+##              the floor judders), then slams it down and the whole middle of the hall drops to the cells with them.
 ##   Sky dive   While he is in the air the screen brightens the nearer he gets (dive_flash_max at impact, then a white
 ##              flash). On impact the vault ring round the shaft comes down, the floor is cratered, torches gutter.
 ## Letterbox, name card and cutscene camera follow the other boss rooms (skip with Space / Enter / Esc). Every number is
@@ -33,6 +35,7 @@ const PILLAR_SPOTS := [Vector2(-6.6, 3.0), Vector2(6.9, -4.0), Vector2(-5.6, 9.6
 const GATE_Z := Court.Z_S - 0.72
 const GATE_HW := 1.9
 const GATE_H := 4.3
+const SLAM_SPEED := 1.35 ## playback speed of the floor-breaking chop once the charge lets go
 
 var demon_intro_cinematic_enabled: bool = true
 var intro_trigger_distance: float = 5.0
@@ -97,7 +100,10 @@ var _rattle: Array = []               # [pot, base rotation]
 var _pending_pots: Array = []         # [time, pot, dir]
 var _pieces: Array[Dictionary] = []
 var _break_center: Vector3 = Vector3.ZERO
-var _break_raise_t: float = -1.0
+var _stage: int = 0
+var _stage_t: float = 0.0
+var _charge_time: float = 2.6
+var _axe_light: OmniLight3D
 var _court_cracks: Array[Node] = []
 static var _snd: Dictionary = {}
 static var _dot: GradientTexture2D
@@ -1017,8 +1023,17 @@ func _update_pieces(delta: float) -> void:
 
 func start_floor_break(center_hall: Vector3) -> void:
 	_break_center = center_hall
-	_break_raise_t = -1.0
+	_stage = 0
+	_stage_t = 0.0
 	_flags.clear()
+	if _axe_light == null:
+		_axe_light = OmniLight3D.new()
+		_axe_light.name = "AxeChargeLight"
+		_axe_light.light_color = Color(1.0, 0.5, 0.16)
+		_axe_light.omni_attenuation = 1.2
+		_axe_light.shadow_enabled = true
+		_axe_light.visible = false
+		add_child(_axe_light)
 	if not floor_break_cinematic_enabled or not _can_play():
 		ev.call("finish_floor_break")
 		return
@@ -1032,43 +1047,90 @@ func _break_step(delta: float) -> void:
 	var bp := _boss_hall()
 	var pp := _player_hall()
 	var c := _break_center
-	if _break_raise_t < 0.0:
-		# He strides to the middle of the weak flagstones.
-		var there: bool = boss.call("hold_walk", ev.call("_hp", c), delta, 1.9)
-		var to_cam := Vector3(pp.x - c.x, 0.0, pp.z - c.z)
-		to_cam = to_cam.normalized() if to_cam.length_squared() > 0.01 else Vector3(0, 0, 1)
-		var side := Vector3(to_cam.z, 0.0, -to_cam.x)
-		_look(c + to_cam * 6.8 + side * 3.2 + Vector3(0.0, 1.5, 0.0), bp + Vector3(0.0, 2.6, 0.0), 46.0)
-		if there or _t > 4.0:
-			_break_raise_t = _t
-			boss.call("hold_play", "jump_slam", 0.0, 0.2)
-			boss.set("_glow_to", 1.0)
-			_play("wing", -2.0, 0.7)
+	var to_p := Vector3(pp.x - bp.x, 0.0, pp.z - bp.z)
+	to_p = to_p.normalized() if to_p.length_squared() > 0.01 else Vector3(0, 0, 1)
+	var side := Vector3(to_p.z, 0.0, -to_p.x)
+	var head := bp + Vector3(0.0, 3.5 * _demon_k(), 0.0)
+	# 1. ENRAGED: he rears up where he stands and roars; the camera pushes in under his jaw.
+	if _stage == 0:
+		if _once("enrage"):
+			boss.call("hold_enrage")
+			_stage_t = _t
+		var u := clampf((_t - _stage_t) / 2.1, 0.0, 1.0)
+		boss.call("hold_face", ev.call("_hp", pp) - boss.position, delta)
+		if u > 0.42 and _once("roar_burst"):
+			boss.call("hold_roar_burst")
+			add_shake(0.35)
+			_play("boom", 1.0, 1.2)
+		if u > 0.42:
+			add_shake(0.07)
+		_look(bp + to_p * (6.4 - 2.6 * u) + side * (2.2 - 0.8 * u) + Vector3(0.0, 1.0 + 0.3 * u, 0.0), head - Vector3(0.0, 0.5 * u, 0.0), 50.0 - 8.0 * u)
+		if u >= 1.0:
+			_stage = 1
+			_stage_t = _t
+			_play("wing", 2.0, 0.8)
 		return
-	var since := _t - _break_raise_t
+	# 2. One wing-borne rush to the middle of the weak flagstones, seen from the side.
+	if _stage == 1:
+		var there: bool = boss.call("hold_dash", ev.call("_hp", c), delta, 17.0)
+		_look(c + Vector3(9.5, 2.4, 6.5), bp.lerp(c, 0.5) + Vector3(0.0, 2.2, 0.0), 54.0)
+		if there or _t - _stage_t > 2.0:
+			_stage = 2
+			_stage_t = _t
+			_charge_time = maxf(float(ev.get("rumble_duration")), 1.2)
+			boss.call("hold_charge_axe", _charge_time)
+			ev.call("strike_floor") # the floor starts to rumble and judder under the gathering blow
+			_axe_light.visible = true
+			_axe_light.light_energy = 0.0
+			_play("wing", -2.0, 0.6)
+		return
+	var since := _t - _stage_t
+	var clip_t := float(boss.call("hold_clip_time"))
+	var release_at := _charge_time - (DemonScript.CLEAVE_HIT - DemonScript.CLEAVE_TOP) / SLAM_SPEED
 	boss.call("hold_face", ev.call("_hp", pp) - boss.position, delta)
-	if not _flags.has("strike"):
-		# Low beside Space Nomad as the axe goes up.
-		var away := Vector3(pp.x - bp.x, 0.0, pp.z - bp.z)
-		away = away.normalized() if away.length_squared() > 0.01 else Vector3(0, 0, 1)
-		var side2 := Vector3(away.z, 0.0, -away.x)
-		_look(pp + away * 2.4 + side2 * 1.5 + Vector3(0.0, 0.8, 0.0), bp + Vector3(0.0, 3.0 + 0.4 * since, 0.0), 54.0)
-		if float(boss.call("hold_clip_time")) >= DemonScript.CLEAVE_HIT or since > 2.2:
-			_flags["strike"] = true
-			add_shake(0.3)
-			_play("boom", 3.0)
-			_court_cracks.append_array(_crack_burst(hall, Vector3(bp.x, 0.0, bp.z) + Vector3(away.x, 0.0, away.z) * 1.6, 5.2, false))
-			_puff(Vector3(bp.x, 0.4, bp.z) + away * 1.6, 60, Vector3(1.2, 0.2, 1.2), 5.0, 1.4, Color(0.62, 0.58, 0.52, 0.45), 1.8)
-			ev.call("strike_floor")
+	_axe_light.global_position = boss.call("axe_tip_position")
+	# 3. The axe is overhead and held there, taking fire: light builds, the cracks creep out from his feet.
+	if _stage == 2:
+		var u2 := clampf(since / maxf(release_at, 0.1), 0.0, 1.0)
+		if clip_t >= DemonScript.CLEAVE_TOP:
+			boss.call("hold_anim_speed", 0.0)
+		_axe_light.light_energy = 14.0 * u2 * u2 * (0.9 + 0.1 * sin(_time * 31.0))
+		_axe_light.omni_range = 7.0 + 9.0 * u2
+		add_shake(0.03 + 0.09 * u2)
+		for i in 3:
+			if u2 > 0.18 + 0.27 * i and _once("creep%d" % i):
+				_court_cracks.append_array(_crack_burst(hall, Vector3(bp.x, 0.0, bp.z), 2.2 + 1.5 * i, true))
+				_play("boom", -6.0 + 2.0 * i, 1.5 - 0.2 * i)
+		# Slow rising arc round him from beside Space Nomad, tightening on the axe.
+		var ang := -0.5 + 0.9 * u2
+		var dir := to_p.rotated(Vector3.UP, ang)
+		var k := _demon_k()
+		_look(bp + dir * (13.5 - 2.5 * u2) * k + Vector3(0.0, 1.0 + 2.2 * u2, 0.0), bp + Vector3(0.0, (3.6 + 0.6 * u2) * k, 0.0), 60.0 - 4.0 * u2)
+		if since >= release_at:
+			_stage = 3
+			boss.call("hold_anim_speed", SLAM_SPEED)
+			_play("wing", 3.0, 1.3)
 		return
-	# High over the hall: the whole middle of the floor shuddering loose.
-	add_shake(0.08)
-	_look(Vector3(c.x + 8.5, 7.5, c.z + 10.5), c + Vector3(0.0, -0.5, 0.0), 50.0)
-	if _t > _break_raise_t + 12.0:
-		_finish()
+	# 4. It comes down. The whole middle of the floor goes with it.
+	_look(c + to_p * 9.5 + side * 4.0 + Vector3(0.0, 4.6, 0.0), c + Vector3(0.0, 0.6, 0.0), 56.0)
+	if clip_t >= DemonScript.CLEAVE_HIT or since > _charge_time + 1.0:
+		if _once("strike"):
+			_axe_light.light_energy = 30.0
+			create_tween().tween_property(_axe_light, "light_energy", 0.0, 0.5)
+			add_shake(0.45)
+			_play("boom", 6.0, 0.8)
+			boss.call("hold_slam_burst")
+			_flags["strike_t"] = _t
+		elif _t - float(_flags["strike_t"]) > 0.16:
+			_finish() # -> the event drops the floor now, and the fall is watched from Space Nomad's own camera
+
+func _demon_k() -> float:
+	return float(boss.get("boss_scale")) if boss != null and is_instance_valid(boss) else 1.0
 
 ## The event calls this the moment the floor goes (the cutscene camera lets go so the fall is seen from behind).
 func on_collapse() -> void:
+	if _axe_light != null:
+		create_tween().tween_property(_axe_light, "light_energy", 0.0, 0.4)
 	on_floor_open()
 	for n in _court_cracks: # the cracked flagstones go down with the floor
 		if is_instance_valid(n):

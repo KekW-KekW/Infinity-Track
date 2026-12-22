@@ -107,7 +107,7 @@ const CROSSBOW_SPOTS := [
 @export_range(0, 4) var demon_boss_relic_drop_count: int = 1
 
 @export_group("Undead Asylum - Return Visit: Floor Collapse")
-## Seconds the floor rumbles (shake, dust, stone chips, cracking) after his greataxe bites into it, before it gives way.
+## Seconds he holds the greataxe overhead charging it while the floor rumbles (shake, dust, stone chips, cracks), before the blow that drops it.
 @export_range(0.3, 8.0, 0.1) var floor_rumble_duration: float = 2.6
 ## While the floor rumbles, Space Nomad can't step (or roll) back off the breaking section.
 @export var prevent_escape_during_rumble: bool = true

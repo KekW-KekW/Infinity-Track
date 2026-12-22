@@ -279,6 +279,9 @@ var shield_block_half_angle: float = 70.0
 var shield_scale: float = 0.8
 ## Asked at the dive's impact: true = Space Nomad is sheltered (in a cell) and the slam does nothing.
 var dive_safe_check: Callable
+## Enraged (from half health on): the ember in his hide never dies down and his eyes burn brighter.
+var enraged: bool = false
+var enraged_glow: float = 0.38
 var shield_hp: float = 0.0
 var _phase_pending: bool = false
 var _phase_fired: bool = false
@@ -943,7 +946,7 @@ func _update_roar(delta: float) -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	_update_waves(delta)
-	_glow = lerpf(_glow, _glow_to, clampf(6.0 * delta, 0.0, 1.0))
+	_glow = lerpf(_glow, maxf(_glow_to, enraged_glow if enraged and alive else 0.0), clampf(6.0 * delta, 0.0, 1.0))
 	for h in _hides:
 		h.set_instance_shader_parameter("glow", _glow)
 	for m in _axe_mats:
@@ -1597,6 +1600,80 @@ func hold_face(dir: Vector3, delta: float) -> void:
 
 func hold_clip_time() -> float:
 	return _clip_t()
+
+func hold_anim_speed(v: float) -> void:
+	if state == State.HELD:
+		_anim.speed_scale = v
+
+## Half health: he rears up and roars, wings thrown wide, the cracks in his hide blazing. Enraged from here on.
+func hold_enrage() -> void:
+	if state != State.HELD:
+		return
+	enraged = true
+	_play("roar", ROAR_FROM, 0.25)
+	_say("roar", 8.0)
+	_glow_to = 1.0
+	_spread_to = 1.0
+	_flap_amp = 0.2
+	if _fx != null:
+		_set_demon_tint(_fx.theme_light("crimson"))
+		_fx.body_aura_pulse(self, body_height * 0.55, 1.6, "crimson", 5)
+		_fx.windup_sfx(_local_to_world(Vector3(position.x, floor_y, position.z)), "bellow_inhale", 0.68, 0.0)
+
+## The roar breaks: a ring of grit and embers blown out from him.
+func hold_roar_burst() -> void:
+	shake.emit(0.8)
+	_say("roar", 8.0)
+	_dust(position, 140, 1.8 * _k(), 9.0)
+	_embers(position + Vector3(0.0, 1.6 * _k(), 0.0), 90)
+	_start_wave(position, false)
+
+## Wing-borne rush (HELD) to `to`, the way his lunge moves; true once he is there. Call every frame.
+func hold_dash(to: Vector3, delta: float, speed: float = 16.0) -> bool:
+	if state != State.HELD:
+		return true
+	var d := Vector3(to.x - position.x, 0.0, to.z - position.z)
+	if d.length() < 0.35:
+		position.y = floor_y
+		_flap_amp = 0.0
+		return true
+	_face(d, delta, 540.0)
+	_keep("run", 2.4)
+	_flap_amp = 0.55
+	_spread_to = 1.0
+	position += d.normalized() * minf(speed * delta, d.length())
+	position.y = floor_y + 0.4 * _k()
+	if _tick(delta, 10.0):
+		_dust(Vector3(position.x, floor_y, position.z), 14, 1.0 * _k(), 3.5)
+	return false
+
+## The greataxe goes up and takes fire for `duration` seconds (sparks streaming up the blade), before the floor-breaking blow.
+func hold_charge_axe(duration: float) -> void:
+	if state != State.HELD:
+		return
+	_play("jump_slam", 0.0, 0.2)
+	_glow_to = 1.0
+	_spread_to = 0.12
+	_flap_amp = 0.0
+	if _fx != null and _axe_tip != null:
+		_set_demon_tint(_fx.theme_light("demon"))
+		_fx.charge(_axe_tip, Vector3.ZERO, duration, "demon", 1.7)
+		_fx.limb_arc_sparks(_axe_tip, Vector3.ZERO, Vector3(0.0, 1.0, -0.25), duration, "demon", 2.2)
+		_fx.windup_sfx(_local_to_world(Vector3(position.x, floor_y, position.z)), "metallic_scrape", 0.72, 0.0)
+
+func axe_tip_position() -> Vector3:
+	return _axe_tip.global_position if _axe_tip != null else global_position + Vector3(0.0, body_height, 0.0)
+
+## The blow lands: stone and embers thrown up round the axe head.
+func hold_slam_burst() -> void:
+	_impact("slam")
+	_say("roar", 6.0)
+	shake.emit(1.0)
+	var at := position + _forward() * 2.4 * _k()
+	_dust(at, 200, 2.4 * _k(), 10.0)
+	_rocks(at, 60, 12.0)
+	_embers(at + Vector3(0.0, 0.5, 0.0), 120)
+	_start_wave(at, false)
 
 func release() -> void:
 	if state != State.HELD:
