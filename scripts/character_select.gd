@@ -58,7 +58,7 @@ void fragment() {
 
 @export var fade_duration: float = 0.35
 ## Class card size (height is 40% shorter than the old 400 so all cards sit side by side on screen).
-@export var card_size: Vector2 = Vector2(110, 134)
+@export var card_size: Vector2 = Vector2(110, 112)
 ## Profile panel never gets narrower than this; the class cards shrink (down to min_card_width) so everything fits the window.
 @export var profile_panel_min_width: float = 440.0
 @export var min_card_width: float = 80.0
@@ -66,7 +66,7 @@ void fragment() {
 @export var card_frame_inset: int = 5
 @export var card_gap: float = 8.0
 @export var back_button_position: Vector2 = Vector2(28, 24)
-@export var profile_panel_height: float = 480.0
+@export var profile_panel_height: float = 452.0
 ## Stat bars (HP / Over Charge): number of segments, and the value that fills the whole bar.
 @export var bar_segments: int = 12
 @export var hp_bar_max: float = 160.0
@@ -146,12 +146,12 @@ func _build_ui() -> void:
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 56)
 	margin.add_theme_constant_override("margin_right", 56)
-	margin.add_theme_constant_override("margin_top", 30)
-	margin.add_theme_constant_override("margin_bottom", 30)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_bottom", 18)
 	add_child(margin)
 
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 16)
+	root.add_theme_constant_override("separation", 8)
 	margin.add_child(root)
 
 	var title := Label.new()
@@ -195,7 +195,7 @@ func _build_ui() -> void:
 	var prof_panel := _build_profile_panel()
 	prof_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
 	var right_col := VBoxContainer.new() # right side: class card strip on top, profile card under it
-	right_col.add_theme_constant_override("separation", 12)
+	right_col.add_theme_constant_override("separation", 10)
 	right_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	roster.alignment = BoxContainer.ALIGNMENT_BEGIN
 	right_col.add_child(roster)
