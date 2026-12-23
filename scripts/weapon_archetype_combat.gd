@@ -58,6 +58,7 @@ const FOCUS_WEAPONS := ["bow", "pistol", "six_shooter", "machine_gun", "shotgun"
 @export var spec_thrown_min_rarity: int = 1
 @export var spec_stamina_floor: float = 0.25
 const CharacterRoster := preload("res://scripts/character_roster.gd")
+const RitualBlessing := preload("res://scripts/ritual_blessing.gd") # Ritual Room: specialty levels bought with blood
 const SPEC_SMALL := ["cleaver", "tonfa", "nunchaku", "claws"]
 const SPEC_BOW_THROWN := ["bow", "whip", "kusarigama", "harpoon", "boomerang", "throwing_knife", "shuriken", "kunai", "tomahawk", "javelin",
 	"pilum", "chakram", "bolas", "dart", "throwing_club"] # thrown non-grenades (no Caltrops)
@@ -100,6 +101,21 @@ static func class_spec_for(id: String, _rarity: int) -> Dictionary:
 	if not inside:
 		return {}
 	return sp
+
+## Every specialty family an archetype weapon belongs to (the Ritual Room's Blood Pact puts levels into these).
+static func spec_groups_of(id: String) -> Array:
+	var out: Array = []
+	if SPEC_SMALL.has(id):
+		out.append("small")
+	if SPEC_BOW_THROWN.has(id):
+		out.append("bow_thrown")
+	if SPEC_THROWN_ONLY.has(id):
+		out.append("thrown")
+	if category_of(id) == "heavy":
+		out.append("heavy")
+	if SPEC_GUNS.has(id):
+		out.append("guns")
+	return out
 
 ## Damage multiplier of the class specialization for an archetype weapon (1.0 = none).
 func class_damage_mult(id: String, rarity: int) -> float:
@@ -256,8 +272,9 @@ func _sync(eq: Dictionary) -> String:
 		_base_damage_mult = float(mgr.get("weapon_damage_multiplier"))
 	var rar := int(eq.get("rarity", 0))
 	var sp := class_spec_for(id, rar)
-	mgr.set("weapon_damage_multiplier", _base_damage_mult * class_damage_mult(id, rar) * run_damage_mult(id))
-	mgr.set("stamina_reduction", float(sp.get("stamina_reduction", 0.0)))
+	var pact_groups := spec_groups_of(id) # Ritual Room: levels bought with blood count for every class
+	mgr.set("weapon_damage_multiplier", _base_damage_mult * class_damage_mult(id, rar) * run_damage_mult(id) * RitualBlessing.specialty_damage_mult(pact_groups))
+	mgr.set("stamina_reduction", float(sp.get("stamina_reduction", 0.0)) + RitualBlessing.stamina_cut(pact_groups))
 	mgr.set("stamina_cost_floor", spec_stamina_floor)
 	return id if bool(mgr.call("has_weapon", id)) else ""
 

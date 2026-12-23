@@ -13,6 +13,7 @@ const ItemRarity := preload("res://scripts/item_rarity.gd")
 const StimPacks := preload("res://scripts/stim_packs.gd")
 const StimPackHud := preload("res://scripts/stim_pack_hud.gd")
 const CharacterRoster := preload("res://scripts/character_roster.gd")
+const RitualBlessing := preload("res://scripts/ritual_blessing.gd") # Ritual Room: the Blood Pact raises the class pools
 const DEATH_SONG_PATH := "res://Music/Hotel You Died.mp3"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 
@@ -171,12 +172,12 @@ var _copy_btn: Button
 func _ready() -> void:
 	layer = 20
 	var _cls := CharacterRoster.get_selected_character() # Dec 21: the class's own HP / Over Charge replace the scene defaults
-	PlayerHealth.max_health = float(_cls.get("hp", max_health))
+	PlayerHealth.max_health = float(_cls.get("hp", max_health)) * RitualBlessing.stat_multiplier()
 	PlayerHealth.low_health_threshold = low_health_threshold
-	PlayerOvercharge.overcharge_max = float(_cls.get("overcharge", overcharge_max))
+	PlayerOvercharge.overcharge_max = float(_cls.get("overcharge", overcharge_max)) * RitualBlessing.stat_multiplier()
 	PlayerOvercharge.sprint_speed_multiplier = sprint_speed_multiplier
 	PlayerOvercharge.sprint_drain_rate = sprint_drain_rate
-	PlayerOvercharge.blade_attack_stamina_cost = blade_attack_stamina_cost
+	PlayerOvercharge.blade_attack_stamina_cost = RitualBlessing.blade_cost(blade_attack_stamina_cost)
 	PlayerOvercharge.swim_drain_rate = swim_drain_rate
 	PlayerOvercharge.overcharge_regen_rate = overcharge_regen_rate
 	PlayerOvercharge.overcharge_regen_delay = overcharge_regen_delay
@@ -656,7 +657,7 @@ func _physics_process(delta: float) -> void:
 	if au != _last_action_until:
 		_last_action_until = au
 		if anim != null and (anim.current_animation.begins_with("sword") or anim.current_animation in ["punch_jab", "kick"]):
-			PlayerOvercharge.drain(blade_attack_stamina_cost)
+			PlayerOvercharge.drain(RitualBlessing.blade_cost(blade_attack_stamina_cost))
 	if get_parent() != null and get_parent().get_node_or_null("OceanSwim") != null:
 		return # swimming: ocean_swim.gd owns speed + animation pacing
 	var enabled := bool(_player.get("controls_enabled")) and not bool(_player.get("inventory_open"))

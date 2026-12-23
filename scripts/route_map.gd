@@ -12,6 +12,7 @@ extends Control
 ## at the Boss. The map always contains at least one of every icon.
 
 const SCENE := "res://scenes/route_map.tscn"
+const RitualBlessing := preload("res://scripts/ritual_blessing.gd") # Ritual Room (ritual_car_1)
 const SHOP_SCENE := "res://scenes/shop_car_1.tscn"
 const ARMORY_SCENE := "res://scenes/armory_car_1.tscn"
 const MAGIC_SCENE := "res://scenes/magic_shop_car_1.tscn"
@@ -663,6 +664,25 @@ func _roll_mystery() -> int:
 		return Kind.SHOP
 	return Kind.TREASURE
 
+## Ritual Room (ritual_car_1): only after the Wildgrass Car has been entered this run, once per visit, never twice in
+## a row, and (ritual_room_needs_creature) only while the player still owns a creature to lay on the altar.
+@export var ritual_room_enabled: bool = true
+@export var ritual_room_needs_creature: bool = true
+func _ritual_room_due() -> bool:
+	if not ritual_room_enabled or not ResourceLoader.exists(RitualBlessing.RITUAL_SCENE) or last_scene == RitualBlessing.RITUAL_SCENE:
+		return false
+	if RitualBlessing.rooms_served >= RitualBlessing.wildgrass_visits:
+		return false
+	if not ritual_room_needs_creature:
+		return true
+	var relics := get_node_or_null("/root/Relics")
+	var owned: Variant = relics.get("owned") if relics != null else null
+	if owned is Array:
+		for id in owned:
+			if str(id).begins_with("creature_"):
+				return true
+	return false
+
 func _scene_for(kind: int) -> String:
 	match kind:
 		Kind.SHOP:
@@ -674,6 +694,10 @@ func _scene_for(kind: int) -> String:
 		Kind.ELITE:
 			return _pick_from(_group_pool(_route_list("elite", elite_scenes)))
 		Kind.MYSTERY:
+			if _ritual_room_due(): # the first Mystery node after a Wildgrass Car visit is the Ritual Room
+				RitualBlessing.rooms_served += 1
+				last_scene = RitualBlessing.RITUAL_SCENE
+				return RitualBlessing.RITUAL_SCENE
 			return _pick_from(_group_pool(_route_list("mystery", mystery_scenes)))
 	return _pick_from(_enemy_pool())
 

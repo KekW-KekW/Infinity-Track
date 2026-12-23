@@ -8,6 +8,7 @@ extends RefCounted
 
 const CheatState := preload("res://scripts/cheats.gd")
 const Ascension := preload("res://scripts/ascension.gd")
+const RitualBlessing := preload("res://scripts/ritual_blessing.gd") # Ritual Room: the Blood Pact's share of damage and Over Charge regen
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
 
 const NAMES: Array[String] = ["Common", "Uncommon", "Rare", "Epic", "Legendary"]
@@ -308,12 +309,13 @@ static func describe_stat(key: String, value: float) -> String:
 
 ## Summed equipped stat (armor + equipped weapon), 0 if none.
 static func total(key: String) -> float:
+	var pact := RitualBlessing.stat_bonus(key) # Ritual Room: 0 unless a creature was sacrificed this run
 	if not Engine.has_meta(INVENTORY_META_KEY):
-		return 0.0
+		return pact
 	var st: Variant = Engine.get_meta(INVENTORY_META_KEY)
 	if not (st is Dictionary):
-		return 0.0
+		return pact
 	var stats: Variant = (st as Dictionary).get("armor_stats", {})
 	if not (stats is Dictionary):
-		return 0.0
-	return float((stats as Dictionary).get(key, 0.0))
+		return pact
+	return float((stats as Dictionary).get(key, 0.0)) + pact

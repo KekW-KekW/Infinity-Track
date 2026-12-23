@@ -18,6 +18,7 @@ extends Node
 const StaffModels := preload("res://scripts/staff_models.gd")
 const CrosshairScript := preload("res://scripts/weapon_crosshair.gd")
 const CharacterRoster := preload("res://scripts/character_roster.gd")
+const RitualBlessing := preload("res://scripts/ritual_blessing.gd") # Ritual Room: the Blood Pact's share of spell damage
 const INVENTORY_META_KEY := "infinity_train_inventory_state"
 const ORBS_META_KEY := "infinity_train_spell_orbs"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
@@ -619,7 +620,7 @@ func _staff_rarity_mult() -> float:
 func _staff_power_mult() -> float:
 	var n := _usable_orbs().size()
 	var power := float(orb_count_power[clampi(n, 1, orb_count_power.size()) - 1]) if not orb_count_power.is_empty() else 1.0
-	return power * _staff_rarity_mult() * _class_spec_mult() * _post_boss_mult()
+	return power * _staff_rarity_mult() * _class_spec_mult() * _post_boss_mult() * RitualBlessing.spell_mult()
 
 ## Dec 21: Wizard class specialization multiplier (Rare+ staves). Spells cost no Over Charge, so only the damage part applies.
 func _class_spec_mult() -> float:

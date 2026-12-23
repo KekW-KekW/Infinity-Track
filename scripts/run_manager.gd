@@ -10,6 +10,7 @@ extends Node
 ## Run state (HP, OVER CHARGE, chips, inventory, notes) lives outside scenes, so it carries over untouched.
 
 const CheatState := preload("res://scripts/cheats.gd")
+const RitualBlessing := preload("res://scripts/ritual_blessing.gd") # Ritual Room (ritual_car_1)
 const PlayerHealth := preload("res://scripts/player_health.gd")
 const CharacterRoster := preload("res://scripts/character_roster.gd")
 const ItemRarity := preload("res://scripts/item_rarity.gd")
@@ -44,6 +45,7 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 	"res://scenes/fishing_car_1.tscn",
 	"res://scenes/kaiju_car_1.tscn",
 	"res://scenes/wildgrass_car_1.tscn",
+	"res://scenes/ritual_car_1.tscn",
 	"res://scenes/woods_car_1.tscn",
 	"res://scenes/you_boss_car_1.tscn",
 	"res://scenes/hivemind_car_1.tscn",
@@ -270,6 +272,7 @@ func _process_scene_change() -> void:
 		else:
 			add_age(years_per_car)
 			cars_entered += 1
+			RitualBlessing.note_car_entered(path) # a Wildgrass Car visit opens the Ritual Room (route_map.gd)
 		if not teleported:
 			_play_door_cutscene(_pos == 0) # first car of the run = just left the tutorial
 
@@ -504,6 +507,7 @@ func generate_sequence(offset: int = 0) -> Array[String]:
 		normal.erase(b)
 	if asylum_return_boss_scene != "":
 		normal.erase(asylum_return_boss_scene) # the Asylum return visit is a boss only (see _generate_cycles)
+	normal.erase(RitualBlessing.RITUAL_SCENE) # the Ritual Room only comes up through the route map, after the Wildgrass Car
 	var shop_scene := ""
 	var shop_interval := 0
 	var sm := get_node_or_null("/root/ShopManager")
@@ -766,6 +770,7 @@ func _apply_class_start() -> void:
 	PlayerOvercharge.blade_attack_stamina_cost = maxf(_base_blade_cost - cut, 0.25)
 
 func _reset_progression() -> void:
+	RitualBlessing.reset() # Ritual Room: the Blood Pact lasts one run
 	boss_cars_cleared = 0
 	bosses_defeated = 0
 	for k in spec_stacks.keys():
