@@ -90,6 +90,11 @@ func _ready() -> void:
 	angler.name = "TechnoAnglerTotems"
 	angler.set_script(load("res://scripts/relics_poc/techno_angler_totems.gd"))
 	add_child(angler)
+	# the Wildgrass Car's creature totems (summoned once per car) run on their own node
+	var creatures := Node.new()
+	creatures.name = "WildgrassCreatureTotems"
+	creatures.set_script(load("res://scripts/relics_poc/wildgrass_creature_totems.gd"))
+	add_child(creatures)
 
 func _exit_tree() -> void:
 	PlayerHealth.damage_filter = Callable()
