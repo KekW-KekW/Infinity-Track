@@ -158,7 +158,7 @@ const PirateCinematics := preload("res://scripts/pirate_boss_cinematics.gd")
 @export var wave_barrier_push_time: float = 0.55
 ## Wave wall / surge opacity (1 = solid) and murkiness (0 = clear teal, 1 = dark grey-green).
 @export_range(0.3, 1.0, 0.01) var wave_opacity: float = 0.97
-@export_range(0.0, 1.0, 0.01) var wave_murk: float = 0.45
+@export_range(0.0, 1.0, 0.01) var wave_murk: float = 0.8
 @export_group("Tide Phase")
 ## Phase 2 at pirate_rage_hp_threshold: broadside cutscene, shells leave burning ground, then sea surges cross the clearing.
 @export var tide_phase_enabled: bool = true

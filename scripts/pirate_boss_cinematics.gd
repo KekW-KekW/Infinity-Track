@@ -39,7 +39,7 @@ var wave_barrier_offset: float = 1.5
 var wave_barrier_height: float = 6.5
 ## How solid the wave wall / surges look (1 = fully opaque, was 0.74 base) and how much they are clouded with murky green-grey.
 var wave_opacity: float = 0.97
-var wave_murk: float = 0.45
+var wave_murk: float = 0.8
 var wave_barrier_push_time: float = 0.55
 var tide_phase_enabled: bool = true
 var tide_cutscene_duration: float = 5.6
@@ -440,7 +440,7 @@ render_mode blend_mix, cull_disabled, depth_draw_opaque, specular_schlick_ggx;
 uniform float rise = 1.0;
 uniform float straight = 0.0;
 uniform float opacity = 0.97;
-uniform float murk = 0.45;
+uniform float murk = 0.8;
 uniform sampler2D foam_tex : source_color, repeat_enable;
 varying float crest;
 varying float along;
@@ -463,9 +463,9 @@ void fragment() {
 	vec3 deep = vec3(0.02, 0.3, 0.4);
 	vec3 teal = vec3(0.12, 0.72, 0.74);
 	vec3 water = mix(deep, teal, smoothstep(0.1, 0.9, crest));
-	water = mix(water, vec3(0.07, 0.22, 0.2), murk);
+	water = mix(water, vec3(0.015, 0.06, 0.07), murk);
 	ALBEDO = mix(water, vec3(0.92, 1.0, 1.0), foam);
-	EMISSION = vec3(0.03, 0.4, 0.45) * (0.25 + crest) * (1.0 - foam) * 0.6;
+	EMISSION = vec3(0.03, 0.4, 0.45) * (0.25 + crest) * (1.0 - foam) * 0.6 * (1.0 - murk * 0.7);
 	ROUGHNESS = mix(0.08, 0.6, foam);
 	SPECULAR = 0.7;
 	ALPHA = clamp((opacity + foam * (1.0 - opacity)) * smoothstep(0.0, 0.08, rise), 0.0, 1.0);
