@@ -1,7 +1,8 @@
 extends "res://scripts/car_base.gd"
 ## Wildgrass Car (wildgrass_car_1): an overgrown train hangar where five wild creatures bar the path, one per element,
 ## drawn each visit from the ten kinds in wildgrass_creature.gd.
-## On entry Space Nomad is handed the Master Star, a single-use capture item. Walking up to a creature starts a
+## On entry Space Nomad is handed the Master Star, a single-use capture item: a small black hole carried in the free
+## hand (the model is master_star_model.gd). Walking up to a creature starts a
 ## turn-based battle (wildgrass_battle.gd). Wear one down below the gold mark and the Master Star can hold it: the catch
 ## becomes a totem (boss rack sets "wildgrass" and "wildgrass_2" in relic_defs.gd), every creature still loose leaves the meadow and the
 ## EXIT opens. Knock all five out without a catch and the EXIT opens too, so the car can never lock a run.
@@ -50,6 +51,21 @@ const STAR_ICON := "res://assets/wildgrass_car/master_star_icon.png"
 @export var failed_capture_keeps_star: bool = true
 ## Where the Master Star plate sits, from the bottom-left corner of the screen.
 @export var master_star_hud_offset: Vector2 = Vector2(30.0, -112.0)
+## The Master Star is a small black hole that sits in Space Nomad's left hand (the right holds the Laser Light Blade).
+## Radius of its glowing disk while it is in the hand, in metres (its black core is about a third of that).
+@export var hand_star_size: float = 0.13
+## Where it sits: this far past the knuckles, on the line from the wrist through the hand (so it hangs just under the
+## closed fist while the arm is down, and rides on the end of the fist when the arm swings), plus this far straight up.
+@export var hand_star_reach: float = 0.075
+@export var hand_star_lift: float = 0.0
+## Turns per second of the black hole in the hand.
+@export var hand_star_turn_speed: float = 0.25
+## Brightness of the glow the black hole in the hand throws on Space Nomad (0 = none).
+@export var hand_star_light: float = 0.8
+## How hard the black hole bends the scene behind it (0 = off), how fast its disk swirls, and how bright it burns.
+@export_range(0.0, 3.0, 0.05) var black_hole_bend: float = 1.0
+@export var black_hole_swirl_speed: float = 0.5
+@export var black_hole_glow: float = 1.0
 @export_group("Turn Battle")
 @export var strike_damage_multiplier: float = 1.0
 ## OVER CHARGE: the whole bar for one slash of this many times the damage, then overcharge_recharge_turns turns to rebuild.
@@ -98,6 +114,11 @@ var _granting: bool = false
 var _star_plate: PanelContainer
 var _star_state: Label
 var _star_icon: TextureRect
+var _hand_star: Node3D
+var _hand_skel: Skeleton3D
+var _hand_bone: int = -1
+var _hand_tip: int = -1
+var _hand_retry_at: float = 0.0
 var _hop_at: float = 3.0
 
 func _init_theme() -> void:
@@ -173,6 +194,9 @@ func _post_build() -> void:
 		battle.set(v, get(v))
 	add_child(battle)
 	battle.connect("finished", _on_battle_finished)
+	Star.bend_strength = black_hole_bend
+	Star.disk_spin = black_hole_swirl_speed
+	Star.disk_energy = black_hole_glow
 	_build_star_plate()
 
 ## The kinds that step out this visit, in path order.
@@ -217,7 +241,69 @@ func star_ready() -> bool:
 func spend_star() -> void:
 	star_held = false
 	star_spent = true
+	show_hand_star(false)
 	_refresh_star_plate()
+
+## Where the Master Star sits in the world: in Space Nomad's left hand.
+func hand_star_position() -> Vector3:
+	if not is_instance_valid(player):
+		return global_position
+	if not is_instance_valid(_hand_skel) and _t >= _hand_retry_at:
+		_find_hand()
+	if is_instance_valid(_hand_skel) and _hand_bone >= 0:
+		var wrist := (_hand_skel.global_transform * _hand_skel.get_bone_global_pose(_hand_bone)).origin
+		if _hand_tip < 0:
+			return wrist + Vector3(0.0, hand_star_lift, 0.0)
+		var knuckle := (_hand_skel.global_transform * _hand_skel.get_bone_global_pose(_hand_tip)).origin
+		return knuckle + (knuckle - wrist).normalized() * hand_star_reach + Vector3(0.0, hand_star_lift, 0.0)
+	# a body without a hand bone: beside the left hip
+	var f: Vector3 = player.call("get_facing_direction")
+	return player.global_position + Vector3(0.0, 0.95, 0.0) - f.cross(Vector3.UP) * 0.4 + f * 0.12
+
+## Looks up the left hand of Space Nomad's skeleton, and its middle finger (which shows where the hand points).
+func _find_hand() -> void:
+	_hand_retry_at = _t + 1.0
+	_hand_skel = null
+	_hand_bone = -1
+	_hand_tip = -1
+	var visual := player.get_node_or_null("Visual")
+	if visual == null:
+		return
+	var skel := visual.find_child("Skeleton3D", true, false) as Skeleton3D
+	if skel == null:
+		return
+	for i in skel.get_bone_count():
+		var low := skel.get_bone_name(i).to_lower()
+		if low.ends_with("lefthand") or low.ends_with("hand_l") or low.ends_with("hand.l") or low.ends_with("l_hand"):
+			_hand_bone = i
+			break
+	if _hand_bone < 0:
+		return
+	_hand_skel = skel
+	for c in skel.get_bone_children(_hand_bone):
+		if _hand_tip < 0 or "middle" in skel.get_bone_name(c).to_lower():
+			_hand_tip = c
+
+## Puts the Master Star in Space Nomad's hand, or takes it away (the battle hides it while the star is in the air).
+## It only shows while the star is held and unspent. `at_once` skips the short swell as it appears.
+func show_hand_star(on: bool, at_once: bool = false) -> void:
+	if not on or not star_ready():
+		if is_instance_valid(_hand_star):
+			_hand_star.queue_free()
+		_hand_star = null
+		return
+	if is_instance_valid(_hand_star):
+		return
+	_hand_star = Star.build(hand_star_size, hand_star_light > 0.0)
+	_hand_star.name = "MasterStarInHand"
+	add_child(_hand_star)
+	var glow := _hand_star.get_node_or_null("Glow") as OmniLight3D
+	if glow != null:
+		glow.light_energy = hand_star_light
+	_hand_star.global_position = hand_star_position()
+	if not at_once:
+		_hand_star.scale = Vector3.ONE * 0.05
+		create_tween().tween_property(_hand_star, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 ## True when that creature's totem already travels with Space Nomad (caught on an earlier visit this run).
 func owns_creature(kind: String) -> bool:
@@ -268,7 +354,7 @@ func _refresh_star_plate() -> void:
 	_star_state.text = "SPENT" if star_spent else "ONE CATCH"
 	_star_plate.modulate = Color(0.6, 0.6, 0.62, 0.8) if star_spent else Color(1, 1, 1, 1)
 
-## The star comes down through the skylight, turns in front of Space Nomad and settles into the suit.
+## The star comes down through the skylight, turns in front of Space Nomad and settles into the free hand.
 func _grant_star() -> void:
 	_granting = true
 	var star := Star.build(0.3)
@@ -276,7 +362,7 @@ func _grant_star() -> void:
 	var from := player.global_position + Vector3(0.0, 9.0, -3.0)
 	star.global_position = from
 	var spin := create_tween().set_loops()
-	spin.tween_property(star, "rotation:y", TAU, 0.9).from(0.0)
+	spin.tween_property(star, "rotation:y", TAU, 1.6).from(0.0)
 	var fall := create_tween()
 	fall.tween_method(func(u: float) -> void:
 		if is_instance_valid(star) and is_instance_valid(player):
@@ -288,14 +374,15 @@ func _grant_star() -> void:
 	fall.tween_interval(0.7)
 	fall.tween_method(func(u: float) -> void:
 		if is_instance_valid(star) and is_instance_valid(player):
-			star.global_position = star.global_position.lerp(player.global_position + Vector3(0, 1.2, 0), u)
-			star.scale = Vector3.ONE * (1.0 - 0.85 * u), 0.0, 1.0, 0.4)
+			star.global_position = star.global_position.lerp(hand_star_position(), u)
+			star.scale = Vector3.ONE * lerpf(1.0, hand_star_size / 0.3, u), 0.0, 1.0, 0.45)
 	fall.tween_callback(func() -> void:
 		spin.kill()
 		if is_instance_valid(star):
 			star.queue_free()
 		star_held = true
 		_granting = false
+		show_hand_star(true, true)
 		_refresh_star_plate()
 		var toast := get_node_or_null("/root/ItemPickupPopup")
 		if toast != null and toast.has_method("show_item"):
@@ -305,6 +392,9 @@ func _grant_star() -> void:
 
 func _process_car(delta: float) -> void:
 	_t += delta
+	if is_instance_valid(_hand_star): # the black hole rides in the hand
+		_hand_star.global_position = hand_star_position()
+		_hand_star.rotation.y = wrapf(_hand_star.rotation.y + delta * TAU * hand_star_turn_speed, 0.0, TAU)
 	var push: Array = [[player.global_position, grass_push_radius]]
 	for e in creatures:
 		var n := e["node"] as Node3D
@@ -345,6 +435,8 @@ func _process_car(delta: float) -> void:
 
 func _on_battle_finished(result: String, e: Dictionary) -> void:
 	var n := e["node"] as Node3D
+	if result != "caught":
+		show_hand_star(true) # still unspent: back in the hand, however the battle ended
 	match result:
 		"ko":
 			e["state"] = "down"

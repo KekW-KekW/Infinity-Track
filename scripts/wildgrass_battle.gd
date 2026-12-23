@@ -463,16 +463,23 @@ func _throw_star() -> void:
 	await _say("You raise the MASTER STAR.", 0.25)
 	var star := Star.build(0.46)
 	car.add_child(star)
-	var hand := player.global_position + Vector3(0, 1.9, 0) + _dir * 0.3
+	# it leaves Space Nomad's hand as the small black hole it is there, and swells on the way
+	var in_hand := car.has_method("hand_star_position")
+	var hand: Vector3 = car.call("hand_star_position") if in_hand else player.global_position + Vector3(0, 1.9, 0) + _dir * 0.3
+	var small := clampf(float(car.get("hand_star_size")) / 0.46, 0.05, 1.0) if in_hand else 1.0
+	if in_hand:
+		car.call("show_hand_star", false)
+	star.scale = Vector3.ONE * small
 	var over: Vector3 = (foe.call("center") as Vector3) + Vector3(0, float(foe.call("height")) * 0.5 + 0.9, 0)
 	star.global_position = hand
 	var spin := create_tween().set_loops()
-	spin.tween_property(star, "rotation:y", TAU, 0.7).from(0.0)
+	spin.tween_property(star, "rotation:y", TAU, 1.6).from(0.0)
 	_play("throw")
 	var fly := create_tween()
 	fly.tween_method(func(u: float) -> void:
 		if is_instance_valid(star):
-			star.global_position = hand.lerp(over, u) + Vector3(0, sin(u * PI) * 1.6, 0), 0.0, 1.0, 0.55)
+			star.global_position = hand.lerp(over, u) + Vector3(0, sin(u * PI) * 1.6, 0)
+			star.scale = Vector3.ONE * lerpf(small, 1.0, u), 0.0, 1.0, 0.55)
 	_look_goal = over - Vector3(0, 0.4, 0)
 	# the camera closes in on the star for the catch
 	var wide := _cam_goal
@@ -488,8 +495,12 @@ func _throw_star() -> void:
 	foe.call("set_flash", 0.9, Star.GOLD)
 	var rig := foe.get("rig") as Node3D
 	var up := over.y - foe.global_position.y
+	# the black hole draws it out long and thin on the way in
 	var pull := create_tween().set_parallel(true)
-	pull.tween_property(rig, "scale", Vector3(0.04, 0.04, 0.04), 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	pull.tween_property(rig, "scale:x", 0.03, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	pull.tween_property(rig, "scale:z", 0.03, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	pull.tween_property(rig, "scale:y", 1.5, 0.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	pull.tween_property(rig, "scale:y", 0.03, 0.2).set_delay(0.3).set_ease(Tween.EASE_IN)
 	pull.tween_property(rig, "position:y", up / maxf(foe.scale.y, 0.01), 0.5).set_ease(Tween.EASE_IN)
 	_play("draw")
 	await pull.finished
@@ -500,7 +511,7 @@ func _throw_star() -> void:
 	var drop := create_tween()
 	drop.tween_property(star, "global_position", rest, 0.3).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 	await drop.finished
-	# the five points light one by one: all five and it holds
+	# five lights catch in its orbit one by one: all five and it holds
 	var lit := 5 if ok else randi_range(1, 4)
 	var tips := Star.tips(0.46)
 	var lights: Array = []
@@ -550,11 +561,19 @@ func _throw_star() -> void:
 	foe.call("appear", 0.4)
 	_play("cry", _cry_pitch())
 	var keep := failed_capture_keeps_star
+	var to_hand := keep and in_hand
 	var back := create_tween()
 	back.tween_method(func(u: float) -> void:
 		if is_instance_valid(star) and is_instance_valid(player):
-			star.global_position = rest.lerp(player.global_position + Vector3(0, 1.5, 0), u) + Vector3(0, sin(u * PI) * 1.4, 0)
-			star.scale = Vector3.ONE * (1.0 - 0.7 * u), 0.0, 1.0, 0.5)
+			var home: Vector3 = car.call("hand_star_position") if to_hand else player.global_position + Vector3(0, 1.5, 0)
+			star.global_position = rest.lerp(home, u) + Vector3(0, sin(u * PI) * 1.4, 0)
+			star.scale = Vector3.ONE * lerpf(1.0, small if to_hand else 0.3, u), 0.0, 1.0, 0.5)
+	if to_hand: # it settles back into the hand
+		back.tween_callback(func() -> void:
+			if is_instance_valid(star):
+				star.queue_free()
+			if is_instance_valid(car):
+				car.call("show_hand_star", true, true))
 	_look_goal = _default_look()
 	if keep:
 		await _say("%s breaks out! The star spins back to your hand." % _foe_name(), 0.5)
