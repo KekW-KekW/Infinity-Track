@@ -153,7 +153,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"look": {
 			"kit": "parkour",
 			"plate": Color(0.1, 0.105, 0.115), "suit": Color(0.035, 0.037, 0.042), "plate_metal": 0.25, "plate_rough": 0.62,
-			"led_a": Color(0.2, 0.95, 1.0), "led_b": Color(1.0, 0.2, 0.75), "led_strength": 2.0,
+			"led_a": Color(0.2, 0.95, 1.0), "led_b": Color(1.0, 0.2, 0.75), "led_strength": 1.0,
 			"visor": Color(0.2, 0.95, 1.0), "cloth": Color(0.46, 0.36, 0.2), "mask": Color(0.33, 0.34, 0.37), "hair": Color(0.045, 0.04, 0.045),
 		},
 		"starting_weapon": {

@@ -789,13 +789,13 @@ static func _kit_parkour(ctx: Dictionary) -> void:
 	hm.metallic = 0.15
 	_put(ctx, "head", _patch(HEAD + Vector3(0.0, 0.004, -0.004), r * 1.045, 0.0, TAU, 0.0, 1.0, 30, 8), hm)
 	_put(ctx, "head", _patch(HEAD + Vector3(0.0, 0.0, -0.012), r * 1.04, 1.1, TAU - 1.1, 0.9, 1.9, 24, 8), hm)
-	for i in 15:
-		var th := TAU * float(i) / 15.0 + 0.2
+	for i in 34:
+		var th := TAU * float(i) / 34.0 + 0.2
 		var ph := 0.3 + 0.5 * fposmod(float(i) * 0.618, 1.0)
 		var root := _e(HEAD, r * 1.03, th, ph)
 		var dir := ((root - HEAD).normalized() + Vector3(sin(float(i) * 2.3) * 0.5, 0.45, cos(float(i) * 1.7) * 0.4 - 0.15)).normalized()
-		var len := 0.034 + 0.026 * fposmod(float(i) * 0.37, 1.0)
-		_rod(ctx, "head", root - dir * 0.008, root + dir * len, 0.0105, hm, 0.0012, 6)
+		var ln := 0.026 + 0.022 * fposmod(float(i) * 0.37, 1.0)
+		_rod(ctx, "head", root - dir * 0.008, root + dir * ln, 0.0062, hm, 0.0008, 5)
 	for s: float in [-1.0, 1.0]: # fringe falling over the brow and side locks past the mask edge
 		_rod(ctx, "head", _e(HEAD, r * 1.04, s * 0.55, 0.78), _e(HEAD, r * 1.05, s * 0.86, 1.0) + Vector3(0.0, -0.01, 0.012), 0.012, hm, 0.002, 6)
 		_rod(ctx, "head", _e(HEAD, r * 1.04, s * 1.25, 1.15), _e(HEAD, r * 1.05, s * 1.3, 1.9) + Vector3(0.0, 0.0, 0.0), 0.011, hm, 0.002, 6)
@@ -804,7 +804,6 @@ static func _kit_parkour(ctx: Dictionary) -> void:
 	_put(ctx, "head", _patch(HEAD, r * 1.05, -1.1, 1.1, 0.86, 1.1, 26, 4), _metal(mask_col.lightened(0.08), 0.35, 0.6)) # heavy brow ridge
 	_put(ctx, "head", _patch(HEAD, r * 1.045, -0.2, 0.2, 1.1, 2.0, 8, 10), mask) # raised nose bridge
 	for s: float in [-1.0, 1.0]:
-		_put(ctx, "head", _patch(HEAD, r * 1.05, s * 0.45, s * 1.05, 1.62, 2.1, 12, 8), mask_dark) # cheek vents
 		for k in 3: # vent slits
 			var v := _e(HEAD, r * 1.075, s * (0.62 + 0.14 * float(k)), 1.86)
 			_put(ctx, "head", _block(Vector3(0.004, 0.028, 0.004), 0.5), mag_g, Transform3D(Basis(Vector3.UP, s * (0.62 + 0.14 * float(k))), v))
@@ -881,32 +880,31 @@ static func _kit_parkour(ctx: Dictionary) -> void:
 		_ball(ctx, leg, pc + Vector3(s * 0.025, 0.0, 0.036), 0.007, steel)
 		_line(ctx, leg, [Vector3(s * 0.1, 0.46, 0.065), Vector3(s * 0.112, 0.36, 0.07), Vector3(s * 0.1, 0.27, 0.06)], 0.003, cyan_g)
 		_line(ctx, leg, [Vector3(s * 0.15, 0.4, 0.03), Vector3(s * 0.15, 0.3, 0.035)], 0.005, strap) # leg strap
-		_ring(ctx, leg, Vector3(s * 0.09, 0.3, 0.02), Vector3(0.0, 1.0, 0.0), 0.062, 0.005, strap)
 	# Fingerless gloves (wrist cuff, knuckle plate, cyan strip) and high-top sneakers (strapped collar, cyan/magenta soles).
 	for s: float in [-1.0, 1.0]:
 		var hand_bone := "lefthand" if s > 0.0 else "righthand"
 		var hp := _bone_rest(ctx, hand_bone, Vector3(s * 0.52, 0.765, 0.0))
 		var out := Vector3(s, 0.0, 0.0)
-		_rod(ctx, hand_bone, hp - out * 0.045, hp + out * 0.02, 0.036, tech, 0.034, 14) # wrist cuff
-		_ring(ctx, hand_bone, hp - out * 0.04, out, 0.037, 0.004, mag_g)
-		_rod(ctx, hand_bone, hp + out * 0.02, hp + out * 0.085, 0.032, tech, 0.028, 14) # glove back, fingers left bare
-		_put(ctx, hand_bone, _block(Vector3(0.05, 0.012, 0.046), 0.5), steel, Transform3D(Basis.IDENTITY, hp + out * 0.06 + Vector3(0.0, 0.026, 0.0)))
+		_rod(ctx, hand_bone, hp - out * 0.03, hp + out * 0.012, 0.034, tech, 0.033, 14) # wrist cuff
+		_ring(ctx, hand_bone, hp - out * 0.03, out, 0.0345, 0.003, mag_g)
+		_put(ctx, hand_bone, _block(Vector3(0.075, 0.016, 0.07), 0.6), tech, Transform3D(Basis.IDENTITY, hp + out * 0.05 + Vector3(0.0, 0.022, 0.0))) # glove back, fingers left bare
+		_put(ctx, hand_bone, _block(Vector3(0.05, 0.012, 0.046), 0.5), steel, Transform3D(Basis.IDENTITY, hp + out * 0.06 + Vector3(0.0, 0.034, 0.0)))
 		_line(ctx, hand_bone, [hp + out * 0.03 + Vector3(0.0, 0.03, 0.0), hp + out * 0.085 + Vector3(0.0, 0.03, 0.0)], 0.0025, cyan_g)
 		var foot_bone := "leftfoot" if s > 0.0 else "rightfoot"
 		var fp := _bone_rest(ctx, foot_bone, Vector3(s * 0.09, 0.07, 0.0))
-		var sole := Color(0.05, 0.05, 0.055)
+		var rubber := StandardMaterial3D.new()
+		rubber.albedo_color = Color(0.06, 0.06, 0.065)
+		rubber.roughness = 0.9
 		var shoe := _metal(jacket.darkened(0.2), 0.7, 0.4, 0.0, 0.15)
-		_put(ctx, foot_bone, _block(Vector3(0.104, 0.034, 0.27), 0.5), _glow(sole.lightened(0.05), 0.0), Transform3D(Basis.IDENTITY, Vector3(fp.x, 0.018, fp.z + 0.05)))
-		_put(ctx, foot_bone, _block(Vector3(0.108, 0.006, 0.274), 0.5), cyan_g, Transform3D(Basis.IDENTITY, Vector3(fp.x, 0.026, fp.z + 0.05))) # cyan midsole stripe
+		_put(ctx, foot_bone, _block(Vector3(0.104, 0.034, 0.25), 0.5), rubber, Transform3D(Basis.IDENTITY, Vector3(fp.x, 0.018, fp.z + 0.035)))
+		_put(ctx, foot_bone, _block(Vector3(0.108, 0.006, 0.254), 0.5), cyan_g, Transform3D(Basis.IDENTITY, Vector3(fp.x, 0.026, fp.z + 0.035))) # cyan midsole stripe
 		_put(ctx, foot_bone, _block(Vector3(0.108, 0.01, 0.07), 0.5), mag_g, Transform3D(Basis.IDENTITY, Vector3(fp.x, 0.008, fp.z - 0.05))) # magenta heel
-		_put(ctx, foot_bone, _block(Vector3(0.098, 0.05, 0.22), 0.6), shoe, Transform3D(Basis.IDENTITY, Vector3(fp.x, 0.062, fp.z + 0.062)))
+		_put(ctx, foot_bone, _block(Vector3(0.098, 0.05, 0.22), 0.6), shoe, Transform3D(Basis.IDENTITY, Vector3(fp.x, 0.058, fp.z + 0.03)))
 		_rod(ctx, foot_bone, Vector3(fp.x, 0.07, fp.z - 0.002), Vector3(fp.x, 0.165, fp.z - 0.004), 0.05, shoe, 0.047, 16) # high-top collar
-		_ring(ctx, foot_bone, Vector3(fp.x, 0.165, fp.z - 0.004), Vector3.UP, 0.049, 0.007, tech)
+		_ring(ctx, foot_bone, Vector3(fp.x, 0.165, fp.z - 0.004), Vector3.UP, 0.05, 0.005, tech)
 		for k in 2: # velcro straps
 			var yy := 0.1 + 0.04 * float(k)
-			_ring(ctx, foot_bone, Vector3(fp.x, yy, fp.z + 0.004 - 0.02 * float(k)), Vector3.UP, 0.052, 0.0045, strap)
 			_put(ctx, foot_bone, _block(Vector3(0.026, 0.012, 0.006), 0.4), steel, Transform3D(Basis.IDENTITY, Vector3(fp.x + s * 0.02, yy, fp.z + 0.05 - 0.02 * float(k))))
-		_ring(ctx, foot_bone, Vector3(fp.x, 0.205, fp.z - 0.004), Vector3.UP, 0.04, 0.0095, _cloth(Color(0.2, 0.2, 0.2), 0.0, 24.0)) # sock + jogger cuff
 
 # ---------------------------------------------------------------- 5. Marine (woodland-camo trooper)
 
