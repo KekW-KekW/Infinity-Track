@@ -20,7 +20,7 @@ const FIRE_SHADER := "res://assets/pirate/shaders/fire.gdshader"
 const FOAM_TEX := "res://assets/pirate/tex/foam.png"
 const TUNABLES: PackedStringArray = ["teleport_player_to_fight", "fight_start_distance", "boss_intro_cinematic_enabled",
 		"boss_intro_deck_time", "boss_intro_landing_hold", "boss_intro_title", "boss_intro_subtitle", "cutscene_letterbox_height",
-		"wave_barrier_enabled", "wave_barrier_damage", "wave_barrier_offset", "wave_barrier_height", "wave_barrier_push_time",
+		"wave_barrier_enabled", "wave_barrier_damage", "wave_barrier_offset", "wave_barrier_height", "wave_barrier_push_time", "wave_opacity", "wave_murk",
 		"tide_phase_enabled", "tide_cutscene_duration", "tide_banner", "broadside_shell_count", "fire_patch_radius",
 		"fire_patch_lifetime", "fire_damage_fraction", "fire_tick", "surge_interval", "surge_speed", "surge_push_speed",
 		"surge_height", "surge_warn_time", "surge_keg_count", "keg_fuse_time", "keg_blast_radius", "keg_damage_fraction"]
@@ -37,6 +37,9 @@ var wave_barrier_enabled: bool = true
 var wave_barrier_damage: float = 5.0
 var wave_barrier_offset: float = 1.5
 var wave_barrier_height: float = 6.5
+## How solid the wave wall / surges look (1 = fully opaque, was 0.74 base) and how much they are clouded with murky green-grey.
+var wave_opacity: float = 0.97
+var wave_murk: float = 0.45
 var wave_barrier_push_time: float = 0.55
 var tide_phase_enabled: bool = true
 var tide_cutscene_duration: float = 5.6
@@ -436,6 +439,8 @@ shader_type spatial;
 render_mode blend_mix, cull_disabled, depth_draw_opaque, specular_schlick_ggx;
 uniform float rise = 1.0;
 uniform float straight = 0.0;
+uniform float opacity = 0.97;
+uniform float murk = 0.45;
 uniform sampler2D foam_tex : source_color, repeat_enable;
 varying float crest;
 varying float along;
@@ -458,11 +463,12 @@ void fragment() {
 	vec3 deep = vec3(0.02, 0.3, 0.4);
 	vec3 teal = vec3(0.12, 0.72, 0.74);
 	vec3 water = mix(deep, teal, smoothstep(0.1, 0.9, crest));
+	water = mix(water, vec3(0.07, 0.22, 0.2), murk);
 	ALBEDO = mix(water, vec3(0.92, 1.0, 1.0), foam);
 	EMISSION = vec3(0.03, 0.4, 0.45) * (0.25 + crest) * (1.0 - foam) * 0.6;
 	ROUGHNESS = mix(0.08, 0.6, foam);
 	SPECULAR = 0.7;
-	ALPHA = clamp((0.74 + foam * 0.26) * smoothstep(0.0, 0.08, rise), 0.0, 1.0);
+	ALPHA = clamp((opacity + foam * (1.0 - opacity)) * smoothstep(0.0, 0.08, rise), 0.0, 1.0);
 }
 "
 	_scorch_shader = Shader.new()
@@ -499,6 +505,8 @@ func _wave_mat(straight: bool) -> ShaderMaterial:
 	m.shader = _wave_shader
 	m.set_shader_parameter("straight", 1.0 if straight else 0.0)
 	m.set_shader_parameter("rise", 0.0)
+	m.set_shader_parameter("opacity", wave_opacity)
+	m.set_shader_parameter("murk", wave_murk)
 	if ResourceLoader.exists(FOAM_TEX):
 		m.set_shader_parameter("foam_tex", load(FOAM_TEX))
 	return m
