@@ -70,7 +70,7 @@ extends Node
 @export var weapon_weights: Dictionary = {
 	# Class 1
 	"cleaver": 1.0, "tonfa": 1.0, "nunchaku": 1.0, "katar": 1.0, "claws": 1.0,
-	"chainsaw": 1.0, "whip": 1.0, "kusarigama": 1.0, "harpoon": 1.0, "boomerang": 1.0, "bow": 1.0, "pistol": 1.0, "machine_gun": 1.0,
+	"chainsaw": 1.0, "whip": 1.0, "kusarigama": 1.0, "harpoon": 1.0, "boomerang": 1.0, "bow": 1.0, "pistol": 1.0, "six_shooter": 1.0, "machine_gun": 1.0,
 	"smoke_grenade": 1.0, "incendiary_grenade": 1.0, "molotov": 1.0, "caltrops": 1.0, "throwing_knife": 1.0, "dart": 1.0,
 	"shuriken": 1.0, "kunai": 1.0, "tomahawk": 1.0,
 	# Class 2

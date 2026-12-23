@@ -91,7 +91,7 @@ var weapon_styles := {
 	"frag_grenade": ["ordnance", "matched"], "flashbang": ["ordnance", "matched"], "smoke_grenade": ["ordnance", "matched"],
 	"incendiary_grenade": ["ordnance", "matched"], "molotov": ["ordnance", "matched"], "pipe_bomb": ["ordnance", "matched"],
 	"dynamite": ["ordnance", "matched"],
-	"pistol": ["pistol", "matched"], "machine_gun": ["long_gun", "matched"], "shotgun": ["long_gun", "matched"],
+	"pistol": ["pistol", "matched"], "six_shooter": ["pistol", "matched"], "machine_gun": ["long_gun", "matched"], "shotgun": ["long_gun", "matched"],
 	"grenade_launcher": ["long_gun", "matched"], "sniper_rifle": ["long_gun", "matched"],
 	"bow": ["bow", "stand-in"],
 }

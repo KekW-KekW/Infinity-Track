@@ -26,7 +26,7 @@ const NODE_NAME := "WeaponArchetypeCombat"
 const CHARGE_WEAPONS := ["whip", "kusarigama", "boomerang", "bow", "shotgun"] # boomerang: hold = right curve, click = left; bow: hold = longer range; shotgun: hold = slug
 const NO_SHAKE_CHARGE := ["boomerang", "bow", "shotgun"]
 ## Bullet guns: fire where the crosshair points and kick the aim up (recoil).
-const BULLET_GUNS := ["pistol", "machine_gun", "shotgun", "sniper_rifle"]
+const BULLET_GUNS := ["pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle"]
 
 ## Swing clips used for melee archetypes when the car has none of its own (car_base.blade_anim_names wins).
 @export var fallback_anim_names: PackedStringArray = PackedStringArray(["sword_regular_a", "sword_regular_b"])
@@ -36,12 +36,14 @@ const BULLET_GUNS := ["pistol", "machine_gun", "shotgun", "sniper_rifle"]
 @export_range(0.0, 1.0, 0.05) var throwable_charge_shake_scale: float = 0.3
 ## Aimed weapons (bow, pistol, machine gun, shotgun, grenade launcher, sniper): crosshair the whole time one is equipped.
 ## Holding right click focuses (the sniper keeps its full scope): slight zoom, tighter spread, less recoil.
-const FOCUS_WEAPONS := ["bow", "pistol", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
+const FOCUS_WEAPONS := ["bow", "pistol", "six_shooter", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
 @export var focus_fov_scale: float = 0.85
 @export var focus_spread_scale: float = 0.5
 @export var focus_recoil_reduction: float = 0.3
 ## Headshot damage x (sniper keeps WeaponSpecials.sniper_headshot_multiplier); same head zone as the sniper.
 @export var pistol_headshot_multiplier: float = 2.0
+## Six-Shooter headshots (heavy revolver rounds).
+@export var six_shooter_headshot_multiplier: float = 2.5
 @export var machine_gun_headshot_multiplier: float = 1.5
 @export var shotgun_headshot_multiplier: float = 1.3
 ## Grenade launcher headshot: an extra impact hit of this much damage before the grenade does its normal thing.
@@ -61,10 +63,10 @@ const SPEC_BOW_THROWN := ["bow", "whip", "kusarigama", "harpoon", "boomerang", "
 	"pilum", "chakram", "bolas", "dart", "throwing_club"] # thrown non-grenades (no Caltrops)
 const SPEC_THROWN_ONLY := ["throwing_knife", "shuriken", "kunai", "tomahawk", "javelin", "pilum", "chakram", "bolas", "dart", "throwing_club"]
 const SPEC_HEAVY_EXTRA := ["chainsaw"]
-const SPEC_GUNS := ["pistol", "machine_gun", "sniper_rifle", "grenade_launcher"] # Dec 22: Marine "GUNS +2"
+const SPEC_GUNS := ["pistol", "six_shooter", "machine_gun", "sniper_rifle", "grenade_launcher"] # Dec 22: Marine "GUNS +2"
 const CAT_LIGHT_EXTRA := ["katar"]
 const CAT_RANGED_EXTRA := ["frag_grenade", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "pipe_bomb", "dynamite", "caltrops"]
-const CAT_AUTOMATIC := ["pistol", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
+const CAT_AUTOMATIC := ["pistol", "six_shooter", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
 
 ## Post-boss category of an archetype weapon: "light" (tier 1-2 melee), "heavy" (tier 3-4 melee + chainsaw),
 ## "ranged" (bow, thrown, whip, kusarigama, harpoon, boomerang, explosives), "automatic" (guns) or "".
@@ -142,6 +144,7 @@ var _saw_engine: AudioStreamPlayer
 ## Gunshot one-shots (sliced from the pistol compilation, sounds/gunshots/).
 const GUNSHOT_SOUNDS := {
 	"pistol": "res://sounds/gunshots/pistol.ogg",
+	"six_shooter": "res://sounds/gunshots/pistol.ogg", # the project gun shot sound
 	"machine_gun": "res://sounds/gunshots/machine_gun.ogg",
 	"shotgun": "res://sounds/gunshots/shotgun.ogg",
 	"grenade_launcher": "res://sounds/gunshots/grenade_launcher.ogg",
@@ -218,11 +221,12 @@ func _ready() -> void:
 		mgr.call("set_archetype_value", g, "aimed", true)
 		mgr.call("set_archetype_value", g, "aim_3d", bool(specials.get("guns_fire_where_aimed")))
 	mgr.call("set_archetype_value", "pistol", "cooldown", float(specials.get("pistol_fire_interval")))
-	for g in ["pistol", "machine_gun", "shotgun"]: # guns go off the instant you click
+	mgr.call("set_archetype_value", "six_shooter", "cooldown", float(specials.get("six_shooter_fire_interval")))
+	for g in ["pistol", "six_shooter", "machine_gun", "shotgun"]: # guns go off the instant you click
 		mgr.call("set_archetype_value", g, "windup", 0.0)
 	mgr.call("set_archetype_value", "shotgun", "pellets", int(specials.get("shotgun_pellets")))
 	mgr.call("set_archetype_value", "sniper_rifle", "headshots", true)
-	for hs in [["pistol", pistol_headshot_multiplier], ["machine_gun", machine_gun_headshot_multiplier], ["shotgun", shotgun_headshot_multiplier]]:
+	for hs in [["pistol", pistol_headshot_multiplier], ["six_shooter", six_shooter_headshot_multiplier], ["machine_gun", machine_gun_headshot_multiplier], ["shotgun", shotgun_headshot_multiplier]]:
 		mgr.call("set_archetype_value", hs[0], "headshots", true)
 		mgr.call("set_archetype_value", hs[0], "headshot_mult", hs[1])
 	mgr.call("set_archetype_value", "grenade_launcher", "headshots", true)
@@ -290,7 +294,10 @@ func try_attack() -> bool:
 	var gun := WeaponDrops.gun_of(eq)
 	if not gun.is_empty():
 		if _reload_t > 0.0:
-			return false
+			if id == "six_shooter" and int(gun["mag"]) > 0: # firing interrupts the round-by-round reload
+				_reload_t = 0.0
+			else:
+				return false
 		if int(gun["mag"]) <= 0:
 			if int(gun["reserve"]) > 0:
 				_start_reload(eq)
@@ -363,7 +370,7 @@ func _attack(id: String, extra: Dictionary) -> bool:
 		var whip_clip := _clip("whip_lash", whip_clip_paths) if id == "whip" else &""
 		var gun_clip := &""
 		if id in BULLET_GUNS:
-			gun_clip = _clip("pistol_shoot", specials.get("pistol_shoot_clip_paths")) if id == "pistol" \
+			gun_clip = _clip("pistol_shoot", specials.get("pistol_shoot_clip_paths")) if id == "pistol" or id == "six_shooter" \
 				else _clip("rifle_shoot", specials.get("rifle_shoot_clip_paths"))
 		if gun_clip != &"":
 			var gl: float = (player.get("anim_player") as AnimationPlayer).get_animation(gun_clip).length
@@ -785,7 +792,7 @@ func _start_reload(eq: Dictionary) -> void:
 	_reload_item = str(eq.get("id", ""))
 	_flash("RELOADING")
 	var player := _player()
-	var clip := _clip("pistol_reload", specials.get("pistol_reload_clip_paths")) if id == "pistol" \
+	var clip := _clip("pistol_reload", specials.get("pistol_reload_clip_paths")) if id == "pistol" or id == "six_shooter" \
 		else _clip("rifle_reload", specials.get("rifle_reload_clip_paths"))
 	if clip != &"" and player != null:
 		var cl: float = (player.get("anim_player") as AnimationPlayer).get_animation(clip).length
@@ -809,9 +816,14 @@ func _step_reload(delta: float) -> void:
 	var g := WeaponDrops.gun_of(eq)
 	if g.is_empty():
 		return
+	var six := str(eq.get("archetype", "")) == "six_shooter"
 	var take := mini(int(g["size"]) - int(g["mag"]), int(g["reserve"]))
+	if six: # Six-Shooter: one round per reload step, then straight on to the next until full or out of reserve
+		take = mini(take, 1)
 	specials.call("patch_item", _player(), _reload_item, "reserve", int(g["reserve"]) - take, false)
 	specials.call("patch_item", _player(), _reload_item, "mag", int(g["mag"]) + take)
+	if six and int(g["mag"]) + take < int(g["size"]) and int(g["reserve"]) - take > 0:
+		_reload_t = maxf(float(specials.call("reload_time_of", "six_shooter")), 0.1)
 
 ## Right click held with an aimed weapon (the focus / sniper scope).
 func _focusing() -> bool:

@@ -69,6 +69,7 @@ static func build(id: String, c1: Color, c2: Color, energy: float, rarity: Dicti
 		"caltrop": _caltrop(r, Vector3.ZERO, 1.0)
 		"throwing_club": _throwing_club(r)
 		"pistol": _pistol(r)
+		"six_shooter": _six_shooter(r)
 		"bow": _bow(r)
 		"machine_gun": _machine_gun(r)
 		"shotgun": _shotgun(r)
@@ -1453,6 +1454,122 @@ static func _pistol(r: Node3D) -> void:
 	tube(r, Vector3(-0.16, 0.022, 0), Vector3(-0.175, 0.022, 0), 0.012, steel())
 	sph(r, 0.011, Vector3(-0.175, 0.022, 0), neon(1), 0.7)
 	box(r, Vector3(0.03, 0.005, 0.03), Vector3(-0.125, 0.006, 0), neon(1))
+
+## Six-Shooter (Dec 23): gunmetal + brass revolver, open cylinder of six cyan energy chambers, barrel light strip, circuit
+## lines, copper induction hammer, laser-aligned optic and a rail sight. Muzzle toward -X, grip down -Y (same frame as the pistol).
+static func _copper() -> StandardMaterial3D:
+	return _pbr("copper", Color(0.82, 0.42, 0.2), 1.0, 0.35, 0.15)
+
+static func _gunmetal() -> StandardMaterial3D:
+	return _pbr("gunmetal_six", Color(0.27, 0.3, 0.36), 0.9, 0.38, 0.06, 26.0)
+
+static func _brass_soft() -> StandardMaterial3D:
+	return _pbr("brass_six", Color(0.78, 0.56, 0.24), 1.0, 0.28, 0.02, 30.0)
+
+static func _six_shooter(r: Node3D) -> void:
+	var cu := _copper()
+	var gm := _gunmetal()
+	var br := _brass_soft()
+	var cy := 0.052 # cylinder axis height
+	var cx := -0.03 # cylinder centre along the barrel
+	# grip: worn polymer slab, swept back, with finger grooves, a cyan cartridge window and a brass butt cap
+	B(r, P([0.03, 0.04, 0.085, 0.034, 0.108, -0.1, 0.07, -0.128, 0.018, -0.112, 0.012, -0.03, 0.0, 0.02]), 0.036, gm, 0.008)
+	B(r, P([0.034, 0.03, 0.078, 0.026, 0.098, -0.092, 0.064, -0.118, 0.026, -0.104, 0.02, -0.03]), 0.041, leather(), 0.006)
+	for i in 6:
+		box(r, Vector3(0.036, 0.004, 0.046), Vector3(0.026 + float(i) * 0.0105, 0.012 - float(i) * 0.02, 0), dark(), Vector3(0, 0, 0.3))
+	for sz in [-1.0, 1.0]:
+		var z: float = 0.0212 * sz
+		box(r, Vector3(0.022, 0.05, 0.003), Vector3(0.071, -0.052, z), dark(), Vector3(0, 0, 0.3))
+		box(r, Vector3(0.015, 0.042, 0.004), Vector3(0.071, -0.052, z * 1.04), neon(1), Vector3(0, 0, 0.3))
+		for k in 3:
+			box(r, Vector3(0.017, 0.003, 0.0045), Vector3(0.0715 + float(k - 1) * 0.0, -0.036 - float(k) * 0.016, z * 1.06), dark(), Vector3(0, 0, 0.3))
+		for sx in [0.0, 1.0]:
+			sph(r, 0.0045, Vector3(0.04 + float(sx) * 0.075, -0.02 - float(sx) * 0.075, z * 1.0), br, 0.6)
+	box(r, Vector3(0.062, 0.012, 0.044), Vector3(0.067, -0.121, 0), br, Vector3(0, 0, 0.3))
+	box(r, Vector3(0.05, 0.004, 0.046), Vector3(0.067, -0.128, 0), dark(), Vector3(0, 0, 0.3))
+	# frame: lower strap + body behind / around the cylinder
+	B(r, P([0.04, 0.062, 0.03, 0.0, -0.01, -0.012, -0.105, 0.004, -0.185, 0.026, -0.185, 0.06, -0.1, 0.082, 0.0, 0.084, 0.04, 0.082]), 0.038, gm, 0.007)
+	B(r, P([0.04, 0.078, 0.052, 0.07, 0.044, 0.02, 0.014, 0.03, 0.01, 0.07]), 0.04, steel(), 0.006) # rear standing breech
+	# the plate that carries the cylinder: two cheek plates with a cutout window between them
+	for sz in [-1.0, 1.0]:
+		var zc: float = 0.0235 * sz
+		B(r, P([0.012, 0.094, 0.012, 0.012, -0.012, 0.01, -0.012, 0.094]), 0.008, steel(), 0.003).position.z = zc
+		B(r, P([-0.082, 0.094, -0.082, 0.012, -0.108, 0.012, -0.108, 0.094]), 0.008, steel(), 0.003).position.z = zc
+		for sx in [0.0, 1.0]: # frame screws
+			tor(r, 0.0042, 0.0021, Vector3(-0.095 + float(sx) * 0.1, 0.082 if sx == 0.0 else 0.026, zc + 0.0045 * sz), br, Vector3(0, 0, 1))
+		var cir := P([0.004, 0.026, 0.004, 0.036, -0.004, 0.044, -0.004, 0.052]) # circuit trace on the rear cheek
+		rib(r, cir, 0.0035, 0.0285, neon(1))
+	# ---- cylinder: end plates, brass collars, central axle, six brass cartridge cases with cyan energy cores
+	for sx in [cx - 0.043, cx + 0.043]:
+		tube(r, Vector3(sx - 0.005, cy, 0), Vector3(sx + 0.005, cy, 0), 0.047, gm, -1.0, 24)
+		tor(r, 0.0462, 0.0055, Vector3(sx, cy, 0), br, Vector3(1, 0, 0))
+	tube(r, Vector3(cx - 0.048, cy, 0), Vector3(cx + 0.05, cy, 0), 0.0125, dark(), -1.0, 16) # axle
+	tube(r, Vector3(cx - 0.065, cy, 0), Vector3(cx - 0.048, cy, 0), 0.0075, steel(), -1.0, 12) # ejector rod nose
+	tube(r, Vector3(cx - 0.04, cy, 0), Vector3(cx + 0.04, cy, 0), 0.027, gm, -1.0, 20) # drum behind the chambers
+	for i in 6:
+		var a := TAU * float(i) / 6.0 + 0.18
+		var off := Vector3(0.0, sin(a) * 0.031, cos(a) * 0.031)
+		var p := Vector3(cx, cy, 0.0) + off
+		tube(r, p + Vector3(-0.041, 0, 0), p + Vector3(0.041, 0, 0), 0.0112, neon(1), -1.0, 14) # cyan energy chamber
+		tube(r, p + Vector3(-0.0415, 0, 0), p + Vector3(-0.0295, 0, 0), 0.0124, br, -1.0, 14) # brass front cap
+		tube(r, p + Vector3(0.0295, 0, 0), p + Vector3(0.0415, 0, 0), 0.0124, br, -1.0, 14) # brass rear cap
+		tor(r, 0.0118, 0.0018, p + Vector3(0.0, 0, 0), br, Vector3(1, 0, 0)) # mid band
+	for i in 6: # flute ribs between the chambers
+		var a2 := TAU * (float(i) + 0.5) / 6.0 + 0.18
+		box(r, Vector3(0.082, 0.0055, 0.0055), Vector3(cx, cy + sin(a2) * 0.0455, cos(a2) * 0.0455), dark())
+	for i in 3: # copper induction coil around the axle at the rear
+		tor(r, 0.0165, 0.0034, Vector3(cx + 0.058 + float(i) * 0.0075, cy, 0), cu, Vector3(1, 0, 0))
+	# ---- induction hammer (copper coil + notched spur)
+	B(r, P([0.046, 0.082, 0.07, 0.108, 0.082, 0.124, 0.066, 0.13, 0.04, 0.108, 0.026, 0.088]), 0.014, steel(), 0.004)
+	for k in 5:
+		box(r, Vector3(0.003, 0.012, 0.016), Vector3(0.064 + float(k) * 0.004, 0.122 + float(k) * 0.0012, 0), dark(), Vector3(0, 0, -0.5))
+	tube(r, Vector3(0.036, 0.1, -0.01), Vector3(0.036, 0.1, 0.01), 0.0085, cu, -1.0, 10)
+	tor(r, 0.0085, 0.0024, Vector3(0.036, 0.1, 0.0), neon(1), Vector3(0, 0, 1))
+	# ---- barrel shroud: upper block with brass collar, light strip, circuits, vents and a rail
+	B(r, P([-0.11, 0.1, -0.11, 0.03, -0.395, 0.03, -0.395, 0.1]), 0.042, gm, 0.008)
+	B(r, P([-0.112, 0.092, -0.112, 0.034, -0.395, 0.034, -0.395, 0.092]), 0.048, dark(), 0.006) # recessed panel
+	B(r, P([-0.11, 0.108, -0.118, 0.098, -0.39, 0.098, -0.394, 0.108]), 0.03, gm, 0.004) # top rib
+	for sz in [-1.0, 1.0]:
+		var z2: float = 0.0242 * sz
+		rib(r, P([-0.135, 0.083, -0.355, 0.083]), 0.0075, 0.0242, neon(1)) # barrel light strip
+		rib(r, P([-0.135, 0.083, -0.355, 0.083]), 0.0028, 0.0262, glow(Color(0.85, 1.0, 1.0)))
+		rib(r, P([-0.125, 0.052, -0.2, 0.052, -0.215, 0.064, -0.26, 0.064, -0.272, 0.048, -0.34, 0.048]), 0.0032, 0.0245, neon(1)) # circuit
+		rib(r, P([-0.215, 0.064, -0.215, 0.073]), 0.0028, 0.0245, neon(1))
+		rib(r, P([-0.272, 0.048, -0.285, 0.04, -0.37, 0.04]), 0.0028, 0.0245, neon(1))
+		for s in 3: # slanted vents near the muzzle
+			box(r, Vector3(0.0045, 0.034, 0.003), Vector3(-0.318 - float(s) * 0.017, 0.066, z2), poly(), Vector3(0, 0, 0.45))
+		for n in 3: # rivets / nodes on the circuit
+			sph(r, 0.0031, Vector3(-0.2 - float(n) * 0.06, 0.052 + float(n % 2) * 0.012, z2 * 1.03), neon(1), 0.5)
+	# brass collar at the cylinder end of the shroud and a muzzle band
+	box(r, Vector3(0.036, 0.082, 0.052), Vector3(-0.128, 0.062, 0), br)
+	box(r, Vector3(0.006, 0.07, 0.052), Vector3(-0.152, 0.062, 0), dark())
+	box(r, Vector3(0.026, 0.074, 0.052), Vector3(-0.382, 0.066, 0), br)
+	for sz in [-1.0, 1.0]:
+		for sy in [0.04, 0.086]:
+			sph(r, 0.0058, Vector3(-0.128, sy, 0.0252 * sz), steel(), 0.5)
+			sph(r, 0.0058, Vector3(-0.382, sy, 0.0252 * sz), steel(), 0.5)
+	tube(r, Vector3(-0.395, 0.064, 0), Vector3(-0.41, 0.064, 0), 0.0155, dark(), -1.0, 18) # muzzle crown
+	tor(r, 0.0155, 0.0032, Vector3(-0.41, 0.064, 0), neon(1), Vector3(1, 0, 0))
+	tube(r, Vector3(-0.41, 0.064, 0), Vector3(-0.411, 0.064, 0), 0.008, poly(), -1.0, 12) # bore
+	# ---- laser-aligned optic under the barrel: copper coils, lens and a lit emitter
+	B(r, P([-0.1, 0.034, -0.1, 0.014, -0.34, 0.014, -0.34, 0.034]), 0.03, dark(), 0.005)
+	tube(r, Vector3(-0.16, 0.022, 0), Vector3(-0.31, 0.022, 0), 0.0072, steel(), -1.0, 12)
+	for i in 6:
+		tor(r, 0.0085, 0.0021, Vector3(-0.17 - float(i) * 0.0185, 0.022, 0), cu, Vector3(1, 0, 0))
+	tube(r, Vector3(-0.31, 0.022, 0), Vector3(-0.345, 0.022, 0), 0.011, dark(), -1.0, 14)
+	tor(r, 0.0112, 0.0022, Vector3(-0.345, 0.022, 0), br, Vector3(1, 0, 0))
+	sph(r, 0.0085, Vector3(-0.346, 0.022, 0), neon(1), 0.5)
+	# ---- sights: rail with front post and a rear notch
+	_rail(r, -0.06, -0.34, 0.113, dark())
+	box(r, Vector3(0.012, 0.014, 0.012), Vector3(-0.375, 0.119, 0), steel())
+	box(r, Vector3(0.004, 0.006, 0.004), Vector3(-0.375, 0.128, 0), neon(1))
+	box(r, Vector3(0.014, 0.016, 0.034), Vector3(-0.05, 0.122, 0), steel())
+	box(r, Vector3(0.016, 0.01, 0.012), Vector3(-0.05, 0.128, 0.011), steel())
+	box(r, Vector3(0.016, 0.01, 0.012), Vector3(-0.05, 0.128, -0.011), steel())
+	# ---- trigger + guard (brass-tipped), loading latch
+	_trigger_guard(r, 0.0, 0.01, 0.075)
+	B(r, P([-0.015, 0.012, -0.012, -0.012, -0.022, -0.02, -0.02, 0.012]), 0.008, br, 0.002)
+	box(r, Vector3(0.012, 0.01, 0.012), Vector3(0.02, 0.048, 0.0238), br)
 
 static func _arrow(r: Node3D) -> void:
 	shaft(r, -0.34, 0.3, 0.0048, dark())

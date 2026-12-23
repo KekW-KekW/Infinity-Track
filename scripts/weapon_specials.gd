@@ -66,7 +66,7 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 @export var gun_bleed_per_hit: float = 6.0
 ## ... but its burst takes this much more of the enemy's max HP than a normal weapon's bleed burst.
 @export var gun_bleed_burst_multiplier: float = 1.5
-@export var gun_ids: PackedStringArray = PackedStringArray(["pistol", "machine_gun", "shotgun", "sniper_rifle"])
+@export var gun_ids: PackedStringArray = PackedStringArray(["pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle"])
 
 @export_group("Battleaxe")
 ## Bleed a Bleed battleaxe adds per hit at Rare (its lowest rarity); +bleed_buildup_per_rarity per rarity above.
@@ -134,6 +134,14 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 @export var pistol_recoil_kick_deg: float = 3.4
 @export var pistol_recoil_yaw_deg: float = 0.7
 @export var pistol_reload_time: float = 1.4
+@export_subgroup("Six-Shooter")
+## Semi-auto revolver: one round per click (this is the floor between shots).
+@export var six_shooter_fire_interval: float = 0.3
+## Aim kick per shot (deg up) and random sideways wobble (deg, either way).
+@export var six_shooter_recoil_kick_deg: float = 4.6
+@export var six_shooter_recoil_yaw_deg: float = 0.9
+## Reload is round by round: this is the time to thumb ONE round into the cylinder (6 rounds + 48 reserve).
+@export var six_shooter_reload_time_per_round: float = 0.55
 @export_subgroup("Machine Gun")
 ## Fully automatic with a set recoil pattern: per shot (sideways deg, x the kick up). Past the end the last 8 repeat.
 @export var machine_gun_recoil_kick_deg: float = 0.9
@@ -333,6 +341,8 @@ func recoil_of(id: String, n: int) -> Vector2:
 	match id:
 		"pistol":
 			return Vector2(randf_range(-pistol_recoil_yaw_deg, pistol_recoil_yaw_deg), pistol_recoil_kick_deg)
+		"six_shooter":
+			return Vector2(randf_range(-six_shooter_recoil_yaw_deg, six_shooter_recoil_yaw_deg), six_shooter_recoil_kick_deg)
 		"machine_gun":
 			var pat := machine_gun_recoil_pattern
 			if pat.is_empty():
@@ -348,6 +358,7 @@ func recoil_of(id: String, n: int) -> Vector2:
 func reload_time_of(id: String) -> float:
 	match id:
 		"pistol": return pistol_reload_time
+		"six_shooter": return six_shooter_reload_time_per_round
 		"machine_gun": return machine_gun_reload_time
 		"shotgun": return shotgun_reload_time
 		"sniper_rifle": return sniper_reload_time

@@ -37,7 +37,7 @@ static var allowed_elements: Dictionary = {
 	"trident": ["Water", "Frozen"],
 	"battleaxe": ["Bleed", "Frozen", "Poison"],
 	"sledgehammer": ["Frozen", "Poison"], "whip": ["Frozen", "Poison"],
-	"pistol": ["Bleed"], "machine_gun": ["Bleed"], "shotgun": ["Bleed"], "sniper_rifle": ["Bleed"],
+	"pistol": ["Bleed"], "six_shooter": ["Bleed"], "machine_gun": ["Bleed"], "shotgun": ["Bleed"], "sniper_rifle": ["Bleed"],
 	"throwing_club": ["Frozen", "Bleed"], "bolas": ["Frozen", "Bleed"],
 }
 ## Fixed element per item (never rolled): "" = no element, "Bleed" = base Bleed status, else that element.
@@ -62,7 +62,8 @@ static var battleaxe_status_element: Dictionary = {"chill": "Frozen", "bleed": "
 static var ammo_capacity: Dictionary = {"bow": 60}
 ## Magazine guns: Vector2i(rounds per magazine, most magazines carried). Item keys "mag" (loaded) + "reserve".
 ## Full = one loaded magazine + the rest in reserve (pistol 12 + 132 = 12 mags, machine gun 30 + 210 = 8 mags). Magazine counts doubled Dec 20.
-static var gun_magazines: Dictionary = {"pistol": Vector2i(12, 12), "machine_gun": Vector2i(30, 8), "shotgun": Vector2i(8, 8), "sniper_rifle": Vector2i(10, 6)}
+# Six-Shooter: 6 in the cylinder + 48 reserve (6 x (9 - 1)).
+static var gun_magazines: Dictionary = {"pistol": Vector2i(12, 12), "six_shooter": Vector2i(6, 9), "machine_gun": Vector2i(30, 8), "shotgun": Vector2i(8, 8), "sniper_rifle": Vector2i(10, 6)}
 ## Explosives the grenade launcher can fire (load one onto it in the inventory; each shot uses one). The launcher has no
 ## ammo of its own and the ammo crate never refills it.
 static var launcher_ammo: Array[String] = ["frag_grenade", "pipe_bomb", "dynamite", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov"]

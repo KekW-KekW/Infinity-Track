@@ -27,7 +27,7 @@ const MODEL_PATH := "res://assets/spaceman_3d/spaceman_combat.glb"
 const CLASS_GEAR_PATH := "res://scripts/class_gear.gd"
 const DEFAULT_BLADE_MODEL := "res://assets/weapons/laser_light_blade.glb"
 const CLIP_DIRS: PackedStringArray = ["res://animations/mixamo_baked/%s.res", "res://animations/item_anims/%s.res"]
-const BULLET_GUNS := ["pistol", "machine_gun", "shotgun", "sniper_rifle"]
+const BULLET_GUNS := ["pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle"]
 const STAFF_COLORS := {
 	"fire": Color(1.0, 0.42, 0.08), "ice": Color(0.6, 0.92, 1.0), "frozen": Color(0.6, 0.92, 1.0),
 	"earth": Color(0.1, 0.5, 0.14), "water": Color(0.2, 0.55, 1.0), "electricity": Color(1.0, 0.92, 0.25),

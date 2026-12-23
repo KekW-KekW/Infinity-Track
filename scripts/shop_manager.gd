@@ -156,7 +156,7 @@ const ARMOR_ICONS := {
 ## grenade_vending_cost each.
 @export var armory_scene: String = "res://scenes/armory_car_1.tscn"
 ## Guns sold only at the Armory (archetype ids).
-@export var armory_gun_ids: PackedStringArray = PackedStringArray(["pistol", "machine_gun", "shotgun", "sniper_rifle", "grenade_launcher"])
+@export var armory_gun_ids: PackedStringArray = PackedStringArray(["pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle", "grenade_launcher"])
 ## Grenades sold only at the Armory (archetype ids).
 @export var armory_grenade_ids: PackedStringArray = PackedStringArray(["frag_grenade", "pipe_bomb", "dynamite", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov"])
 ## How many different guns / grenades the Armory counter shows per visit.
@@ -182,7 +182,7 @@ const ARMOR_ICONS := {
 ## Data Chips per weapon refilled.
 @export var ammo_refill_cost_per_weapon: int = 10
 ## The only weapons the crate may refill (archetype ids; user rule Dec 16: never the grenade launcher, it is loaded with grenades).
-@export var ammo_crate_weapon_ids: PackedStringArray = PackedStringArray(["bow", "pistol", "machine_gun", "shotgun", "sniper_rifle"])
+@export var ammo_crate_weapon_ids: PackedStringArray = PackedStringArray(["bow", "pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle"])
 ## Of the weapons in ammo_crate_weapon_ids, the crate lists those with ammo, and how full a refill makes them comes from WeaponDrops (weapon_drops.gd ammo_capacity,
 ## gun_magazines, ammo_max, gun_of, refill_item_ammo), so the crate follows every gun that gets an ammo capacity there.
 

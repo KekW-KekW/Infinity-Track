@@ -387,6 +387,10 @@ func _build_table() -> void:
 		"Accurate sidearm", "Snappy, accurate shots with crisp handling", [CYAN, ICE],
 		{"kind": "bolt", "speed": 90.0, "range": 20.0, "gravity": 0.0, "damage": 0.8, "cooldown": 0.28, "stamina": 1.5,
 		"projectile_model": "tracer", "gun": true, "two_handed": true})
+	_add("six_shooter", 2, 27, "Six-Shooter", "Gun", "Medium range", TIER_MEDIUM,
+		"Heavy piercing revolver", "Six cyan energy chambers, one hard-hitting piercing round per pull", [CYAN, ICE],
+		{"kind": "bolt", "speed": 100.0, "range": 24.0, "gravity": 0.0, "damage": 1.5, "cooldown": 0.3, "stamina": 2.0,
+		"pierce": 1, "projectile_model": "tracer", "gun": true, "two_handed": true})
 	_add("bow", 2, 22, "Bow", "Bow", "Long range", TIER_LOW,
 		"Precise long shots", "Drawn, arching shots with strong precision and reach", [CYAN, MAGENTA],
 		{"kind": "bolt", "speed": 40.0, "range": 32.0, "gravity": 3.0, "damage": 1.6, "cooldown": 0.7, "windup": 0.28,
