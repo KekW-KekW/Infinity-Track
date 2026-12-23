@@ -67,6 +67,7 @@ const BOSSES: Array[Dictionary] = [
 	{"id": "bark_sentinel", "num": 9, "name": "BARK SENTINEL", "car": "BIODOME FOREST", "scene": "forest_car_1", "color": Color(0.45, 1.0, 0.2)},
 	{"id": "techno_angler", "num": 10, "name": "TECHNO-ANGLER", "car": "FISHING CAR", "scene": "fishing_car_1", "color": Color(0.3, 0.95, 1.0)},
 	{"id": "wildgrass", "num": 11, "name": "WILDGRASS CREATURES", "car": "WILDGRASS CAR", "scene": "wildgrass_car_1", "color": Color(0.45, 1.0, 0.7)},
+	{"id": "wildgrass_2", "num": 12, "name": "WILDGRASS CREATURES II", "car": "WILDGRASS CAR", "scene": "wildgrass_car_1", "color": Color(1.0, 0.72, 0.5)},
 ]
 
 ## trigger values used by the boss sets (handled in relics_poc_boss.gd), besides "timer" / "melee_hit" / "passive":
@@ -194,6 +195,17 @@ const BOSS_RELICS: Array[Dictionary] = [
 		"desc": "Joins you as you enter a car. WHITEOUT: a freezing gust stuns and slows the foes around you.", "color": Color(0.6, 0.92, 1.0)},
 	{"id": "creature_gloopcap", "boss": "wildgrass", "num": 5, "name": "GLOOPCAP", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
 		"desc": "Joins you as you enter a car. SPORE VEIL: a poison cloud eats at foes and slows them.", "color": Color(0.45, 1.0, 0.15)},
+	# 12 WILDGRASS II (the other five creatures of the Wildgrass Car; same rules, behaviour in wildgrass_creature_totems.gd)
+	{"id": "creature_sootfist", "boss": "wildgrass_2", "num": 1, "name": "SOOTFIST", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+		"desc": "Joins you as you enter a car. CINDER COMBO: three burning punches on the nearest foe, the last one sends it flying.", "color": Color(1.0, 0.5, 0.15)},
+	{"id": "creature_jelliback", "boss": "wildgrass_2", "num": 2, "name": "JELLIBACK", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+		"desc": "Joins you as you enter a car. BUBBLE TONIC: refills your Over Charge the moment it runs low, twice.", "color": Color(1.0, 0.62, 0.84)},
+	{"id": "creature_nibbloaf", "boss": "wildgrass_2", "num": 3, "name": "NIBBLOAF", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+		"desc": "Joins you as you enter a car. SNACK SHARE: tosses you an HP Stim-Pack as soon as you have room for one.", "color": Color(0.2, 0.62, 0.24)},
+	{"id": "creature_chillump", "boss": "wildgrass_2", "num": 4, "name": "CHILLUMP", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+		"desc": "Joins you as you enter a car. COLD SNAP: locks the nearest foe in a cage of ice for a long stun.", "color": Color(0.6, 0.92, 1.0)},
+	{"id": "creature_wispaw", "boss": "wildgrass_2", "num": 5, "name": "WISPAW", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+		"desc": "Joins you as you enter a car. WISP CHASE: sets burning wisps on up to three foes; they hop on when one falls.", "color": Color(0.45, 1.0, 0.15)},
 ]
 
 static var _tex_cache: Dictionary = {}

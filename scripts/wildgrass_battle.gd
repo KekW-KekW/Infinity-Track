@@ -572,7 +572,7 @@ func _caught_outro() -> void:
 
 func _cry_pitch() -> float:
 	var i := Creature.KINDS.find(str(foe.get("kind")))
-	return [0.8, 1.3, 0.62, 1.55, 0.5][clampi(i, 0, 4)]
+	return [0.8, 1.3, 0.62, 1.55, 0.5, 1.0, 1.42, 0.72, 1.18, 0.9][clampi(i, 0, 9)]
 
 func _signature_fx() -> void:
 	var kind := str(foe.get("kind"))
@@ -604,6 +604,33 @@ func _signature_fx() -> void:
 			await _volley(11, col, from, to, 0.5, 1.5, 0.4)
 		"gloopcap": # the cap coughs a slow cloud of spores
 			await _volley(14, col, from + Vector3(0, 0.5, 0), to, 1.4, 1.2, 0.75)
+		"sootfist": # crosses the ring in two bounds and swings from the hip
+			var close := _home_p + _dir * 1.1
+			close.y = _home_f.y
+			var dash := create_tween()
+			dash.tween_property(foe, "global_position", _home_f.lerp(close, 0.55), 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			dash.tween_interval(0.07)
+			dash.tween_property(foe, "global_position", close, 0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			await dash.finished
+			foe.call("stretch", 0.12)
+			Star.dust(car, to, Color(1.0, 0.6, 0.18), 34, 5.0)
+			Star.dust(car, close + Vector3(0, 0.2, 0), Color(0.3, 0.26, 0.28), 14, 2.2)
+			var home := create_tween()
+			home.tween_interval(0.2)
+			home.tween_property(foe, "global_position", _home_f, 0.36).set_trans(Tween.TRANS_SINE)
+		"jelliback": # a drift of slow bubbles that all pop at once
+			await _volley(8, Color(1.0, 0.6, 0.82), from + Vector3(0, 0.4, 0), to + Vector3(0, 0.7, 0), 0.9, 1.6, 0.95)
+			Star.dust(car, to + Vector3(0, 0.4, 0), col, 30, 4.2)
+		"nibbloaf": # three heavy pieces of fruit, lobbed underarm one after another
+			for k in 3:
+				await _volley(1, Color(0.95, 0.5, 0.2), from + Vector3(0, 0.2, 0), to, 2.9 - 0.5 * k, 0.35, 0.34)
+		"chillump": # frost runs along the ground, then snaps up under you
+			for k in 5:
+				Star.dust(car, _home_f.lerp(_home_p, 0.18 + 0.18 * k) + Vector3(0, 0.15, 0), Color(0.9, 0.97, 1.0), 9, 1.5)
+				await _wait(0.07)
+			await _volley(7, col, _home_p + Vector3(0, 0.1, 0), to + Vector3(0, 0.6, 0), 0.0, 1.0, 0.16)
+		"wispaw": # its wisps circle wide and come in from every side
+			await _volley(5, col, from + Vector3(0, 0.7, 0), to, 2.2, 3.4, 0.85)
 		_: # cindrake: three fireballs lobbed in high arcs
 			await _volley(3, Color(1.0, 0.55, 0.15), from + Vector3(0, 0.3, 0), to, 2.4, 0.5, 0.55)
 

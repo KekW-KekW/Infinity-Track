@@ -1,13 +1,13 @@
 extends Node3D
 ## One creature of the Wildgrass Car, built in code: bodies lofted along a spine, tapering tubes and puffed fins, painted
 ## with vertex colours and drawn with a soft watercolour shader plus an ink outline
-## (assets/wildgrass_car/shaders/creature_*.gdshader). Five kinds, one per element; every kind is its own design. DATA
+## (assets/wildgrass_car/shaders/creature_*.gdshader). Ten kinds, two per element; every kind is its own design. DATA
 ## holds its name, element, moves and the totem it becomes. The model faces +Z with its feet on y = 0. Heads, arms,
 ## wings, gills and tails are separate parts that sway by themselves; the battle and the summon scripts drive the rest
 ## through hop() / flinch() / set_charge() / faint() / vanish().
 
 const SH := "res://assets/wildgrass_car/shaders/"
-const KINDS: Array[String] = ["cindrake", "tidewyrm", "cragback", "rimewing", "gloopcap"]
+const KINDS: Array[String] = ["cindrake", "tidewyrm", "cragback", "rimewing", "gloopcap", "sootfist", "jelliback", "nibbloaf", "chillump", "wispaw"]
 const DATA := {
 	"cindrake": {"name": "CINDRAKE", "element": "Fire", "color": Color(1.0, 0.5, 0.15), "line": Color(0.21, 0.1, 0.1), "height": 1.45, "gloss": 0.1,
 		"basic": "CLAW RAKE", "signature": "KILN BURST", "charge": "%s stokes the kiln behind its ribs.", "totem": "creature_cindrake"},
@@ -19,6 +19,16 @@ const DATA := {
 		"basic": "WING BUFFET", "signature": "WHITEOUT", "charge": "%s draws the cold in under its wings.", "totem": "creature_rimewing"},
 	"gloopcap": {"name": "GLOOPCAP", "element": "Poison", "color": Color(0.45, 1.0, 0.15), "line": Color(0.12, 0.2, 0.1), "height": 1.1, "gloss": 0.7,
 		"basic": "GOO SLAP", "signature": "SPORE VEIL", "charge": "%s swells. The bulb on its cap begins to smoke.", "totem": "creature_gloopcap"},
+	"sootfist": {"name": "SOOTFIST", "element": "Fire", "color": Color(1.0, 0.5, 0.15), "line": Color(0.1, 0.07, 0.1), "height": 1.3, "gloss": 0.08,
+		"basic": "JAB", "signature": "HAYMAKER", "charge": "%s winds one coal-hot fist all the way back.", "totem": "creature_sootfist"},
+	"jelliback": {"name": "JELLIBACK", "element": "Water", "color": Color(0.35, 0.8, 1.0), "line": Color(0.14, 0.27, 0.33), "height": 1.0, "gloss": 0.6,
+		"basic": "FLIPPER SLAP", "signature": "BUBBLE BURST", "charge": "%s puffs up. Its shell fills with bubbles.", "totem": "creature_jelliback"},
+	"nibbloaf": {"name": "NIBBLOAF", "element": "Earth", "color": Color(0.2, 0.62, 0.24), "line": Color(0.3, 0.17, 0.08), "height": 1.15, "gloss": 0.08,
+		"basic": "HEADBUTT", "signature": "FRUIT FLING", "charge": "%s stops chewing and weighs its snack in one paw.", "totem": "creature_nibbloaf"},
+	"chillump": {"name": "CHILLUMP", "element": "Frozen", "color": Color(0.6, 0.92, 1.0), "line": Color(0.18, 0.27, 0.45), "height": 1.05, "gloss": 0.3,
+		"basic": "SNOWBALL", "signature": "COLD SNAP", "charge": "%s holds its breath. Frost creeps out across the grass.", "totem": "creature_chillump"},
+	"wispaw": {"name": "WISPAW", "element": "Poison", "color": Color(0.45, 1.0, 0.15), "line": Color(0.05, 0.05, 0.09), "height": 1.15, "gloss": 0.1,
+		"basic": "NIP", "signature": "WISP CHASE", "charge": "%s howls without a sound. Its wisps gather.", "totem": "creature_wispaw"},
 }
 
 ## Triangle soup with smooth normals and vertex colours. Alpha below 1 = glowing.
@@ -329,8 +339,8 @@ func _ring(g: Geo, center: Vector3, ax1: Vector3, ax2: Vector3, r: float, col: C
 
 # Fire: a lean ash-grey drake with a furnace grate for a belly, ember spines down its back and a poker-spade tail.
 func _build_cindrake() -> void:
-	var ash := Color(0.86, 0.8, 0.77)
-	var soot := Color(0.34, 0.28, 0.31)
+	var ash := Color(0.84, 0.78, 0.9)
+	var soot := Color(0.38, 0.29, 0.44)
 	var kiln := Color(1.0, 0.66, 0.26)
 	var ember := Color(1.0, 0.5, 0.14, 0.25)
 	var horn := Color(0.27, 0.21, 0.25)
@@ -355,6 +365,9 @@ func _build_cindrake() -> void:
 		g.tube([Vector3(sx * 0.16, 0.32, 0.04), Vector3(sx * 0.17, 0.17, -0.03), Vector3(sx * 0.17, 0.07, 0.02)], [0.078, 0.06, 0.066], [ash, soot, soot], 10)
 		g.blob(Vector3(sx * 0.17, 0.048, 0.09), Vector3(0.085, 0.05, 0.13), soot, Basis.IDENTITY, 12, 8)
 		_claws(g, Vector3(sx * 0.17, 0.04, 0.19), Vector3(0, 0, 1), 3, 0.05, 0.024, 0.09, bone)
+	for sx in [-1.0, 1.0]: # darker scales scattered over the thighs
+		for k in 4:
+			g.blob(Vector3(sx * (0.2 + 0.035 * (k % 2)), 0.5 - 0.055 * k, 0.03 - 0.05 * (k % 2)), Vector3(0.026, 0.03, 0.02), soot.lerp(ash, 0.35), Basis.IDENTITY, 6, 5)
 	_part("Body", g, Vector3.ZERO)
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
@@ -369,8 +382,9 @@ func _build_cindrake() -> void:
 	for sx in [-1.0, 1.0]:
 		var w := Geo.new()
 		var xf := Transform3D(Basis(Vector3.UP, sx * 0.4), Vector3(0, 0, -0.01))
-		w.fin(_outline(web, sx), xf, 0.014, Color(0.93, 0.4, 0.17), Color(1.0, 0.8, 0.32, 0.6))
+		w.fin(_outline(web, sx), xf, 0.014, Color(0.58, 0.36, 0.8), Color(1.0, 0.64, 0.3, 0.6))
 		w.tube([xf * Vector3(0, 0.0, 0.0), xf * Vector3(sx * 0.28, 0.25, 0.0), xf * Vector3(sx * 0.64, 0.34, 0.0)], [0.04, 0.03, 0.012], [soot], 8)
+		w.tube([xf * Vector3(sx * 0.63, 0.335, 0.0), xf * Vector3(sx * 0.7, 0.44, 0.0)], [0.02, 0.0], [bone], 6) # thumb claw
 		for tip in [Vector2(0.7, 0.04), Vector2(0.55, -0.2), Vector2(0.3, -0.3)]:
 			w.tube([xf * Vector3(sx * 0.28, 0.25, 0.0), xf * Vector3(sx * tip.x, tip.y, 0.0)], [0.022, 0.006], [soot], 6)
 		var wing := _part("WingL" if sx < 0.0 else "WingR", w, Vector3(sx * 0.1, 0.95, -0.1))
@@ -408,8 +422,8 @@ func _build_cindrake() -> void:
 # Water: a round river wyrm that sits back on its coiled tail: a sail down its spine, feathery coral gills, paddle
 # flippers and a broad two-lobed fluke.
 func _build_tidewyrm() -> void:
-	var teal := Color(0.2, 0.46, 0.82)
-	var deep := Color(0.13, 0.28, 0.62)
+	var teal := Color(0.16, 0.6, 0.74)
+	var deep := Color(0.1, 0.38, 0.58)
 	var cream := Color(0.86, 0.97, 0.95)
 	var coral := Color(1.0, 0.78, 0.3)
 	var aqua := Color(0.5, 0.9, 0.93)
@@ -514,6 +528,22 @@ func _build_cragback() -> void:
 			var s: Vector3 = c + along * 0.09
 			g.tube([s + Vector3(-0.32, 0, 0) + up * (deep * 0.35), s + Vector3(-0.18, 0, 0) + up * (deep * 0.86), s + up * deep,
 				s + Vector3(0.18, 0, 0) + up * (deep * 0.86), s + Vector3(0.32, 0, 0) + up * (deep * 0.35)], [0.0, 0.017, 0.02, 0.017, 0.0], [vein], 6)
+	var rb := RandomNumberGenerator.new()
+	rb.seed = 77
+	for i in 9: # barnacles on the plates
+		var u := rb.randf_range(0.12, 0.92)
+		var c: Vector3 = (sp[1] as Vector3).lerp(sp[5], 0.12 + u * 0.8)
+		var p := c + up * (lerpf(0.24, 0.3, sin(u * PI)) * 0.8 + 0.07) + Vector3(rb.randf_range(-0.17, 0.17), 0, 0)
+		var rr := rb.randf_range(0.022, 0.036)
+		g.tube([p - up * 0.03, p + up * 0.03], [rr * 1.35, rr * 0.8], [bone.darkened(0.14)], 7)
+		g.blob(p + up * 0.03, Vector3(rr * 0.62, rr * 0.3, rr * 0.62), dusk.darkened(0.55), pb, 6, 4)
+	for sx in [-1.0, 1.0]: # a coral fan rooted on the plates behind each shoulder
+		var foot: Vector3 = (sp[1] as Vector3).lerp(sp[5], 0.6) + up * 0.29 + Vector3(sx * 0.2, 0, 0)
+		var ccol := Color(0.97, 0.48, 0.44) if sx > 0.0 else Color(0.26, 0.78, 0.74)
+		for b in 4:
+			var reach := Vector3(sx * (0.05 * b - 0.02), 0.0, 0.0) + up * (0.21 - 0.02 * b) + along * (0.06 * (b - 1.5))
+			g.tube([foot, foot + reach * 0.5 + up * 0.02, foot + reach], [0.026, 0.02, 0.012], [ccol], 6)
+			g.blob(foot + reach, Vector3.ONE * 0.023, ccol.lightened(0.25), Basis.IDENTITY, 6, 5)
 	for sx in [-1.0, 1.0]:
 		g.blob(Vector3(sx * 0.25, 0.3, -0.2), Vector3(0.17, 0.2, 0.2), dusk, Basis.IDENTITY, 16, 10)
 		g.tube([Vector3(sx * 0.27, 0.2, -0.16), Vector3(sx * 0.28, 0.08, -0.12)], [0.115, 0.105], [dusk], 12)
@@ -533,6 +563,10 @@ func _build_cragback() -> void:
 			ar.tube([root, root + lean * 0.6 + Vector3(0, 0.03, 0), root + lean], [0.022, 0.018, 0.0], [moss, leaf], 5)
 		ar.blob(Vector3(sx * 0.115, -0.33, 0.15), Vector3(0.17, 0.12, 0.17), slate, Basis.IDENTITY, 14, 10) # stone bracer
 		_ring(ar, Vector3(sx * 0.115, -0.33, 0.15), Vector3(0.172, 0, 0), Vector3(0, 0, 0.172), 0.014, vein)
+		for k in 2: # kelp snagged on the bracer
+			ar.fin(PackedVector2Array([Vector2(-0.03, 0.0), Vector2(0.03, 0.0), Vector2(0.045, -0.09), Vector2(0.02, -0.19), Vector2(0.035, -0.27), Vector2(0.0, -0.33),
+				Vector2(-0.03, -0.24), Vector2(-0.012, -0.14), Vector2(-0.04, -0.07)]),
+				_sheet(Vector3(sx * (0.27 - 0.02 * k), -0.36, 0.1 + 0.11 * k), Vector3(0.3 * sx, 0, 1.0 - 0.5 * k), Vector3(sx * 0.25, 1, 0)), 0.012, Color(0.2, 0.5, 0.3), Color(0.42, 0.72, 0.38))
 		ar.blob(Vector3(sx * 0.12, -0.52, 0.26), Vector3(0.15, 0.11, 0.16), dusk, Basis.IDENTITY, 14, 10)
 		_claws(ar, Vector3(sx * 0.12, -0.55, 0.38), Vector3(0, -0.25, 1), 3, 0.085, 0.045, 0.17, bone)
 		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.36, 0.68, 0.2))
@@ -543,6 +577,7 @@ func _build_cragback() -> void:
 	h.blob(Vector3(0, -0.105, 0.2), Vector3(0.19, 0.075, 0.175), belly, Basis.IDENTITY, 16, 10)
 	h.blob(Vector3(0, 0.135, 0.09), Vector3(0.245, 0.07, 0.17), slate, Basis.IDENTITY, 18, 10) # brow slab
 	h.blob(Vector3(0, 0.17, -0.03), Vector3(0.14, 0.05, 0.1), moss, Basis.IDENTITY, 10, 6)
+	h.blob(Vector3(0.1, 0.2, 0.1), Vector3(0.075, 0.012, 0.05), Color(0.42, 0.9, 0.95, 0.4), Basis.IDENTITY, 10, 4) # a tide pool on its brow
 	h.tube([Vector3(0, 0.03, 0.33), Vector3(0, 0.14, 0.4), Vector3(0, 0.25, 0.39)], [0.07, 0.05, 0.0], [pale, pale, bone], 8) # nose horn
 	h.tube([Vector3(-0.12, -0.09, 0.31), Vector3(-0.17, -0.03, 0.36), Vector3(-0.22, 0.07, 0.35)], [0.04, 0.032, 0.0], [bone], 7) # tusks: one long and splayed,
 	h.tube([Vector3(0.12, -0.09, 0.31), Vector3(0.14, -0.045, 0.355), Vector3(0.135, -0.005, 0.36)], [0.034, 0.028, 0.0], [bone], 7) # one a stub
@@ -578,7 +613,11 @@ func _build_rimewing() -> void:
 	var g := Geo.new()
 	g.loft(tp, tw, td, deep, frost, 0.3, 24)
 	var heart := _on_loft(tp, tw, td, 0.79, 0.0, 1.0, 0.0)
-	g.tube([heart + Vector3(0, 0.1, -0.02), heart + Vector3(0, 0.0, 0.03), heart - Vector3(0, 0.1, 0.02)], [0.0, 0.06, 0.0], [ice], 4) # the crystal heart
+	g.blob(heart + Vector3(0, 0, 0.012), Vector3(0.064, 0.064, 0.046), Color(1.0, 0.86, 0.96, 0.4), Basis.IDENTITY, 12, 8) # the pearl it carries in its chest
+	_ring(g, heart + Vector3(0, 0, 0.004), Vector3(0.072, 0, 0), Vector3(0, 0.072, 0), 0.016, frost, 14)
+	for k in 6: # frost petals round it
+		var pa := TAU * k / 6.0 + 0.5
+		g.tube([heart + Vector3(cos(pa) * 0.075, sin(pa) * 0.075, 0.0), heart + Vector3(cos(pa) * 0.14, sin(pa) * 0.14, -0.014)], [0.02, 0.0], [ice], 4)
 	g.tube([Vector3(0, 0.92, 0.06), Vector3(0, 1.02, 0.09), Vector3(0, 1.12, 0.15), Vector3(0, 1.18, 0.2)], [0.1, 0.086, 0.08, 0.08], [deep, deep, mid, mid], 12) # long neck
 	for k in 9: # a collar of ice needles where the neck meets the chest
 		var a := TAU * k / 9.0
@@ -668,6 +707,11 @@ func _build_gloopcap() -> void:
 		var p := _on_loft(tp, tw, td, r.randf_range(0.26, 0.4), clampf(cos(a) * 0.4, -0.38, 0.38), 1.0 if sin(a) > 0.0 else -1.0, -0.01)
 		g.tube([p + Vector3(0, 0.03, 0), p - Vector3(0, 0.1, 0)], [0.03, 0.018], [goo], 8)
 		g.blob(p - Vector3(0, 0.125, 0), Vector3(0.036, 0.046, 0.036), goo, Basis.IDENTITY, 10, 8)
+	for k in 2: # rolls where it sags
+		var fold: Array = []
+		for j in 7:
+			fold.append(_on_loft(tp, tw, td, 0.19 + 0.1 * k - 0.02 * cos((j - 3) * 0.6), (j - 3) * 0.09, 1.0, 0.004))
+		g.tube(fold, [0.0, 0.012, 0.016, 0.018, 0.016, 0.012, 0.0], [murk], 6)
 	for i in 7: # bubbles under the skin
 		g.blob(_on_loft(tp, tw, td, r.randf_range(0.14, 0.56), r.randf_range(-0.32, 0.32), 1.0 if i % 3 != 0 else -1.0, -0.018), Vector3.ONE * r.randf_range(0.028, 0.05), pale, Basis.IDENTITY, 8, 6)
 	for sx in [-1.0, 1.0]:
@@ -714,6 +758,411 @@ func _build_gloopcap() -> void:
 	_derp_eye(e, Vector3(big.x, 0.02, big.z), Vector3(0.095, 0.1, 0.055), Vector2(-0.6, 0.65), 0.28)
 	_derp_eye(e, Vector3(small.x, -0.01, small.z), Vector3(0.056, 0.06, 0.04), Vector2(0.75, -0.4), 0.32)
 	_eyes_part(e, Vector3(0, 0.64, 0), body)
+
+# Fire: a stocky alley-cat boxer. Coal fur, linen wraps, mitts whose knuckles glow like stoked coals, a singed
+# neckerchief, one chewed ear and an ember on the end of its bottlebrush tail.
+func _build_sootfist() -> void:
+	var coal := Color(0.29, 0.26, 0.33)
+	var dusk := Color(0.17, 0.15, 0.21)
+	var chest := Color(0.66, 0.6, 0.63)
+	var ember := Color(1.0, 0.5, 0.14, 0.25)
+	var hot := Color(1.0, 0.8, 0.32, 0.4)
+	var linen := Color(0.95, 0.9, 0.78)
+	var scarf := Color(0.87, 0.27, 0.16)
+	var pink := Color(1.0, 0.6, 0.66)
+	var bone := Color(0.98, 0.95, 0.87)
+	var tp := [Vector3(0, 0.26, -0.02), Vector3(0, 0.3, -0.02), Vector3(0, 0.4, -0.01), Vector3(0, 0.55, 0.0), Vector3(0, 0.7, 0.02), Vector3(0, 0.8, 0.03), Vector3(0, 0.87, 0.04)]
+	var tw := [0.0, 0.17, 0.24, 0.27, 0.29, 0.24, 0.14]
+	var td := [0.0, 0.15, 0.2, 0.22, 0.22, 0.18, 0.11]
+	var g := Geo.new()
+	g.loft(tp, tw, td, coal, chest, 0.5, 24)
+	for k in 5: # chest tuft
+		var a := _on_loft(tp, tw, td, 0.73 - 0.03 * absf(k - 2.0), (k - 2) * 0.05, 1.0, -0.012)
+		g.tube([a, a + Vector3((k - 2) * 0.014, -0.1, 0.05)], [0.036, 0.0], [chest], 6)
+	for k in 3: # darker stripes over the back
+		var bar: Array = []
+		for j in 5:
+			bar.append(_on_loft(tp, tw, td, 0.46 + 0.12 * k - 0.02 * absf(j - 2.0), (j - 2) * 0.09, -1.0, 0.004))
+		g.tube(bar, [0.0, 0.02, 0.025, 0.02, 0.0], [dusk], 6)
+	for sx in [-1.0, 1.0]:
+		g.blob(Vector3(sx * 0.16, 0.28, 0.0), Vector3(0.12, 0.15, 0.14), coal, Basis.IDENTITY, 14, 10)
+		g.tube([Vector3(sx * 0.17, 0.2, 0.03), Vector3(sx * 0.18, 0.1, 0.0), Vector3(sx * 0.18, 0.05, 0.03)], [0.08, 0.065, 0.07], [coal, dusk, dusk], 10)
+		g.blob(Vector3(sx * 0.18, 0.045, 0.09), Vector3(0.095, 0.05, 0.14), dusk, Basis.IDENTITY, 12, 8)
+		_claws(g, Vector3(sx * 0.18, 0.035, 0.2), Vector3(0, 0, 1), 3, 0.05, 0.022, 0.07, bone)
+	# the neckerchief: a knotted band and two singed tails
+	_ring(g, Vector3(0, 0.865, 0.04), Vector3(0.175, 0, 0), Vector3(0, 0.03, 0.15), 0.048, scarf, 18)
+	g.blob(Vector3(0.1, 0.845, 0.175), Vector3(0.055, 0.05, 0.045), scarf, Basis.IDENTITY, 8, 6)
+	for k in 2:
+		g.fin(PackedVector2Array([Vector2(0, 0.02), Vector2(0.07, -0.05), Vector2(0.055, -0.25), Vector2(0.0, -0.17), Vector2(-0.05, -0.27), Vector2(-0.065, -0.05)]),
+			_sheet(Vector3(0.1 + 0.03 * k, 0.83, 0.2), Vector3(1.0, 0.0, -0.25 - 0.55 * k), Vector3(0.2 * (k * 2 - 1), 1.0, 0.25)), 0.014, scarf, Color(1.0, 0.62, 0.2, 0.5))
+	_part("Body", g, Vector3.ZERO)
+	for sx in [-1.0, 1.0]:
+		var ar := Geo.new()
+		var elbow := Vector3(sx * 0.13, -0.17, 0.05)
+		var wrist := Vector3(sx * 0.1, -0.3, 0.22)
+		ar.blob(Vector3.ZERO, Vector3(0.11, 0.1, 0.1), coal, Basis.IDENTITY, 12, 8)
+		ar.tube([Vector3.ZERO, elbow, wrist], [0.085, 0.08, 0.1], [coal], 12)
+		var ax := (wrist - elbow).normalized()
+		var u := ax.cross(Vector3.UP).normalized()
+		for k in 3: # linen wraps
+			var c := elbow.lerp(wrist, 0.3 + 0.26 * k)
+			_ring(ar, c, u * (0.09 + 0.007 * k), ax.cross(u) * (0.09 + 0.007 * k), 0.022, linen, 12)
+		var fist := wrist + Vector3(0.0, -0.06, 0.09)
+		ar.blob(fist, Vector3(0.15, 0.135, 0.15), dusk, Basis.IDENTITY, 16, 12)
+		for k in 4: # knuckles
+			ar.blob(fist + Vector3((k - 1.5) * 0.065, -0.02, 0.132 - 0.012 * absf(k - 1.5)), Vector3(0.036, 0.042, 0.03), ember if k % 2 == 0 else hot, Basis.IDENTITY, 8, 6)
+		ar.tube([fist + Vector3(-sx * 0.11, 0.02, 0.04), fist + Vector3(-sx * 0.17, 0.05, 0.1)], [0.05, 0.04], [dusk], 8) # thumb
+		ar.blob(fist + Vector3(-sx * 0.18, 0.055, 0.11), Vector3(0.045, 0.045, 0.045), dusk, Basis.IDENTITY, 8, 6)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.3, 0.74, 0.04))
+		_wobble(arm, Vector3(0.12, 0.0, 0.05), 1.7, sx * 1.2)
+	var tl := Geo.new()
+	var tpts: Array[Vector3] = [Vector3(0, 0, 0), Vector3(0, 0.0, -0.16), Vector3(0.03, 0.12, -0.3), Vector3(0.07, 0.3, -0.34), Vector3(0.09, 0.46, -0.27)]
+	tl.tube(tpts, [0.06, 0.07, 0.085, 0.095, 0.06], [coal, coal, coal, dusk, dusk], 12)
+	tl.blob(tpts[4] + Vector3(0.0, 0.05, 0.02), Vector3(0.075, 0.09, 0.075), ember, Basis.IDENTITY, 10, 8)
+	tl.tube([tpts[4] + Vector3(0, 0.1, 0.02), tpts[4] + Vector3(0.02, 0.25, 0.06)], [0.048, 0.0], [hot], 6)
+	for k in 4: # bottlebrush fur
+		var b := tpts[2].lerp(tpts[3], k / 3.0)
+		tl.tube([b, b + Vector3(0.0, -0.03, -0.15)], [0.05, 0.0], [dusk], 6)
+	var tail := _part("Tail", tl, Vector3(0, 0.36, -0.2))
+	_wobble(tail, Vector3(0.0, 0.25, 0.08), 1.5)
+	var h := Geo.new()
+	h.blob(Vector3(0, 0.18, 0.0), Vector3(0.28, 0.235, 0.25), coal, Basis.IDENTITY, 24, 16)
+	h.blob(Vector3(0, 0.09, 0.19), Vector3(0.14, 0.095, 0.1), chest, Basis.IDENTITY, 16, 10) # muzzle
+	h.blob(Vector3(0, 0.135, 0.287), Vector3(0.032, 0.022, 0.02), pink, Basis.IDENTITY, 8, 6) # nose
+	h.blob(Vector3(0, 0.045, 0.24), Vector3(0.075, 0.042, 0.04), Color(0.22, 0.1, 0.17), Basis.IDENTITY, 12, 8) # mouth
+	h.tube([Vector3(0.045, 0.075, 0.268), Vector3(0.05, 0.02, 0.282)], [0.017, 0.0], [bone], 6)
+	_tongue(h, [Vector3(-0.01, 0.04, 0.22), Vector3(-0.02, 0.03, 0.287), Vector3(-0.04, -0.02, 0.312), Vector3(-0.055, -0.09, 0.312), Vector3(-0.06, -0.118, 0.306)], 0.036)
+	for sx in [-1.0, 1.0]:
+		var tall := 0.21 if sx > 0.0 else 0.1 # the left ear was chewed down to a stub long ago
+		var tip := Vector3(sx * 0.245, 0.33 + tall, -0.04)
+		h.tube([Vector3(sx * 0.17, 0.33, -0.02), Vector3(sx * 0.215, 0.33 + tall * 0.6, -0.03), tip], [0.085, 0.06, 0.0 if sx > 0.0 else 0.04], [coal, coal, dusk], 8)
+		if sx < 0.0:
+			h.blob(tip, Vector3(0.042, 0.03, 0.04), dusk, Basis.IDENTITY, 8, 6)
+		h.blob(Vector3(sx * 0.2, 0.36 + tall * 0.3, 0.025), Vector3(0.035, tall * 0.32, 0.02), pink, Basis(Vector3(0, 0, 1), -sx * 0.25), 8, 6)
+		for k in 3: # cheek ruff
+			h.tube([Vector3(sx * 0.22, 0.14 - 0.06 * k, 0.06), Vector3(sx * (0.37 - 0.03 * k), 0.1 - 0.09 * k, 0.03)], [0.055, 0.0], [coal], 6)
+		for k in 2: # whiskers
+			h.tube([Vector3(sx * 0.1, 0.1 - 0.03 * k, 0.26), Vector3(sx * 0.2, 0.125 - 0.06 * k, 0.26), Vector3(sx * 0.31, 0.12 - 0.1 * k, 0.23)], [0.007, 0.006, 0.0], [linen], 4)
+	for k in 3: # scruff between the ears
+		h.tube([Vector3((k - 1) * 0.06, 0.39, -0.02), Vector3((k - 1) * 0.09, 0.51 - 0.03 * absf(k - 1.0), -0.07)], [0.05, 0.0], [dusk], 6)
+	var head := _part("Head", h, Vector3(0, 0.9, 0.05))
+	_wobble(head, Vector3(0.05, 0.12, 0.04), 1.2)
+	var e := Geo.new() # one eye on the crowd, one on its own nose
+	_derp_eye(e, Vector3(-0.115, 0.012, 0.2), Vector3(0.078, 0.084, 0.046), Vector2(-0.6, 0.7), 0.3, Color(1.0, 0.72, 0.2))
+	_derp_eye(e, Vector3(0.11, -0.01, 0.21), Vector3(0.055, 0.06, 0.036), Vector2(-0.8, -0.35), 0.32, Color(1.0, 0.72, 0.2))
+	_eyes_part(e, Vector3(0, 0.22, 0), head)
+
+# Water: a turtle pup under a dome of pink jelly. Bubbles and a lost starfish ride on the shell, it drips, and a dollop
+# of the stuff sits on its head like a cap.
+func _build_jelliback() -> void:
+	var skin := Color(0.56, 0.88, 0.8)
+	var deep := Color(0.27, 0.62, 0.66)
+	var cream := Color(0.95, 0.99, 0.9)
+	var jelly := Color(1.0, 0.56, 0.76, 0.72)
+	var jelly_d := Color(0.92, 0.4, 0.64)
+	var bubble := Color(1.0, 0.88, 0.94, 0.35)
+	var star := Color(1.0, 0.72, 0.3)
+	var tp := [Vector3(0, 0.02, 0.0), Vector3(0, 0.06, 0.0), Vector3(0, 0.16, 0.0), Vector3(0, 0.32, 0.01), Vector3(0, 0.48, 0.03), Vector3(0, 0.6, 0.05)]
+	var tw := [0.0, 0.22, 0.3, 0.31, 0.25, 0.15]
+	var td := [0.0, 0.2, 0.26, 0.26, 0.2, 0.12]
+	var g := Geo.new()
+	g.loft(tp, tw, td, skin, cream, 0.25, 24)
+	for k in 3: # soft plates down the belly
+		var bar: Array = []
+		for j in 5:
+			bar.append(_on_loft(tp, tw, td, 0.2 + 0.11 * k + 0.015 * absf(j - 2.0), (j - 2) * 0.075, 1.0, 0.002))
+		g.tube(bar, [0.0, 0.009, 0.01, 0.009, 0.0], [deep], 5)
+	var sc := Vector3(0, 0.37, -0.17) # the shell
+	var sr := Vector3(0.38, 0.37, 0.27)
+	g.blob(sc, sr, jelly, Basis.IDENTITY, 26, 16)
+	_ring(g, sc + Vector3(0, 0, 0.1), Vector3(0.355, 0, 0), Vector3(0, 0.345, 0), 0.04, cream, 24)
+	var r := RandomNumberGenerator.new()
+	r.seed = 61
+	for i in 12: # bubbles caught in it
+		var a := r.randf_range(0.0, TAU)
+		var up := r.randf_range(-0.55, 0.9)
+		var cr := sqrt(1.0 - up * up)
+		var dir := Vector3(cos(a) * cr, up, -absf(sin(a)) * cr - 0.25).normalized()
+		g.blob(sc + dir * sr * 0.985, Vector3.ONE * r.randf_range(0.02, 0.048), bubble, Basis.IDENTITY, 8, 6)
+	var sf := sc + Vector3(0.1, 0.5, -0.82).normalized() * sr # the starfish that got stuck
+	for k in 5:
+		var a := TAU * k / 5.0 + 0.3
+		g.tube([sf, sf + Vector3(cos(a) * 0.085, sin(a) * 0.075, sin(a) * 0.03 + 0.01)], [0.03, 0.0], [star], 6)
+	g.blob(sf, Vector3(0.036, 0.036, 0.026), star.lightened(0.2), Basis.IDENTITY, 8, 6)
+	var rim_at: Array[float] = [1.05, 1.17, 1.83, 1.95]
+	for k in 4: # drips off the rim
+		var a := PI * rim_at[k]
+		var p := sc + Vector3(cos(a) * 0.36, sin(a) * 0.35, 0.08)
+		var drop := 0.06 + 0.035 * (k % 2)
+		g.tube([p + Vector3(0, 0.03, 0), p - Vector3(0, drop, 0)], [0.032, 0.02], [jelly_d], 8)
+		g.blob(p - Vector3(0, drop + 0.025, 0), Vector3(0.034, 0.042, 0.034), jelly_d, Basis.IDENTITY, 8, 6)
+	for sx in [-1.0, 1.0]: # hind flippers splayed on the ground
+		var turn := Basis(Vector3.UP, -sx * 0.6)
+		g.blob(Vector3(sx * 0.3, 0.05, 0.2), Vector3(0.17, 0.045, 0.11), deep, turn, 14, 8)
+		for k in 3:
+			g.blob(Vector3(sx * 0.3, 0.05, 0.2) + turn * Vector3(sx * 0.15, 0.0, (k - 1) * 0.06), Vector3(0.036, 0.03, 0.036), skin, Basis.IDENTITY, 8, 6)
+	g.tube([Vector3(0, 0.08, -0.38), Vector3(0, 0.05, -0.5), Vector3(0, 0.09, -0.58)], [0.055, 0.04, 0.0], [skin], 8) # stub of a tail
+	_part("Body", g, Vector3.ZERO)
+	for sx in [-1.0, 1.0]:
+		var ar := Geo.new()
+		var lean := Basis(Vector3(0, 0, 1), sx * 0.55)
+		ar.blob(lean * Vector3(0, -0.17, 0.03), Vector3(0.08, 0.21, 0.05), skin, lean, 14, 10)
+		ar.blob(lean * Vector3(0, -0.33, 0.035), Vector3(0.06, 0.07, 0.042), deep, lean, 10, 8)
+		for k in 2:
+			ar.blob(lean * Vector3(0.02 * (k * 2 - 1), -0.12 - 0.1 * k, 0.072), Vector3(0.022, 0.026, 0.014), deep, lean, 6, 5)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.26, 0.47, 0.1))
+		_wobble(arm, Vector3(0.1, 0.0, 0.16), 1.5, sx * 1.4)
+	var h := Geo.new()
+	h.blob(Vector3(0, 0.17, 0.02), Vector3(0.25, 0.21, 0.23), skin, Basis.IDENTITY, 24, 16)
+	h.blob(Vector3(0, 0.1, 0.19), Vector3(0.13, 0.085, 0.09), cream, Basis.IDENTITY, 14, 10)
+	h.tube([Vector3(0, 0.15, 0.25), Vector3(0, 0.128, 0.31), Vector3(0, 0.085, 0.305)], [0.045, 0.034, 0.0], [star.lerp(cream, 0.45)], 8) # a blunt little beak
+	h.blob(Vector3(0, 0.05, 0.225), Vector3(0.07, 0.036, 0.04), Color(0.26, 0.1, 0.2), Basis.IDENTITY, 12, 8)
+	_tongue(h, [Vector3(0.01, 0.045, 0.21), Vector3(0.02, 0.035, 0.272), Vector3(0.04, -0.015, 0.297), Vector3(0.055, -0.08, 0.297), Vector3(0.06, -0.107, 0.292)], 0.036)
+	h.blob(Vector3(0, 0.335, -0.03), Vector3(0.19, 0.09, 0.18), jelly, Basis.IDENTITY, 18, 10) # the jelly cap
+	for k in 4:
+		var a := -0.9 + 0.75 * k
+		var p := Vector3(sin(a) * 0.19, 0.3, cos(a) * 0.15 - 0.02)
+		var drop := 0.05 + 0.035 * (k % 2)
+		h.tube([p + Vector3(0, 0.03, 0), p - Vector3(0, drop, 0)], [0.03, 0.02], [jelly_d], 8)
+		h.blob(p - Vector3(0, drop + 0.02, 0), Vector3(0.03, 0.038, 0.03), jelly_d, Basis.IDENTITY, 8, 6)
+	for sx in [-1.0, 1.0]:
+		h.blob(Vector3(sx * 0.175, 0.08, 0.14), Vector3(0.045, 0.03, 0.03), Color(1.0, 0.66, 0.74), Basis.IDENTITY, 8, 6) # blush
+	var head := _part("Head", h, Vector3(0, 0.6, 0.08))
+	_wobble(head, Vector3(0.05, 0.1, 0.06), 1.0)
+	var e := Geo.new() # the small eye checks its nose, the big one checks the floor
+	_derp_eye(e, Vector3(-0.11, 0.01, 0.195), Vector3(0.06, 0.066, 0.04), Vector2(0.8, 0.3), 0.32)
+	_derp_eye(e, Vector3(0.115, 0.0, 0.19), Vector3(0.084, 0.092, 0.05), Vector2(0.35, -0.8), 0.3)
+	_eyes_part(e, Vector3(0, 0.2, 0), head)
+	var bb := Geo.new() # bubbles that never quite leave
+	bb.blob(Vector3.ZERO, Vector3.ONE * 0.06, bubble, Basis.IDENTITY, 12, 8)
+	bb.blob(Vector3(0.12, 0.1, 0.03), Vector3.ONE * 0.04, bubble, Basis.IDENTITY, 10, 8)
+	bb.blob(Vector3(-0.06, 0.16, -0.02), Vector3.ONE * 0.028, bubble, Basis.IDENTITY, 8, 6)
+	var bub := _part("Bubbles", bb, Vector3(0.3, 0.9, -0.2))
+	_wobble(bub, Vector3(0.0, 0.5, 0.2), 0.7)
+
+# Earth: a loaf-round glutton. Golden, toasted on top and scored like bread, cheeks stuffed, a sprout on its head, and
+# a half-eaten gourd it will not put down.
+func _build_nibbloaf() -> void:
+	var honey := Color(0.97, 0.77, 0.34)
+	var crust := Color(0.72, 0.46, 0.2)
+	var cream := Color(1.0, 0.95, 0.8)
+	var pink := Color(1.0, 0.62, 0.66)
+	var leaf := Color(0.3, 0.62, 0.25)
+	var rind := Color(0.78, 0.36, 0.2)
+	var flesh := Color(1.0, 0.9, 0.62)
+	var white := Color(1.0, 0.99, 0.94)
+	var tp := [Vector3(0, 0.02, 0.0), Vector3(0, 0.07, 0.0), Vector3(0, 0.18, 0.0), Vector3(0, 0.36, 0.01), Vector3(0, 0.54, 0.02), Vector3(0, 0.68, 0.04), Vector3(0, 0.77, 0.05)]
+	var tw := [0.0, 0.3, 0.4, 0.44, 0.38, 0.27, 0.16]
+	var td := [0.0, 0.27, 0.36, 0.39, 0.33, 0.24, 0.14]
+	var g := Geo.new()
+	g.loft(tp, tw, td, honey, cream, 0.3, 28)
+	for k in 3: # scored like a loaf across the back
+		var cut: Array = []
+		for j in 5:
+			cut.append(_on_loft(tp, tw, td, 0.3 + 0.13 * k + 0.035 * (j - 2), (j - 2) * 0.1, -1.0, 0.004))
+		g.tube(cut, [0.0, 0.022, 0.027, 0.022, 0.0], [crust], 6)
+	for sx in [-1.0, 1.0]: # feet stuck straight out, soles to the world
+		var f := Vector3(sx * 0.29, 0.1, 0.36)
+		g.blob(f, Vector3(0.13, 0.12, 0.15), honey, Basis.IDENTITY, 14, 10)
+		g.blob(f + Vector3(0, -0.012, 0.128), Vector3(0.055, 0.05, 0.03), pink, Basis.IDENTITY, 8, 6)
+		for k in 3:
+			g.blob(f + Vector3((k - 1) * 0.06, 0.07 - 0.015 * absf(k - 1.0), 0.118), Vector3(0.026, 0.026, 0.02), pink, Basis.IDENTITY, 6, 5)
+	_part("Body", g, Vector3.ZERO)
+	for sx in [-1.0, 1.0]: # arms wrapped round the snack
+		var ar := Geo.new()
+		ar.blob(Vector3.ZERO, Vector3(0.11, 0.1, 0.1), honey, Basis.IDENTITY, 12, 8)
+		ar.tube([Vector3.ZERO, Vector3(-sx * 0.05, -0.08, 0.16), Vector3(-sx * 0.17, -0.1, 0.27)], [0.1, 0.085, 0.075], [honey], 10)
+		ar.blob(Vector3(-sx * 0.19, -0.1, 0.29), Vector3(0.078, 0.072, 0.072), honey, Basis.IDENTITY, 10, 8)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.34, 0.56, 0.1))
+		_wobble(arm, Vector3(0.05, 0.0, 0.03), 2.2, sx)
+	var sn := Geo.new() # the gourd, with a bite out of its shoulder
+	sn.blob(Vector3(0, -0.02, 0), Vector3(0.15, 0.14, 0.14), rind, Basis.IDENTITY, 18, 12)
+	sn.blob(Vector3(-0.01, 0.1, 0.0), Vector3(0.1, 0.1, 0.1), rind, Basis.IDENTITY, 14, 10)
+	sn.blob(Vector3(0.055, 0.135, 0.05), Vector3(0.085, 0.062, 0.08), flesh, Basis.IDENTITY, 12, 8)
+	for k in 4: # tooth marks round the bite
+		var a := 0.3 + 1.0 * k
+		sn.blob(Vector3(0.055 + cos(a) * 0.07, 0.15, 0.05 + sin(a) * 0.065), Vector3(0.028, 0.03, 0.028), flesh.darkened(0.14), Basis.IDENTITY, 6, 5)
+	sn.tube([Vector3(-0.05, 0.18, -0.03), Vector3(-0.07, 0.24, -0.04), Vector3(-0.1, 0.28, -0.03)], [0.022, 0.016, 0.012], [crust], 6)
+	sn.fin(PackedVector2Array([Vector2(0, 0), Vector2(0.06, 0.05), Vector2(0.15, 0.03), Vector2(0.07, -0.04)]),
+		_sheet(Vector3(-0.1, 0.28, -0.03), Vector3(-1.0, 0.25, 0.3), Vector3(0, 1, 0)), 0.012, leaf, leaf.lightened(0.35))
+	var snack := _part("Snack", sn, Vector3(0.0, 0.48, 0.43))
+	_wobble(snack, Vector3(0.04, 0.0, 0.05), 2.2)
+	var tl := Geo.new() # a bun of a tail with its own leaf
+	tl.blob(Vector3.ZERO, Vector3(0.13, 0.12, 0.12), honey, Basis.IDENTITY, 14, 10)
+	tl.blob(Vector3(0, 0.05, -0.03), Vector3(0.1, 0.075, 0.09), crust, Basis.IDENTITY, 12, 8)
+	tl.fin(PackedVector2Array([Vector2(0, 0), Vector2(0.05, 0.06), Vector2(0.13, 0.04), Vector2(0.06, -0.03)]),
+		_sheet(Vector3(0, 0.11, -0.03), Vector3(0.6, 0.6, -0.5), Vector3(0, 1, 0)), 0.012, leaf, leaf.lightened(0.35))
+	var tail := _part("Tail", tl, Vector3(0, 0.17, -0.38))
+	_wobble(tail, Vector3(0.0, 0.2, 0.0), 2.0)
+	var h := Geo.new()
+	h.blob(Vector3(0, 0.2, 0.02), Vector3(0.33, 0.27, 0.29), honey, Basis.IDENTITY, 26, 16)
+	h.blob(Vector3(0, 0.37, -0.04), Vector3(0.26, 0.12, 0.23), crust, Basis.IDENTITY, 18, 10) # toasted crown
+	for sx in [-1.0, 1.0]:
+		h.blob(Vector3(sx * 0.22, 0.1, 0.15), Vector3(0.16, 0.14, 0.14), cream.lerp(honey, 0.35), Basis.IDENTITY, 16, 12) # cheeks full of food
+		h.blob(Vector3(sx * 0.27, 0.44, -0.04), Vector3(0.095, 0.095, 0.05), crust, Basis.IDENTITY, 12, 8) # round ears
+		h.blob(Vector3(sx * 0.27, 0.44, -0.002), Vector3(0.055, 0.055, 0.025), pink, Basis.IDENTITY, 8, 6)
+		for k in 3: # crumbs
+			h.blob(Vector3(sx * (0.15 + 0.07 * k), 0.02 + 0.05 * k, 0.285 - 0.03 * k), Vector3.ONE * (0.018 - 0.003 * k), flesh, Basis.IDENTITY, 6, 5)
+	h.blob(Vector3(0, 0.14, 0.27), Vector3(0.1, 0.07, 0.07), cream, Basis.IDENTITY, 12, 8) # muzzle
+	h.blob(Vector3(0, 0.185, 0.337), Vector3(0.03, 0.02, 0.02), crust.darkened(0.35), Basis.IDENTITY, 8, 6) # nose
+	h.blob(Vector3(0, 0.095, 0.315), Vector3(0.05, 0.03, 0.03), Color(0.3, 0.12, 0.16), Basis.IDENTITY, 10, 6) # mouth
+	for sx in [-1.0, 1.0]: # buck teeth
+		h.blob(Vector3(sx * 0.017, 0.108, 0.343), Vector3(0.017, 0.026, 0.012), white, Basis.IDENTITY, 8, 6)
+	_tongue(h, [Vector3(0.02, 0.085, 0.3), Vector3(0.04, 0.07, 0.352), Vector3(0.075, 0.02, 0.368), Vector3(0.1, -0.04, 0.362), Vector3(0.105, -0.062, 0.357)], 0.03)
+	h.tube([Vector3(0, 0.46, -0.04), Vector3(0.01, 0.56, -0.05), Vector3(0.03, 0.63, -0.03)], [0.022, 0.018, 0.014], [leaf], 6) # the sprout
+	var lf := PackedVector2Array([Vector2(0, 0), Vector2(0.05, 0.06), Vector2(0.15, 0.07), Vector2(0.21, 0.0), Vector2(0.13, -0.05), Vector2(0.05, -0.04)])
+	h.fin(lf, _sheet(Vector3(0.03, 0.63, -0.03), Vector3(1.0, 0.45, 0.2), Vector3(0, 1, 0)), 0.012, leaf, leaf.lightened(0.35))
+	h.fin(lf, _sheet(Vector3(0.03, 0.63, -0.03), Vector3(-1.0, 0.7, -0.15), Vector3(0, 1, 0)), 0.012, leaf, leaf.lightened(0.35))
+	var head := _part("Head", h, Vector3(0, 0.74, 0.06))
+	_wobble(head, Vector3(0.04, 0.08, 0.05), 2.2)
+	var e := Geo.new() # the little eye never leaves the snack; the big one has wandered off
+	_derp_eye(e, Vector3(-0.125, 0.0, 0.252), Vector3(0.06, 0.066, 0.04), Vector2(0.45, -0.85), 0.32)
+	_derp_eye(e, Vector3(0.125, 0.012, 0.247), Vector3(0.084, 0.092, 0.05), Vector2(0.7, 0.6), 0.3)
+	_eyes_part(e, Vector3(0, 0.27, 0), head)
+
+# Frozen: a waddling lump of packed snow with mitten flippers, a ruff of snow puffs, a beard of icicles and a crown of
+# ice crystals. It has been licking the icicles again.
+func _build_chillump() -> void:
+	var snow := Color(0.96, 0.98, 1.0)
+	var shade := Color(0.76, 0.87, 0.99)
+	var deep := Color(0.3, 0.5, 0.86)
+	var ice := Color(0.72, 0.96, 1.0, 0.4)
+	var blush := Color(0.6, 0.8, 1.0)
+	var tp := [Vector3(0, 0.03, 0.0), Vector3(0, 0.08, 0.0), Vector3(0, 0.2, 0.0), Vector3(0, 0.36, 0.0), Vector3(0, 0.5, 0.01), Vector3(0, 0.6, 0.02)]
+	var tw := [0.0, 0.27, 0.36, 0.37, 0.3, 0.2]
+	var td := [0.0, 0.25, 0.33, 0.34, 0.27, 0.18]
+	var g := Geo.new()
+	g.loft(tp, tw, td, shade, snow, 0.05, 26)
+	for k in 3: # three ice studs down its front
+		var at := _on_loft(tp, tw, td, 0.2 + 0.12 * k, 0.0, 1.0, -0.012)
+		g.tube([at, at + Vector3(0, 0.0, 0.045)], [0.036, 0.0], [ice], 6)
+	var r := RandomNumberGenerator.new()
+	r.seed = 9
+	for i in 10: # lumps where the snow was patted on
+		var y := r.randf_range(0.14, 0.5)
+		g.blob(_on_loft(tp, tw, td, y, r.randf_range(-0.26, 0.26), -1.0 if i % 2 == 0 else 1.0, -0.03), Vector3.ONE * r.randf_range(0.05, 0.085), snow, Basis.IDENTITY, 10, 8)
+	for sx in [-1.0, 1.0]: # paddle feet
+		var turn := Basis(Vector3.UP, -sx * 0.3)
+		g.blob(Vector3(sx * 0.19, 0.045, 0.27), Vector3(0.13, 0.05, 0.18), deep, turn, 14, 8)
+		for k in 3:
+			g.blob(Vector3(sx * 0.19, 0.045, 0.27) + turn * Vector3((k - 1) * 0.075, 0.0, 0.16), Vector3(0.042, 0.036, 0.045), deep.lightened(0.15), Basis.IDENTITY, 8, 6)
+	for k in 11: # the ruff
+		var a := TAU * k / 11.0
+		g.blob(Vector3(sin(a) * 0.21, 0.6 + 0.012 * (k % 2), 0.02 + cos(a) * 0.19), Vector3(0.085, 0.07, 0.085), snow, Basis.IDENTITY, 10, 8)
+	g.blob(Vector3(0, 0.17, -0.34), Vector3(0.1, 0.1, 0.1), snow, Basis.IDENTITY, 12, 8) # snowball tail
+	_part("Body", g, Vector3.ZERO)
+	for sx in [-1.0, 1.0]: # mitten flippers
+		var ar := Geo.new()
+		var lean := Basis(Vector3(0, 0, 1), sx * 0.7)
+		ar.blob(lean * Vector3(0, -0.11, 0.02), Vector3(0.075, 0.14, 0.07), shade, lean, 12, 8)
+		ar.blob(lean * Vector3(0, -0.25, 0.03), Vector3(0.085, 0.09, 0.065), deep, lean, 12, 8)
+		ar.blob(lean * Vector3(-sx * 0.07, -0.22, 0.05), Vector3(0.035, 0.045, 0.035), deep, lean, 8, 6) # thumb
+		_ring(ar, lean * Vector3(0, -0.175, 0.025), lean * Vector3(0.082, 0, 0), Vector3(0, 0, 0.07), 0.026, snow, 12)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.3, 0.5, 0.06))
+		_wobble(arm, Vector3(0.0, 0.0, 0.22), 2.4, sx * 1.6)
+	var h := Geo.new()
+	h.blob(Vector3(0, 0.2, 0.0), Vector3(0.27, 0.24, 0.25), snow, Basis.IDENTITY, 24, 16)
+	for k in 5: # crown of crystals
+		var a := -1.0 + 0.5 * k
+		var base := Vector3(sin(a) * 0.14, 0.4 - 0.03 * absf(k - 2.0), -0.02)
+		var up := Vector3(sin(a) * 0.5, 1.0, -0.15).normalized() * (0.24 - 0.05 * absf(k - 2.0))
+		h.tube([base - up * 0.2, base + up * 0.55, base + up], [0.04, 0.046, 0.0], [ice], 6)
+	for sx in [-1.0, 1.0]:
+		h.blob(Vector3(sx * 0.17, 0.13, 0.17), Vector3(0.055, 0.04, 0.035), blush, Basis.IDENTITY, 8, 6)
+	h.blob(Vector3(0, 0.2, 0.255), Vector3(0.042, 0.036, 0.04), deep, Basis.IDENTITY, 10, 8) # pebble of a nose
+	h.blob(Vector3(0, 0.1, 0.225), Vector3(0.075, 0.045, 0.04), Color(0.16, 0.2, 0.42), Basis.IDENTITY, 12, 8) # mouth
+	for k in 4: # icicle beard
+		var x := (k - 1.5) * 0.085
+		var drop := 0.16 - 0.04 * absf(k - 1.5)
+		h.tube([Vector3(x, 0.02, 0.17 - 0.02 * absf(k - 1.5)), Vector3(x * 1.05, 0.02 - drop, 0.19 - 0.02 * absf(k - 1.5))], [0.034, 0.0], [ice], 6)
+	_tongue(h, [Vector3(0.0, 0.09, 0.21), Vector3(0.005, 0.08, 0.27), Vector3(0.02, 0.03, 0.292), Vector3(0.03, -0.04, 0.29), Vector3(0.033, -0.066, 0.285)], 0.04)
+	var head := _part("Head", h, Vector3(0, 0.63, 0.03))
+	_wobble(head, Vector3(0.04, 0.1, 0.08), 1.4)
+	var e := Geo.new() # one eye up at its own crown, one off to the side
+	_derp_eye(e, Vector3(-0.115, 0.014, 0.205), Vector3(0.082, 0.09, 0.05), Vector2(0.3, 0.85), 0.3)
+	_derp_eye(e, Vector3(0.115, -0.006, 0.212), Vector3(0.056, 0.062, 0.038), Vector2(0.85, -0.2), 0.32)
+	_eyes_part(e, Vector3(0, 0.27, 0), head)
+
+# Poison: a soot-black fox on four legs. Its socks, ear tips and the brush of its tail burn with green wispfire,
+# crescents glow on its brow and flanks, and three wisps trail after it wherever it goes.
+func _build_wispaw() -> void:
+	var soot := Color(0.19, 0.18, 0.25)
+	var fur := Color(0.36, 0.34, 0.44)
+	var wisp := Color(0.5, 1.0, 0.25, 0.3)
+	var wisp_hot := Color(0.86, 1.0, 0.55, 0.45)
+	var bone := Color(0.98, 0.95, 0.87)
+	var g := Geo.new()
+	g.blob(Vector3(0, 0.5, -0.31), Vector3(0.18, 0.18, 0.16), soot, Basis.IDENTITY, 16, 10) # rump
+	g.tube([Vector3(0, 0.5, -0.34), Vector3(0, 0.52, -0.2), Vector3(0, 0.53, 0.0), Vector3(0, 0.55, 0.18), Vector3(0, 0.6, 0.3)], [0.13, 0.19, 0.2, 0.19, 0.14], [soot], 14)
+	g.blob(Vector3(0, 0.55, 0.25), Vector3(0.17, 0.19, 0.15), fur, Basis.IDENTITY, 16, 10) # chest
+	for k in 5: # chest ruff
+		var x := (k - 2) * 0.055
+		g.tube([Vector3(x, 0.5 - 0.02 * absf(k - 2.0), 0.36), Vector3(x * 1.3, 0.36 + 0.03 * absf(k - 2.0), 0.43)], [0.05, 0.0], [fur], 6)
+	g.tube([Vector3(0, 0.6, 0.28), Vector3(0, 0.68, 0.34), Vector3(0, 0.74, 0.38)], [0.14, 0.125, 0.12], [soot], 12) # neck
+	var bib: Array = [] # a crescent low on the chest, under the ruff
+	for j in 7:
+		var ba := -1.2 + 2.4 * j / 6.0
+		bib.append(Vector3(sin(ba) * 0.1, 0.3 + (1.0 - cos(ba)) * 0.075, 0.385 - absf(sin(ba)) * 0.06))
+	g.tube(bib, [0.0, 0.012, 0.018, 0.022, 0.018, 0.012, 0.0], [wisp], 6)
+	for k in 6: # hackles down the spine
+		var z := 0.2 - 0.1 * k
+		g.tube([Vector3(0, 0.69 - 0.006 * k, z), Vector3(0, 0.82 - 0.012 * k, z - 0.11)], [0.055, 0.0], [soot], 6)
+	for sx in [-1.0, 1.0]:
+		g.tube([Vector3(sx * 0.13, 0.46, 0.22), Vector3(sx * 0.17, 0.25, 0.25), Vector3(sx * 0.19, 0.07, 0.23)], [0.082, 0.06, 0.054], [soot, soot, wisp], 10)
+		g.blob(Vector3(sx * 0.19, 0.045, 0.27), Vector3(0.072, 0.048, 0.095), wisp_hot, Basis.IDENTITY, 10, 8)
+		g.blob(Vector3(sx * 0.13, 0.42, -0.27), Vector3(0.1, 0.16, 0.14), soot, Basis.IDENTITY, 14, 10) # haunch
+		g.tube([Vector3(sx * 0.14, 0.32, -0.3), Vector3(sx * 0.14, 0.18, -0.37), Vector3(sx * 0.14, 0.07, -0.31)], [0.072, 0.052, 0.05], [soot, soot, wisp], 10)
+		g.blob(Vector3(sx * 0.14, 0.045, -0.27), Vector3(0.066, 0.045, 0.09), wisp_hot, Basis.IDENTITY, 10, 8)
+		var moon: Array = [] # a crescent on each flank
+		for j in 7:
+			var a := -1.25 + 2.5 * j / 6.0
+			var dy := sin(a) * 0.085
+			moon.append(Vector3(sx * (sqrt(0.04 - dy * dy) + 0.004), 0.535 + dy, -0.02 + (1.0 - cos(a)) * 0.07))
+		g.tube(moon, [0.0, 0.012, 0.019, 0.022, 0.019, 0.012, 0.0], [wisp], 6)
+	_part("Body", g, Vector3.ZERO)
+	var tl := Geo.new() # the brush: soot at the root, fire the rest of the way
+	var tdir := Vector3(0, 0.82, -0.45).normalized()
+	tl.tube([Vector3(0, 0, 0), Vector3(0, 0.12, -0.16), Vector3(0, 0.36, -0.24), Vector3(0, 0.74, -0.2)], [0.08, 0.115, 0.105, 0.0], [soot, soot, wisp, wisp_hot], 10)
+	var flame := PackedVector2Array([Vector2(0, -0.06), Vector2(0.2, 0.03), Vector2(0.27, 0.3), Vector2(0.15, 0.22), Vector2(0.17, 0.56), Vector2(0.02, 0.4),
+		Vector2(-0.09, 0.72), Vector2(-0.16, 0.37), Vector2(-0.28, 0.46), Vector2(-0.23, 0.08)])
+	tl.fin(flame, _sheet(Vector3(0, 0.1, -0.13), Vector3.RIGHT, tdir), 0.03, wisp, wisp_hot)
+	tl.fin(flame, _sheet(Vector3(0, 0.1, -0.13), tdir.cross(Vector3.RIGHT), tdir), 0.03, wisp, wisp_hot)
+	var tail := _part("Tail", tl, Vector3(0, 0.56, -0.42))
+	_wobble(tail, Vector3(0.1, 0.3, 0.0), 1.6)
+	var h := Geo.new()
+	h.blob(Vector3(0, 0.08, 0.0), Vector3(0.235, 0.2, 0.21), soot, Basis.IDENTITY, 22, 14)
+	h.tube([Vector3(0, 0.05, 0.1), Vector3(0, 0.035, 0.24), Vector3(0, 0.025, 0.33), Vector3(0, 0.02, 0.37)], [0.11, 0.076, 0.046, 0.0], [soot, fur, fur, fur], 12)
+	h.blob(Vector3(0, 0.05, 0.352), Vector3(0.024, 0.018, 0.02), wisp_hot, Basis.IDENTITY, 8, 6) # a nose like a pilot light
+	h.blob(Vector3(0, -0.035, 0.17), Vector3(0.07, 0.034, 0.13), fur, Basis.IDENTITY, 12, 8) # jaw hanging open
+	h.blob(Vector3(0, -0.012, 0.2), Vector3(0.05, 0.02, 0.1), Color(0.24, 0.09, 0.2), Basis.IDENTITY, 10, 6)
+	h.tube([Vector3(0.036, -0.005, 0.29), Vector3(0.04, -0.045, 0.3)], [0.013, 0.0], [bone], 6)
+	h.tube([Vector3(-0.04, -0.03, 0.26), Vector3(-0.046, 0.012, 0.268)], [0.013, 0.0], [bone], 6)
+	_tongue(h, [Vector3(0.0, -0.012, 0.2), Vector3(0.01, -0.015, 0.29), Vector3(0.03, -0.05, 0.325), Vector3(0.045, -0.13, 0.325), Vector3(0.05, -0.16, 0.318)], 0.032)
+	for sx in [-1.0, 1.0]:
+		h.tube([Vector3(sx * 0.13, 0.2, -0.04), Vector3(sx * 0.25, 0.4, -0.08), Vector3(sx * 0.36, 0.56, -0.1)], [0.1, 0.07, 0.0], [soot, soot, wisp], 8) # ears lit at the tips
+		h.blob(Vector3(sx * 0.2, 0.31, -0.02), Vector3(0.042, 0.085, 0.02), fur, Basis(Vector3(0, 0, 1), -sx * 0.6), 8, 6)
+		for k in 2: # cheek tufts
+			h.tube([Vector3(sx * 0.19, 0.05 - 0.07 * k, 0.03), Vector3(sx * (0.38 - 0.05 * k), 0.0 - 0.12 * k, 0.0)], [0.062, 0.0], [soot if k == 0 else fur], 6)
+	var brow: Array = [] # the crescent on its brow
+	for j in 7:
+		var a := -1.2 + 2.4 * j / 6.0
+		var x := sin(a) * 0.09
+		var y := 0.225 - (1.0 - cos(a)) * 0.055
+		brow.append(Vector3(x, y, 0.21 * sqrt(maxf(1.0 - pow(x / 0.235, 2.0) - pow((y - 0.08) / 0.2, 2.0), 0.0)) + 0.006))
+	h.tube(brow, [0.0, 0.012, 0.018, 0.022, 0.018, 0.012, 0.0], [wisp], 6)
+	var head := _part("Head", h, Vector3(0, 0.72, 0.38))
+	_wobble(head, Vector3(0.06, 0.14, 0.08), 1.3)
+	var e := Geo.new() # one eye on the wisps behind it, one on the ground
+	_derp_eye(e, Vector3(-0.1, 0.01, 0.158), Vector3(0.074, 0.08, 0.044), Vector2(-0.8, 0.5), 0.3, Color(0.55, 1.0, 0.3))
+	_derp_eye(e, Vector3(0.1, -0.004, 0.162), Vector3(0.052, 0.056, 0.034), Vector2(0.2, -0.85), 0.32, Color(0.55, 1.0, 0.3))
+	_eyes_part(e, Vector3(0, 0.12, 0), head)
+	var w := Geo.new() # the wisps that follow it
+	var spots: Array[Vector3] = [Vector3(0.52, 0.06, 0.16), Vector3(-0.5, 0.2, -0.1), Vector3(0.08, 0.3, -0.56)]
+	for at in spots:
+		w.blob(at, Vector3(0.062, 0.072, 0.062), wisp_hot, Basis.IDENTITY, 10, 8)
+		w.tube([at + Vector3(0, 0.035, 0), at + Vector3(0.02, 0.2, -0.02)], [0.05, 0.0], [wisp], 6)
+	var wisps := _part("Wisps", w, Vector3(0, 0.98, -0.05))
+	_wobble(wisps, Vector3(0.0, 0.8, 0.0), 0.5)
 
 func _process(delta: float) -> void:
 	t += delta

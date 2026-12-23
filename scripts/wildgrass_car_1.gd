@@ -1,8 +1,9 @@
 extends "res://scripts/car_base.gd"
-## Wildgrass Car (wildgrass_car_1): an overgrown train hangar where five wild creatures bar the path, one per element.
+## Wildgrass Car (wildgrass_car_1): an overgrown train hangar where five wild creatures bar the path, one per element,
+## drawn each visit from the ten kinds in wildgrass_creature.gd.
 ## On entry Space Nomad is handed the Master Star, a single-use capture item. Walking up to a creature starts a
 ## turn-based battle (wildgrass_battle.gd). Wear one down below the gold mark and the Master Star can hold it: the catch
-## becomes a totem (boss rack set "wildgrass" in relic_defs.gd), every creature still loose leaves the meadow and the
+## becomes a totem (boss rack sets "wildgrass" and "wildgrass_2" in relic_defs.gd), every creature still loose leaves the meadow and the
 ## EXIT opens. Knock all five out without a catch and the EXIT opens too, so the car can never lock a run.
 ## The hangar is built by wildgrass_hangar_builder.gd, the creatures by wildgrass_creature.gd.
 
@@ -14,8 +15,12 @@ const CharacterRoster := preload("res://scripts/character_roster.gd")
 const STAR_ICON := "res://assets/wildgrass_car/master_star_icon.png"
 
 @export_group("Gauntlet")
-## How many creatures bar the path (at most five, one of each kind).
+## How many creatures bar the path (at most five).
 @export_range(1, 5) var creature_count: int = 5
+## On: each element steps out once per visit (a random kind of that element). Off: any five of the ten kinds.
+@export var one_per_element: bool = true
+## On: a kind Space Nomad has not caught yet is picked ahead of one already owned.
+@export var prefer_uncaught: bool = true
 ## A wild creature steps out when Space Nomad comes this close (or tries to walk past it).
 @export var encounter_radius: float = 5.5
 @export var creature_scale: float = 1.5
@@ -134,7 +139,7 @@ func _build_world() -> void:
 			we = c
 		elif c is DirectionalLight3D:
 			key = c
-	var n := clampi(creature_count, 1, Creature.KINDS.size())
+	var n := clampi(creature_count, 1, mini(Creature.KINDS.size(), 5))
 	for i in n: # spread down the path, the first a short walk from the door
 		var z := lerpf(3.0, -53.0, float(i) / maxf(float(n - 1), 1.0)) if n > 1 else -20.0
 		_spots.append(Vector3(Hangar.path_x(z), 0.0, z))
@@ -146,8 +151,7 @@ func _build_world() -> void:
 	mobs_total = n
 
 func _post_build() -> void:
-	var kinds: Array[String] = Creature.KINDS.duplicate()
-	kinds.shuffle()
+	var kinds := _pick_kinds(_spots.size())
 	var hp_mult := 1.0
 	var rm := get_node_or_null("/root/RunManager")
 	if apply_global_enemy_hp_multiplier and rm != null and rm.get("enemy_hp_multiplier") != null:
@@ -170,6 +174,34 @@ func _post_build() -> void:
 	add_child(battle)
 	battle.connect("finished", _on_battle_finished)
 	_build_star_plate()
+
+## The kinds that step out this visit, in path order.
+func _pick_kinds(count: int) -> Array[String]:
+	var pool: Array[String] = Creature.KINDS.duplicate()
+	pool.shuffle()
+	if prefer_uncaught:
+		var fresh: Array[String] = []
+		var owned: Array[String] = []
+		for k in pool:
+			if owns_creature(k):
+				owned.append(k)
+			else:
+				fresh.append(k)
+		fresh.append_array(owned)
+		pool = fresh
+	var out: Array[String] = []
+	if one_per_element:
+		var seen: Dictionary = {}
+		for k in pool:
+			var el := str(Creature.info(k)["element"])
+			if out.size() < count and not seen.has(el):
+				seen[el] = true
+				out.append(k)
+	for k in pool: # no element rule, or fewer elements than places: fill up with the rest
+		if out.size() < count and not out.has(k):
+			out.append(k)
+	out.shuffle()
+	return out
 
 func _hidden_chest_pos() -> Vector3:
 	return Vector3(-14.5, 0.0, 19.5)
