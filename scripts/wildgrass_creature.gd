@@ -240,6 +240,46 @@ func _eye(g: Geo, at: Vector3, r: Vector3, hl: float = 0.34, iris: Color = Color
 	var sx := -signf(at.x) if absf(at.x) > 0.001 else 1.0
 	g.blob(at + Vector3(sx * r.x * 0.3, r.y * 0.38, r.z * front), Vector3(r.x, r.x, r.x) * hl, Color(1, 1, 1, 0.1), Basis.IDENTITY, 8, 6)
 
+## A derpy eye: a white ball with a small pupil that wanders wherever `look` says (x sideways, y up, each -1..1), so the
+## two eyes of one face can stare off in different directions. `iris` adds a coloured ring round the pupil.
+func _derp_eye(g: Geo, at: Vector3, r: Vector3, look: Vector2, pupil: float = 0.4, iris: Color = Color(0, 0, 0, 0)) -> void:
+	g.blob(at, r, Color(0.98, 0.98, 0.95), Basis.IDENTITY, 14, 10)
+	var k := sqrt(maxf(1.0 - 0.3 * look.length_squared(), 0.15))
+	var p := at + Vector3(look.x * r.x * 0.55, look.y * r.y * 0.55, r.z * k * 0.92)
+	var pr := r.x * pupil
+	if iris.a > 0.0:
+		g.blob(p - Vector3(0, 0, r.z * 0.06), Vector3(pr * 1.5, pr * 1.5, r.z * 0.3), iris, Basis.IDENTITY, 10, 8)
+	g.blob(p, Vector3(pr, pr, r.z * 0.34), Color(0.07, 0.06, 0.1), Basis.IDENTITY, 10, 8)
+	g.blob(p + Vector3(-pr * 0.35, pr * 0.4, r.z * 0.3), Vector3.ONE * pr * 0.32, Color(1, 1, 1, 0.1), Basis.IDENTITY, 6, 5)
+
+## A tongue lolling out of a mouth: a flat pink strip along `pts` (the first point sits inside the mouth), `w` wide.
+func _tongue(g: Geo, pts: Array, w: float) -> void:
+	var pink := Color(1.0, 0.5, 0.62)
+	var path: Array = pts.slice(0, pts.size() - 1)
+	var hw: Array = []
+	var hd: Array = []
+	for i in path.size():
+		var f := 0.74 + 0.26 * sin(PI * float(i) / float(path.size()))
+		hw.append(w * f)
+		hd.append(w * 0.3 * f)
+	var a: Vector3 = pts[pts.size() - 2]
+	var b: Vector3 = pts[pts.size() - 1]
+	for u in [0.45, 0.75, 0.93, 1.0]: # the last stretch rounds off into the tip
+		var f := sqrt(maxf(1.0 - u * u, 0.0))
+		path.append(a.lerp(b, u))
+		hw.append(w * 0.9 * f)
+		hd.append(w * 0.27 * f)
+	g.loft(path, hw, hd, pink, pink.lightened(0.2), 0.3, 12)
+	var groove: Array = [] # the crease down the middle
+	for i in range(1, pts.size() - 1):
+		var t: Vector3 = ((pts[i + 1] as Vector3) - (pts[i - 1] as Vector3)).normalized()
+		groove.append((pts[i] as Vector3) + t.cross(Vector3.RIGHT).normalized() * w * 0.27)
+	if groove.size() >= 2:
+		var gr: Array = []
+		for i in groove.size():
+			gr.append(w * 0.07 if i < groove.size() - 1 else 0.0)
+		g.tube(groove, gr, [pink.darkened(0.28)], 5)
+
 ## The eyes hang on their own part, pivoted at eye height, so a blink closes them in place.
 func _eyes_part(g: Geo, pivot: Vector3, parent: Node3D) -> void:
 	_part("Eyes", g, pivot, parent)
@@ -352,16 +392,17 @@ func _build_cindrake() -> void:
 	for sx in [-1.0, 1.0]:
 		h.blob(Vector3(sx * 0.024, 0.062, 0.29), Vector3(0.011, 0.009, 0.012), soot, Basis.IDENTITY, 6, 5)
 		h.tube([Vector3(sx * 0.09, 0.15, -0.04), Vector3(sx * 0.17, 0.3, -0.1), Vector3(sx * 0.15, 0.45, -0.2)], [0.05, 0.036, 0.0], [horn, horn, kiln], 8)
-		h.blob(Vector3(sx * 0.09, 0.128, 0.085), Vector3(0.055, 0.02, 0.05), soot, Basis(Vector3(0, 0, 1), sx * 0.35), 10, 6)
 		h.tube([Vector3(sx * 0.135, 0.03, -0.02), Vector3(sx * 0.25, 0.07, -0.11)], [0.035, 0.0], [ember], 6)
 	for k in 3:
 		h.tube([Vector3(0, 0.18 - 0.02 * k, -0.02 - 0.06 * k), Vector3(0, 0.27 - 0.02 * k, -0.1 - 0.07 * k)], [0.032, 0.0], [ember], 6)
+	_tongue(h, [Vector3(0.0, -0.005, 0.24), Vector3(0.012, -0.012, 0.33), Vector3(0.03, -0.045, 0.375), Vector3(0.045, -0.105, 0.38), Vector3(0.05, -0.128, 0.376)], 0.036)
+	h.tube([Vector3(-0.045, -0.02, 0.27), Vector3(-0.05, 0.035, 0.285)], [0.02, 0.0], [Color(1.0, 0.99, 0.94)], 6) # the one fang that never fit
 	var head := _part("Head", h, Vector3(0, 1.2, 0.13))
 	head.scale = Vector3.ONE * 1.2
 	_wobble(head, Vector3(0.05, 0.12, 0.03), 1.0)
-	var e := Geo.new()
-	for sx in [-1.0, 1.0]:
-		_eye(e, Vector3(sx * 0.09, 0.0, 0.112), Vector3(0.036, 0.042, 0.026), 0.34, Color(1.0, 0.72, 0.2))
+	var e := Geo.new() # wall-eyed: each eye minds its own business
+	_derp_eye(e, Vector3(-0.095, 0.012, 0.112), Vector3(0.062, 0.068, 0.04), Vector2(-0.75, 0.55), 0.3, Color(1.0, 0.72, 0.2))
+	_derp_eye(e, Vector3(0.09, -0.006, 0.118), Vector3(0.05, 0.054, 0.034), Vector2(0.55, -0.65), 0.3, Color(1.0, 0.72, 0.2))
 	_eyes_part(e, Vector3(0, 0.085, 0), head)
 
 # Water: a round river wyrm that sits back on its coiled tail: a sail down its spine, feathery coral gills, paddle
@@ -403,8 +444,10 @@ func _build_tidewyrm() -> void:
 	var h := Geo.new()
 	h.blob(Vector3(0, 0.14, 0.02), Vector3(0.3, 0.255, 0.27), teal, Basis.IDENTITY, 26, 16)
 	h.blob(Vector3(0, 0.06, 0.21), Vector3(0.17, 0.105, 0.13), cream, Basis.IDENTITY, 18, 12)
-	h.tube([Vector3(-0.1, 0.055, 0.318), Vector3(-0.05, 0.03, 0.336), Vector3(0, 0.022, 0.342), Vector3(0.05, 0.03, 0.336), Vector3(0.1, 0.055, 0.318)],
-		[0.0, 0.009, 0.01, 0.009, 0.0], [deep.darkened(0.45)], 6)
+	h.blob(Vector3(0, 0.012, 0.3), Vector3(0.085, 0.045, 0.04), Color(0.2, 0.1, 0.24), Basis.IDENTITY, 14, 8) # mouth hanging open
+	for sx in [-1.0, 1.0]: # buck teeth
+		h.blob(Vector3(sx * 0.021, 0.034, 0.335), Vector3(0.02, 0.028, 0.012), Color(1.0, 0.99, 0.94), Basis.IDENTITY, 8, 6)
+	_tongue(h, [Vector3(0.0, -0.005, 0.3), Vector3(0.015, -0.02, 0.352), Vector3(0.035, -0.07, 0.378), Vector3(0.05, -0.15, 0.376), Vector3(0.055, -0.178, 0.37)], 0.05)
 	for sx in [-1.0, 1.0]:
 		h.blob(Vector3(sx * 0.035, 0.105, 0.33), Vector3(0.012, 0.01, 0.008), deep.darkened(0.3), Basis.IDENTITY, 6, 5)
 		var barb: Array = [] # barbels: long whiskers that hang off the corners of the muzzle
@@ -428,9 +471,9 @@ func _build_tidewyrm() -> void:
 				gl.blob(tip * (0.45 + 0.2 * f) + Vector3(0, 0.0, -0.025), Vector3(0.028, 0.028, 0.04), coral.lightened(0.15), Basis.IDENTITY, 6, 5)
 		var gill := _part("GillL" if sx < 0.0 else "GillR", gl, Vector3(sx * 0.27, 0.12, -0.03), head)
 		_wobble(gill, Vector3(0.0, 0.14, 0.1), 1.9, sx)
-	var e := Geo.new()
-	for sx in [-1.0, 1.0]:
-		_eye(e, Vector3(sx * 0.135, 0.0, 0.243), Vector3(0.052, 0.064, 0.036))
+	var e := Geo.new() # one eye on the sky, one on its own nose
+	_derp_eye(e, Vector3(-0.14, 0.02, 0.228), Vector3(0.08, 0.09, 0.05), Vector2(-0.25, 0.85), 0.3)
+	_derp_eye(e, Vector3(0.135, -0.012, 0.243), Vector3(0.055, 0.062, 0.038), Vector2(-0.8, -0.45), 0.32)
 	_eyes_part(e, Vector3(0, 0.2, 0), head)
 	var tl := Geo.new()
 	var tpts := [Vector3(0, 0, 0), Vector3(0.16, -0.03, -0.2), Vector3(0.42, -0.06, -0.22), Vector3(0.62, -0.085, -0.04), Vector3(0.66, -0.1, 0.2), Vector3(0.58, -0.1, 0.4)]
@@ -501,14 +544,16 @@ func _build_cragback() -> void:
 	h.blob(Vector3(0, 0.135, 0.09), Vector3(0.245, 0.07, 0.17), slate, Basis.IDENTITY, 18, 10) # brow slab
 	h.blob(Vector3(0, 0.17, -0.03), Vector3(0.14, 0.05, 0.1), moss, Basis.IDENTITY, 10, 6)
 	h.tube([Vector3(0, 0.03, 0.33), Vector3(0, 0.14, 0.4), Vector3(0, 0.25, 0.39)], [0.07, 0.05, 0.0], [pale, pale, bone], 8) # nose horn
+	h.tube([Vector3(-0.12, -0.09, 0.31), Vector3(-0.17, -0.03, 0.36), Vector3(-0.22, 0.07, 0.35)], [0.04, 0.032, 0.0], [bone], 7) # tusks: one long and splayed,
+	h.tube([Vector3(0.12, -0.09, 0.31), Vector3(0.14, -0.045, 0.355), Vector3(0.135, -0.005, 0.36)], [0.034, 0.028, 0.0], [bone], 7) # one a stub
 	for sx in [-1.0, 1.0]:
-		h.tube([Vector3(sx * 0.12, -0.09, 0.31), Vector3(sx * 0.15, -0.02, 0.36), Vector3(sx * 0.155, 0.05, 0.36)], [0.036, 0.03, 0.0], [bone], 7) # tusks
 		h.blob(Vector3(sx * 0.055, 0.0, 0.362), Vector3(0.016, 0.012, 0.01), dusk.darkened(0.5), Basis.IDENTITY, 6, 5)
+	_tongue(h, [Vector3(0.02, -0.09, 0.3), Vector3(0.03, -0.1, 0.385), Vector3(0.045, -0.15, 0.405), Vector3(0.055, -0.22, 0.4), Vector3(0.058, -0.245, 0.394)], 0.05)
 	var head := _part("Head", h, Vector3(0, 0.74, 0.34))
 	_wobble(head, Vector3(0.04, 0.08, 0.03), 0.9)
-	var e := Geo.new()
-	for sx in [-1.0, 1.0]:
-		_eye(e, Vector3(sx * 0.13, 0.0, 0.232), Vector3(0.04, 0.044, 0.028))
+	var e := Geo.new() # cross-eyed: both eyes stuck on its own horn
+	_derp_eye(e, Vector3(-0.135, -0.016, 0.234), Vector3(0.068, 0.07, 0.042), Vector2(0.85, 0.1), 0.3)
+	_derp_eye(e, Vector3(0.13, -0.008, 0.238), Vector3(0.05, 0.052, 0.034), Vector2(-0.85, -0.25), 0.3)
 	_eyes_part(e, Vector3(0, 0.055, 0), head)
 	var tl := Geo.new()
 	tl.tube([Vector3(0, 0, 0), Vector3(0, -0.08, -0.2), Vector3(0, -0.1, -0.38)], [0.17, 0.13, 0.1], [hide, hide, dusk], 12)
@@ -587,12 +632,14 @@ func _build_rimewing() -> void:
 		h.tube([Vector3(sx * 0.08, 0.12, -0.04), Vector3(sx * 0.17, 0.25, -0.12), Vector3(sx * 0.24, 0.33, -0.26)], [0.038, 0.026, 0.0], [ice], 5)
 		h.blob(Vector3(sx * 0.02, 0.058, 0.245), Vector3(0.009, 0.008, 0.01), deep.darkened(0.3), Basis.IDENTITY, 6, 5)
 		h.blob(Vector3(sx * 0.13, 0.0, 0.03), Vector3(0.035, 0.05, 0.07), frost, Basis.IDENTITY, 10, 8) # frosted cheeks
+	_tongue(h, [Vector3(0.0, -0.01, 0.2), Vector3(-0.008, -0.016, 0.275), Vector3(-0.025, -0.05, 0.31), Vector3(-0.04, -0.115, 0.312), Vector3(-0.044, -0.138, 0.308)], 0.034)
+	h.tube([Vector3(0.04, -0.012, 0.235), Vector3(0.048, -0.055, 0.25)], [0.017, 0.0], [Color(1.0, 0.99, 0.94)], 6) # a tooth that hangs outside
 	var head := _part("Head", h, Vector3(0, 1.2, 0.22))
 	head.scale = Vector3.ONE * 1.18
 	_wobble(head, Vector3(0.05, 0.14, 0.03), 1.2)
-	var e := Geo.new()
-	for sx in [-1.0, 1.0]:
-		_eye(e, Vector3(sx * 0.088, 0.0, 0.112), Vector3(0.042, 0.052, 0.03), 0.34, Color(0.6, 0.93, 1.0))
+	var e := Geo.new() # one eye up and away, the other on the floor
+	_derp_eye(e, Vector3(-0.094, 0.016, 0.112), Vector3(0.072, 0.08, 0.044), Vector2(-0.55, 0.75), 0.3, Color(0.45, 0.8, 1.0))
+	_derp_eye(e, Vector3(0.09, -0.006, 0.12), Vector3(0.052, 0.056, 0.035), Vector2(0.25, -0.85), 0.3, Color(0.45, 0.8, 1.0))
 	_eyes_part(e, Vector3(0, 0.08, 0), head)
 
 # Poison: a happy heap of lime jelly that sits in its own puddle and grows violet toadstools; the bulb on the big cap
@@ -625,16 +672,18 @@ func _build_gloopcap() -> void:
 		g.blob(_on_loft(tp, tw, td, r.randf_range(0.14, 0.56), r.randf_range(-0.32, 0.32), 1.0 if i % 3 != 0 else -1.0, -0.018), Vector3.ONE * r.randf_range(0.028, 0.05), pale, Basis.IDENTITY, 8, 6)
 	for sx in [-1.0, 1.0]:
 		g.blob(Vector3(sx * 0.25, 0.1, 0.4), Vector3(0.13, 0.1, 0.13), goo, Basis.IDENTITY, 14, 10) # stubby feet
-		g.blob(_on_loft(tp, tw, td, 0.66, sx * 0.15, 1.0, -0.014) + Vector3(0, 0.03, 0), Vector3(0.082, 0.036, 0.052), goo, Basis(Vector3(0, 0, 1), -sx * 0.1), 12, 8) # sleepy lids
+		if sx > 0.0: # one lid that never quite opens
+			g.blob(_on_loft(tp, tw, td, 0.66, sx * 0.15, 1.0, -0.012) + Vector3(0, 0.028, 0), Vector3(0.078, 0.034, 0.054), goo, Basis(Vector3(0, 0, 1), -0.22), 12, 8)
 		var base := _on_loft(tp, tw, td, 0.72, sx * 0.2, -1.0, -0.03) # a small toadstool on each shoulder
 		var lean := Vector3(sx * 0.1, 0.13, -0.04)
 		g.tube([base, base + lean], [0.035, 0.03], [stem], 8)
 		g.blob(base + lean * 1.25, Vector3(0.1, 0.05, 0.1), cap, Basis(Vector3(0, 0, 1), -sx * 0.5), 12, 8)
 		g.blob(base + lean * 1.25 + Vector3(sx * 0.02, 0.045, 0.02), Vector3(0.028, 0.012, 0.028), spot, Basis.IDENTITY, 6, 5)
-	var m := _on_loft(tp, tw, td, 0.46, 0.0, 1.0, 0.0) # the mouth: open, pleased, one tooth
-	g.blob(m + Vector3(0, 0, -0.015), Vector3(0.12, 0.055, 0.04), Color(0.27, 0.13, 0.32), Basis.IDENTITY, 14, 8)
-	g.blob(m + Vector3(0, -0.02, 0.0), Vector3(0.07, 0.028, 0.035), Color(1.0, 0.58, 0.72), Basis.IDENTITY, 10, 6)
-	g.tube([m + Vector3(0.055, 0.045, 0.012), m + Vector3(0.055, 0.005, 0.02)], [0.02, 0.0], [Color(1, 1, 1)], 6)
+	var m := _on_loft(tp, tw, td, 0.44, 0.0, 1.0, 0.0) # the mouth: slack, lopsided, tongue hanging out
+	g.blob(m + Vector3(0, 0, -0.018), Vector3(0.135, 0.07, 0.042), Color(0.27, 0.13, 0.32), Basis(Vector3(0, 0, 1), 0.14), 14, 8)
+	g.tube([m + Vector3(0.07, 0.06, 0.012), m + Vector3(0.068, 0.012, 0.022)], [0.022, 0.0], [Color(1, 1, 1)], 6)
+	g.tube([m + Vector3(-0.06, -0.052, 0.012), m + Vector3(-0.064, -0.01, 0.022)], [0.02, 0.0], [Color(1, 1, 1)], 6)
+	_tongue(g, [m + Vector3(-0.01, -0.02, -0.01), m + Vector3(-0.02, -0.04, 0.045), m + Vector3(-0.04, -0.1, 0.07), m + Vector3(-0.055, -0.19, 0.075), m + Vector3(-0.058, -0.22, 0.07)], 0.06)
 	var body := _part("Body", g, Vector3.ZERO)
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
@@ -659,10 +708,11 @@ func _build_gloopcap() -> void:
 	var sc := Geo.new()
 	sc.blob(Vector3.ZERO, Vector3(0.05, 0.06, 0.05), spot, Basis.IDENTITY, 10, 8)
 	_part("Sac", sc, Vector3(0.02, 0.3, 0.0), capn)
-	var e := Geo.new()
-	for sx in [-1.0, 1.0]:
-		var at := _on_loft(tp, tw, td, 0.64, sx * 0.15, 1.0, -0.02)
-		_eye(e, Vector3(at.x, 0.0, at.z), Vector3(0.062, 0.07, 0.04))
+	var e := Geo.new() # one eye far too big, the other half asleep
+	var big := _on_loft(tp, tw, td, 0.66, -0.16, 1.0, -0.03)
+	var small := _on_loft(tp, tw, td, 0.63, 0.15, 1.0, -0.02)
+	_derp_eye(e, Vector3(big.x, 0.02, big.z), Vector3(0.095, 0.1, 0.055), Vector2(-0.6, 0.65), 0.28)
+	_derp_eye(e, Vector3(small.x, -0.01, small.z), Vector3(0.056, 0.06, 0.04), Vector2(0.75, -0.4), 0.32)
 	_eyes_part(e, Vector3(0, 0.64, 0), body)
 
 func _process(delta: float) -> void:
