@@ -10,6 +10,7 @@ extends "res://scripts/car_base.gd"
 ## Everything is built in code (meshes batched per bay / building by the Geo batcher in cowboy_enemy.gd).
 
 const CowboyScript := preload("res://scripts/cowboy_enemy.gd")
+const PatronScript := preload("res://scripts/saloon_patron.gd")
 const Geo := CowboyScript.Geo
 const WeaponDrops := preload("res://scripts/weapon_drops.gd")
 const WeaponModels := preload("res://scripts/weapon_archetype_models.gd")
@@ -52,6 +53,29 @@ const NOSE := [0.04, -0.46, 0.06, -0.58]
 @export var cowboy_shot_damage: float = 8.0
 ## Half width of the strip of street the cowboys fight in (street props stand outside it).
 @export var cowboy_street_half_width: float = 8.6
+@export_group("Saloon Patrons")
+## Off-duty robots sitting and drinking in front of the saloon. Scenery only: they never fight and are not counted for the EXIT.
+@export var patrons_enabled: bool = true
+## How many of the eight seats are taken.
+@export_range(0, 8, 1) var patron_count: int = 8
+## Standing height of a patron in metres (each one varies a little around it; the cowboys are 2.0).
+@export var patron_height: float = 1.9
+@export_group("Challenge Timer")
+## Seconds the player has to beat every Robotic Cowboy. When it runs out the player is teleported to the EXIT door,
+## CHALLENGE FAILED shows in red, the cowboys still standing holster up and the door opens. 0 switches the timer off.
+@export var challenge_time_limit: float = 300.0
+@export var challenge_failed_text: String = "CHALLENGE FAILED"
+@export var challenge_failed_color: Color = Color(1.0, 0.1, 0.08)
+@export var challenge_failed_text_size: int = 64
+## Seconds the red text stays on screen, and how long it then takes to fade.
+@export var challenge_failed_hold: float = 3.5
+@export var challenge_failed_fade: float = 1.0
+## How far in front of the EXIT door the player is put down, in metres.
+@export var challenge_fail_door_distance: float = 5.0
+## The countdown at the top of the screen: its colour, its size, and the last seconds in which it turns red and pulses.
+@export var challenge_timer_color: Color = Color(1.0, 0.9, 0.68)
+@export var challenge_timer_text_size: int = 34
+@export var challenge_warn_time: float = 30.0
 @export_group("Tumbleweed Hazard")
 ## Seconds between tumbleweeds.
 @export var tumbleweed_interval: float = 3.0
@@ -392,6 +416,7 @@ func _build_world() -> void:
 	_jail()
 	_freight_yard()
 	_build_street()
+	_patron_furniture()
 
 func _post_build() -> void:
 	for i in 3:
@@ -404,6 +429,8 @@ func _post_build() -> void:
 		mi.position = spot + Vector3(0.0, tumbleweed_radius * 0.8, 0.0)
 		world_root.add_child(mi)
 	_tumble_t = tumbleweed_interval
+	_spawn_patrons()
+	_setup_challenge_timer()
 	var rect := _enemy_bounds()
 	var n := maxi(cowboy_count, 0)
 	for i in n:
@@ -417,6 +444,83 @@ func _process_car(delta: float) -> void:
 	_update_doors(delta)
 	_update_tumbleweeds(delta)
 	_update_chest()
+	_update_challenge_timer(delta)
+
+# ================================================================= challenge timer
+
+var _challenge_left: float = 0.0
+var _challenge_over: bool = false
+var _challenge_failed: bool = false
+var _challenge_label: Label
+var _challenge_fail_label: Label
+
+func _setup_challenge_timer() -> void:
+	_challenge_left = challenge_time_limit
+	_challenge_over = challenge_time_limit <= 0.0
+	if _challenge_over or hud == null:
+		return
+	_challenge_label = _make_label(6.0, 48.0, challenge_timer_text_size, challenge_timer_color, Color(0.12, 0.05, 0.02), Control.PRESET_CENTER_TOP)
+	_challenge_label.text = _clock_text(_challenge_left)
+	_challenge_fail_label = _make_label(-262.0, -178.0, challenge_failed_text_size, challenge_failed_color, Color(0.16, 0.0, 0.0), Control.PRESET_CENTER)
+	_challenge_fail_label.add_theme_constant_override("outline_size", 12)
+	_challenge_fail_label.text = challenge_failed_text
+	_challenge_fail_label.modulate.a = 0.0
+
+func _clock_text(seconds: float) -> String:
+	var whole := int(ceil(maxf(seconds, 0.0)))
+	return "%d:%02d" % [floori(float(whole) / 60.0), whole % 60]
+
+func _update_challenge_timer(delta: float) -> void:
+	if _challenge_over:
+		return
+	if not exit_locked: # every cowboy is down in time: the challenge is passed
+		_challenge_over = true
+		if _challenge_label != null:
+			_challenge_label.visible = false
+		return
+	_challenge_left -= delta
+	if _challenge_label != null:
+		_challenge_label.text = _clock_text(_challenge_left)
+		if _challenge_left <= challenge_warn_time:
+			var pulse := 0.5 + 0.5 * sin(pulse_time * 9.0)
+			_challenge_label.add_theme_color_override("font_color", challenge_failed_color.lerp(Color(1.0, 0.75, 0.6), pulse * 0.45))
+	if _challenge_left <= 0.0:
+		_fail_challenge()
+
+## Time is up: the player is put in front of the EXIT door, the red text shows, the cowboys still standing stop
+## fighting and the door opens (without the EXIT UNLOCKED text), so the run goes on.
+func _fail_challenge() -> void:
+	_challenge_over = true
+	_challenge_failed = true
+	if _challenge_label != null:
+		_challenge_label.visible = false
+	for e in enemies:
+		if is_instance_valid(e):
+			e.set("player", null) # no target: they drop back to idle
+	for c in get_children():
+		if "CowboyRound" in String(c.name):
+			c.queue_free() # rounds still in the air
+	if player != null and is_instance_valid(player):
+		player.global_position = Vector3(0.0, 0.2, EXIT_PORTAL_Z + maxf(challenge_fail_door_distance, 3.0))
+		player.velocity = Vector3.ZERO
+		var pivot := player.get_node_or_null("CameraPivot") as Node3D
+		if pivot != null:
+			pivot.rotation.y = 0.0 # look at the door
+	exit_locked = false
+	if exit_blocker != null and is_instance_valid(exit_blocker):
+		exit_blocker.queue_free()
+	exit_blocker = null
+	_update_counter()
+	if banner_tween != null and banner_tween.is_valid():
+		banner_tween.kill()
+	if banner_label != null:
+		banner_label.modulate.a = 0.0 # nothing else on screen behind the red text
+	if _challenge_fail_label != null:
+		_challenge_fail_label.text = challenge_failed_text
+		_challenge_fail_label.modulate.a = 1.0
+		var tw := create_tween()
+		tw.tween_interval(maxf(challenge_failed_hold, 0.1))
+		tw.tween_property(_challenge_fail_label, "modulate:a", 0.0, maxf(challenge_failed_fade, 0.05))
 
 # ================================================================= materials / small helpers
 
@@ -1729,6 +1833,143 @@ func _freight_yard() -> void:
 # ================================================================= street
 
 ## Hitching rails, troughs, barrels, lantern posts and two poker tables along both kerbs (the middle stays clear).
+# ================================================================= saloon patrons
+
+## Where the saloon patrons sit: the floor point under each one, the way they face, the seat (0 keg, 1 upturned crate,
+## 2 the bench along the saloon wall), their size against patron_height, their drink (0 bottle, 1 tin mug, 2 coolant can)
+## and their colours (coat, hat, bandana, optics, plating).
+func _patron_seats() -> Array:
+	var copper := Color(0.66, 0.36, 0.2)
+	var steel := Color(0.5, 0.52, 0.55)
+	var brass := Color(0.68, 0.53, 0.24)
+	return [
+		# two across a crate table on the boardwalk, by the open bar
+		{"p": Vector3(-13.85, D, -30.45), "f": Vector3(0.0, 0.0, -1.0), "kind": 0, "h": 1.0, "drink": 0, "tilt": -10.0,
+			"coat": Color(0.2, 0.26, 0.33), "hat": Color(0.5, 0.4, 0.27), "scarf": Color(0.72, 0.52, 0.1), "eye": Color(0.2, 1.0, 0.8), "plate": brass},
+		{"p": Vector3(-13.85, D, -32.55), "f": Vector3(0.0, 0.0, 1.0), "kind": 1, "h": 1.04, "drink": 1, "tilt": -4.0,
+			"coat": Color(0.28, 0.3, 0.17), "hat": Color(0.1, 0.09, 0.09), "scarf": Color(0.76, 0.7, 0.55), "eye": Color(0.45, 1.0, 0.4), "plate": steel},
+		# two on the bench under the saloon window, past the swinging doors
+		{"p": Vector3(-15.4, D, -60.85), "f": Vector3(1.0, 0.0, 0.0), "kind": 2, "h": 1.0, "drink": 1, "tilt": -14.0,
+			"coat": Color(0.36, 0.14, 0.12), "hat": Color(0.42, 0.4, 0.37), "scarf": Color(0.1, 0.36, 0.22), "eye": Color(0.3, 0.9, 1.0), "plate": copper},
+		{"p": Vector3(-15.4, D, -62.5), "f": Vector3(1.0, 0.0, 0.0), "kind": 2, "h": 1.0, "drink": 0, "tilt": -6.0,
+			"coat": Color(0.3, 0.3, 0.3), "hat": Color(0.3, 0.2, 0.12), "scarf": Color(0.12, 0.25, 0.56), "eye": Color(0.2, 1.0, 0.8), "plate": brass},
+		# three around a barrel in the street, out of the way of the gunfight
+		{"p": Vector3(-9.82, 0.0, -49.0), "f": Vector3(-0.87, 0.0, -0.5), "kind": 0, "h": 0.97, "drink": 2, "tilt": -8.0,
+			"coat": Color(0.5, 0.38, 0.24), "hat": Color(0.22, 0.14, 0.09), "scarf": Color(0.1, 0.45, 0.48), "eye": Color(0.45, 1.0, 0.4), "plate": steel},
+		{"p": Vector3(-11.58, 0.0, -49.0), "f": Vector3(0.87, 0.0, -0.5), "kind": 1, "h": 1.03, "drink": 0, "tilt": -12.0,
+			"coat": Color(0.15, 0.15, 0.17), "hat": Color(0.7, 0.64, 0.5), "scarf": Color(0.42, 0.16, 0.5), "eye": Color(0.3, 0.9, 1.0), "plate": copper},
+		{"p": Vector3(-10.7, 0.0, -50.52), "f": Vector3(0.0, 0.0, 1.0), "kind": 0, "h": 1.0, "drink": 1, "tilt": -5.0,
+			"coat": Color(0.44, 0.24, 0.12), "hat": Color(0.36, 0.3, 0.2), "scarf": Color(0.72, 0.52, 0.1), "eye": Color(0.2, 1.0, 0.8), "plate": brass},
+		# one on his own by the barrel at the saloon corner, watching the street
+		{"p": Vector3(-13.92, D, -20.25), "f": Vector3(1.0, 0.0, 0.25), "kind": 0, "h": 1.02, "drink": 2, "tilt": -16.0,
+			"coat": Color(0.34, 0.4, 0.33), "hat": Color(0.24, 0.2, 0.17), "scarf": Color(0.62, 0.3, 0.1), "eye": Color(0.3, 0.9, 1.0), "plate": steel},
+	]
+
+## A drinks spread on a table top at `top`: a bottle, two shot glasses, a hand of cards and a few chips.
+func _table_spread(g: Geo, top: Vector3, yaw: float, lamp: bool = false) -> void:
+	g.xf = _T(top, yaw)
+	g.lathe("bottle_a", Vector3(-0.12, 0.0, 0.1), Geo.prof([0.0, 0.0, 0.042, 0.0, 0.044, 0.01, 0.044, 0.17, 0.017, 0.24, 0.017, 0.31, 0.021, 0.315, 0.0, 0.32]), 9)
+	g.lathe("ivory", Vector3(-0.12, 0.05, 0.1), Geo.prof([0.0445, 0.0, 0.0455, 0.004, 0.0455, 0.076, 0.0445, 0.08]), 9)
+	for gp in [Vector3(0.1, 0.0, 0.16), Vector3(0.17, 0.0, -0.1)]:
+		g.lathe("bottle_c", gp, Geo.prof([0.0, 0.0, 0.021, 0.0, 0.026, 0.06, 0.023, 0.06, 0.019, 0.008, 0.0, 0.008]), 8)
+	for k in 4:
+		g.box("ivory", Vector3(-0.04 + 0.05 * float(k), 0.002 + 0.0015 * float(k), -0.13), Vector3(0.06, 0.002, 0.088), Basis(Vector3.UP, 0.5 - 0.3 * float(k)))
+	g.box("ivory", Vector3(-0.2, 0.011, -0.1), Vector3(0.062, 0.022, 0.09), Basis(Vector3.UP, -0.4))
+	for k in 3:
+		var cp := Vector3(0.02 + 0.07 * float(k), 0.0, 0.02 - 0.04 * float(k % 2))
+		g.tube("chip_r" if k % 2 == 0 else "chip_b", cp, cp + Vector3.UP * (0.012 + 0.012 * float(k)), 0.028, -1.0, 8)
+	if lamp:
+		g.lathe("brass", Vector3(0.2, 0.0, 0.2), Geo.prof([0.0, 0.0, 0.07, 0.0, 0.078, 0.024, 0.04, 0.055, 0.032, 0.08, 0.0, 0.08]), 8)
+		g.lathe("flame", Vector3(0.2, 0.08, 0.2), Geo.prof([0.028, 0.0, 0.048, 0.055, 0.036, 0.135, 0.016, 0.175]), 8)
+	g.xf = Transform3D.IDENTITY
+
+## Low seats and tables for the saloon patrons. Their legs are shorter than a person's, so the bar stools and the
+## poker chairs do not fit them: each seat is as tall as its patron needs (saloon_patron.gd seat_height_for).
+func _patron_furniture() -> void:
+	if not patrons_enabled:
+		return
+	var g := Geo.new()
+	var seats := _patron_seats()
+	for i in seats.size():
+		var s: Dictionary = seats[i]
+		var sh: float = PatronScript.seat_height_for(patron_height * float(s["h"]))
+		var p: Vector3 = s["p"]
+		var f: Vector3 = (s["f"] as Vector3).normalized()
+		var yaw := atan2(f.x, f.z)
+		match int(s["kind"]):
+			0:
+				_barrel(g, _T(p - f * 0.05, yaw + 0.7 * float(i)), 0.27, sh, false)
+			1:
+				_crate(g, _T(p - f * 0.05, yaw), Vector3(0.56, sh, 0.48), false)
+		if i < patron_count:
+			_solid_cyl(p + Vector3.UP * 0.75, 0.4, 1.5)
+		elif int(s["kind"]) != 2:
+			_solid_cyl(p + Vector3.UP * (sh * 0.5), 0.3, sh)
+	# crate table between the two on the boardwalk
+	_crate(g, _T(Vector3(-13.85, D, -31.5), 0.12), Vector3(0.66, 0.5, 0.66))
+	_table_spread(g, Vector3(-13.85, D + 0.5, -31.5), 0.12 + PI * 0.5)
+	# barrel table of the three in the street, with their lamp
+	_barrel(g, _T(Vector3(-10.7, 0.0, -49.5), 0.3), 0.4, 0.62)
+	g.lathe("oak", Vector3(-10.7, 0.62, -49.5), Geo.prof([0.0, 0.0, 0.5, 0.0, 0.52, 0.012, 0.52, 0.034, 0.5, 0.046, 0.0, 0.046]), 16)
+	_table_spread(g, Vector3(-10.7, 0.666, -49.5), 0.9, true)
+	# the bench under the saloon window
+	var bsh: float = PatronScript.seat_height_for(patron_height)
+	var bx := -15.44
+	var bz0 := -59.95
+	var bz1 := -63.45
+	var bzm := (bz0 + bz1) * 0.5
+	var bl := bz0 - bz1
+	for k in 2: # two seat planks with a gap, rounded front edge
+		g.box("oak", Vector3(bx - 0.105 + 0.21 * float(k), D + bsh - 0.022, bzm), Vector3(0.195, 0.044, bl))
+	g.tube("oak", Vector3(bx + 0.205, D + bsh - 0.022, bz0), Vector3(bx + 0.205, D + bsh - 0.022, bz1), 0.022, -1.0, 8)
+	for k in 3: # trestle legs with a stretcher and a back upright
+		var z := lerpf(bz0 - 0.22, bz1 + 0.22, float(k) / 2.0)
+		g.beam("walnut", Vector3(bx + 0.19, D, z), Vector3(bx + 0.13, D + bsh - 0.044, z), 0.07, 0.05)
+		g.beam("walnut", Vector3(bx - 0.2, D, z), Vector3(bx - 0.16, D + bsh - 0.044, z), 0.07, 0.05)
+		g.box("walnut", Vector3(bx, D + bsh * 0.38, z), Vector3(0.36, 0.045, 0.045))
+		g.box("walnut", Vector3(bx, D + bsh - 0.066, z), Vector3(0.4, 0.044, 0.07))
+		g.beam("walnut", Vector3(bx - 0.2, D + bsh - 0.044, z), Vector3(bx - 0.31, D + bsh + 0.56, z), 0.06, 0.045)
+		g.lathe("brass", Vector3(bx - 0.31, D + bsh + 0.56, z), Geo.prof([0.0, 0.0, 0.024, 0.0, 0.03, 0.02, 0.018, 0.045, 0.0, 0.05]), 8)
+	for k in 3: # back slats, leaning a little
+		var y := D + bsh + 0.16 + 0.15 * float(k)
+		g.box("oak", Vector3(bx - 0.2 - 0.024 * float(k) - 0.055, y, bzm), Vector3(0.026, 0.11, bl), Basis(Vector3(0.0, 0.0, 1.0), 0.16))
+	g.tube("iron", Vector3(bx - 0.02, D + bsh * 0.38, bz0 - 0.22), Vector3(bx - 0.02, D + bsh * 0.38, bz1 + 0.22), 0.012, -1.0, 6)
+	_solid(Vector3(bx - 0.03, D + bsh * 0.5, bzm), Vector3(0.48, bsh, bl))
+	# on and beside the bench: a bottle and a tin plate between the two, a brass spittoon, a keg with a lamp at the far end
+	g.lathe("bottle_g", Vector3(bx + 0.02, D + bsh, -61.7), Geo.prof([0.0, 0.0, 0.04, 0.0, 0.042, 0.01, 0.042, 0.16, 0.016, 0.23, 0.016, 0.3, 0.0, 0.3]), 9)
+	g.lathe("iron", Vector3(bx - 0.02, D + bsh, -60.2), Geo.prof([0.0, 0.004, 0.07, 0.004, 0.1, 0.016, 0.104, 0.016, 0.072, 0.0, 0.0, 0.0]), 10)
+	g.lathe("brass", Vector3(bx + 0.08, D, -59.5), Geo.prof([0.0, 0.0, 0.1, 0.0, 0.13, 0.05, 0.12, 0.11, 0.07, 0.15, 0.075, 0.17, 0.13, 0.21, 0.12, 0.21, 0.06, 0.165, 0.0, 0.165]), 12)
+	_barrel(g, _T(Vector3(bx + 0.02, D, -63.82), 0.5), 0.3, 0.56)
+	g.lathe("brass", Vector3(bx + 0.02, D + 0.56, -63.82), Geo.prof([0.0, 0.0, 0.07, 0.0, 0.078, 0.024, 0.04, 0.055, 0.032, 0.08, 0.0, 0.08]), 8)
+	g.lathe("flame", Vector3(bx + 0.02, D + 0.64, -63.82), Geo.prof([0.028, 0.0, 0.048, 0.055, 0.036, 0.135, 0.016, 0.175]), 8)
+	# the lone one's bottle on the barrel behind him
+	g.lathe("bottle_a", Vector3(-14.72, D + 1.0, -20.3), Geo.prof([0.0, 0.0, 0.042, 0.0, 0.044, 0.01, 0.044, 0.17, 0.017, 0.24, 0.017, 0.31, 0.0, 0.31]), 9)
+	g.lathe("bottle_c", Vector3(-14.9, D + 1.0, -20.08), Geo.prof([0.0, 0.0, 0.021, 0.0, 0.026, 0.06, 0.023, 0.06, 0.019, 0.008, 0.0, 0.008]), 8)
+	g.commit(_node("PatronFurniture"), _mats, true)
+
+func _spawn_patrons() -> void:
+	if not patrons_enabled:
+		return
+	var seats := _patron_seats()
+	var holder := _node("SaloonPatrons")
+	for i in mini(patron_count, seats.size()):
+		var s: Dictionary = seats[i]
+		var f: Vector3 = s["f"]
+		var pt := Node3D.new()
+		pt.name = "SaloonPatron%d" % (i + 1)
+		pt.set_script(PatronScript)
+		pt.set("patron_height", patron_height * float(s["h"]))
+		pt.set("drink_kind", int(s["drink"]))
+		pt.set("duster_color", s["coat"])
+		pt.set("hat_color", s["hat"])
+		pt.set("bandana_color", s["scarf"])
+		pt.set("eye_color", s["eye"])
+		pt.set("bronze_color", s["plate"])
+		pt.set("hat_tilt_deg", float(s["tilt"]))
+		pt.position = s["p"]
+		pt.rotation.y = atan2(f.x, f.z)
+		holder.add_child(pt)
+
 func _build_street() -> void:
 	var g := Geo.new()
 	for z: float in [-5.0, -41.0, -121.0]:

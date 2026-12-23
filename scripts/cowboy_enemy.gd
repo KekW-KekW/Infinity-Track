@@ -79,6 +79,8 @@ var _gun: Node3D
 var _gun_cyl: Node3D
 var _spurs: Array[Node3D] = []
 var _look_rng := RandomNumberGenerator.new()
+## The long duster tails hang rigidly from the hips; the seated saloon patrons (saloon_patron.gd) switch them off.
+var _coat_tails: bool = true
 
 var _c_idle: StringName = &""
 var _c_rest: StringName = &""
@@ -703,8 +705,9 @@ func _build_torso() -> void:
 	gh.box("bronze", belt_o + Vector3(0.0, 0.0, 0.112 * u), Vector3(0.022, 0.022, 0.006) * u, Basis(Vector3.FORWARD, PI * 0.25))
 	var tail_c := Vector3(0.0, 0.0, hips.z - 0.006 * u)
 	var hem := minf(knee.y - 0.07 * u, hips.y - 0.3 * u)
-	gh.arc_band("coat", tail_c, 0.152 * u, wy0, 0.185 * u, hips.y - 0.15 * u, 0.95, TAU - 0.95, 14, 0.86, 0.008 * u)
-	gh.arc_band("coat", tail_c, 0.185 * u, hips.y - 0.15 * u, 0.222 * u, hem, 0.95, TAU - 0.95, 14, 0.9, 0.008 * u, 0.075 * u, _look_rng)
+	if _coat_tails:
+		gh.arc_band("coat", tail_c, 0.152 * u, wy0, 0.185 * u, hips.y - 0.15 * u, 0.95, TAU - 0.95, 14, 0.86, 0.008 * u)
+		gh.arc_band("coat", tail_c, 0.185 * u, hips.y - 0.15 * u, 0.222 * u, hem, 0.95, TAU - 0.95, 14, 0.9, 0.008 * u, 0.075 * u, _look_rng)
 	gh.commit(_socket("Hips"), _mats)
 
 func _build_arm(sd: String, s: float) -> void:
