@@ -6,8 +6,10 @@ extends Node3D
 ##   * WAVE BARRIER: for the whole fight a ring of towering waves stands off the island's shore. Wading into it (or out along a
 ##     bridge) throws Space Nomad back onto the beach and costs wave_barrier_damage HP;
 ##   * PHASE 2 at his rage threshold: he calls the broadside, the galleon's guns answer, shells crater the clearing and leave burning
-##     ground, and from then on surges of sea roll across the arena (shove, jump or roll them), carrying lit powder kegs that go off
+##     ground, and from then on surges of sea roll across the arena (jump or roll them), carrying lit powder kegs that go off
 ##     where they ground. A surge douses the fires it crosses.
+##   * SWEPT AWAY: a wave that catches Space Nomad (a breaker coming down on the beach, or a tide surge) picks them up and carries
+##     them, riding in it, to the far side of the arena.
 ## His own moves, damage, health and rewards are untouched. Every tunable below is mirrored by an export of the same name on
 ## island_car_1.gd (groups "Boss Cinematics", "Wave Barrier", "Tide Phase"), pushed in before setup().
 
@@ -24,6 +26,8 @@ const TUNABLES: PackedStringArray = ["teleport_player_to_fight", "fight_start_di
 		"wave_barrier_enabled", "wave_barrier_damage", "wave_barrier_offset", "wave_barrier_height", "wave_barrier_push_time", "wave_opacity", "wave_murk",
 		"crashing_waves_enabled", "crashing_wave_interval", "crashing_wave_height", "crashing_wave_speed", "crashing_wave_arc_degrees",
 		"crashing_wave_wash_reach", "crashing_wave_volume_db",
+		"wave_carry_enabled", "wave_carry_speed", "wave_carry_arena_fraction", "wave_carry_wave_height", "wave_carry_ride_height",
+		"wave_carry_release_speed",
 		"tide_phase_enabled", "tide_cutscene_duration", "tide_banner", "broadside_shell_count", "fire_patch_radius",
 		"fire_patch_lifetime", "fire_damage_fraction", "fire_tick", "surge_interval", "surge_speed", "surge_push_speed",
 		"surge_height", "surge_warn_time", "surge_keg_count", "keg_fuse_time", "keg_blast_radius", "keg_damage_fraction"]
@@ -53,6 +57,16 @@ var crashing_wave_speed: float = 3.8
 var crashing_wave_arc_degrees: float = 56.0
 var crashing_wave_wash_reach: float = 6.0
 var crashing_wave_volume_db: float = -12.0
+## Swept away: a wave that catches Space Nomad (a breaker on the beach, or a tide surge) carries them, riding in it, to the far
+## side of the boss arena. Speed of the run a breaker sends across the island (m/s; a surge keeps its own surge_speed), how far
+## past the arena's centre they are set down (share of its half width), height of that carrying wave and how high they ride in
+## it (m), and the speed they are let go with (m/s). Off = breakers pass harmlessly and a surge only shoves (surge_push_speed).
+var wave_carry_enabled: bool = true
+var wave_carry_speed: float = 13.0
+var wave_carry_arena_fraction: float = 0.85
+var wave_carry_wave_height: float = 2.8
+var wave_carry_ride_height: float = 0.9
+var wave_carry_release_speed: float = 5.0
 var wave_barrier_push_time: float = 0.55
 var tide_phase_enabled: bool = true
 var tide_cutscene_duration: float = 5.6
@@ -116,6 +130,9 @@ var _spray: CPUParticles3D
 var _breakers: Breakers
 var _push: Dictionary = {}
 var _push_cool: float = 0.0
+var _carry: Dictionary = {}
+var _carry_cool: float = 0.0
+var _tails: Array = []
 var _hazards_on: bool = false
 var _surge_clock: float = 0.0
 var _surges: Array = []
@@ -373,6 +390,7 @@ func _process(delta: float) -> void:
 	_update_barrier(delta)
 	_update_shells(delta)
 	_update_surges(delta)
+	_update_carry(delta)
 	_update_kegs(delta)
 	_update_fires(delta)
 
@@ -659,7 +677,7 @@ func _update_barrier(delta: float) -> void:
 			_push.clear()
 			_push_cool = 0.3
 		return
-	if not _barrier_on or active or _push_cool > 0.0 or PlayerHealth.is_dead or bool(car.get("is_exiting")):
+	if not _barrier_on or active or _push_cool > 0.0 or not _carry.is_empty() or PlayerHealth.is_dead or bool(car.get("is_exiting")):
 		return
 	var rel := player.global_position - _isle
 	rel.y = 0.0
@@ -1013,7 +1031,7 @@ func _update_fires(delta: float) -> void:
 		if fade < 1.0:
 			(f["sparks"] as CPUParticles3D).emitting = false
 			(f["smoke"] as CPUParticles3D).emitting = false
-		if tick and not burned and fade > 0.6 and player != null and not active and not PlayerHealth.is_dead:
+		if tick and not burned and fade > 0.6 and player != null and not active and not PlayerHealth.is_dead and _carry.is_empty():
 			var at: Vector3 = f["at"]
 			var p := player.global_position
 			if Vector2(p.x - at.x, p.z - at.z).length() < float(f["r"]) and p.y < at.y + 1.3:
@@ -1025,7 +1043,7 @@ func _update_fires(delta: float) -> void:
 
 # ---------------------------------------------------------------- surges + powder kegs
 
-func _surge_mesh(length: float) -> ArrayMesh:
+func _surge_mesh(length: float, height: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 40
@@ -1038,7 +1056,7 @@ func _surge_mesh(length: float) -> ArrayMesh:
 			st.set_color(Color(float(q[2]), float(q[3]) * 0.4, 0.0))
 			st.set_uv(Vector2(float(i) / float(n) * 10.0, float(j) / float(rows - 1)))
 			# local +z is the direction of travel; the steep face leads
-			st.add_vertex(Vector3(x, float(q[1]) * surge_height * taper, 2.0 - float(q[0]) * 0.55))
+			st.add_vertex(Vector3(x, float(q[1]) * height * taper, 2.0 - float(q[0]) * 0.55))
 	for i in n:
 		for j in rows - 1:
 			var a0 := i * rows + j
@@ -1048,28 +1066,15 @@ func _surge_mesh(length: float) -> ArrayMesh:
 	st.generate_normals()
 	return st.commit()
 
-func _spawn_surge() -> void:
-	var a := randf() * TAU
-	var dir := Vector3(cos(a), 0.0, sin(a))
-	var reach := _arena_r + 9.0
-	var length := _arena_r * 2.0 + 6.0
-	var node := Node3D.new()
-	node.position = _arena - dir * reach + Vector3(0.0, 0.05, 0.0)
-	node.rotation.y = atan2(dir.x, dir.z)
-	add_child(node)
-	var mat := _wave_mat(true)
-	var mi := MeshInstance3D.new()
-	mi.mesh = _surge_mesh(length)
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.add_child(mi)
+## Foam torn off the crest of a travelling wave (local +z = its direction of travel).
+func _crest_foam(length: float, height: float) -> CPUParticles3D:
 	var foam := CPUParticles3D.new()
-	foam.amount = 60
+	foam.amount = clampi(int(length * 1.6), 16, 60)
 	foam.lifetime = 0.9
 	foam.local_coords = false
 	foam.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	foam.emission_box_extents = Vector3(length * 0.45, 0.2, 0.5)
-	foam.position = Vector3(0.0, surge_height * 0.8, 1.2)
+	foam.position = Vector3(0.0, height * 0.8, 1.2)
 	foam.direction = Vector3.UP
 	foam.spread = 40.0
 	foam.initial_velocity_min = 1.0
@@ -1081,7 +1086,31 @@ func _spawn_surge() -> void:
 	foam.color_ramp = _fade_ramp()
 	foam.mesh = _puff_quad(false)
 	foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.add_child(foam)
+	return foam
+
+## A straight travelling wave with foam flying off its crest, running along `dir` (local +z). Returns [node, material].
+func _wave_runner(length: float, height: float, dir: Vector3) -> Array:
+	var node := Node3D.new()
+	node.rotation.y = atan2(dir.x, dir.z)
+	add_child(node)
+	var mat := _wave_mat(true)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _surge_mesh(length, height)
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(mi)
+	node.add_child(_crest_foam(length, height))
+	return [node, mat]
+
+func _spawn_surge() -> void:
+	var a := randf() * TAU
+	var dir := Vector3(cos(a), 0.0, sin(a))
+	var reach := _arena_r + 9.0
+	var length := _arena_r * 2.0 + 6.0
+	var runner := _wave_runner(length, surge_height, dir)
+	var node := runner[0] as Node3D
+	var mat := runner[1] as ShaderMaterial
+	node.position = _arena - dir * reach + Vector3(0.0, 0.05, 0.0)
 	var kegs: Array = []
 	for k in maxi(surge_keg_count, 0):
 		var keg := _make_keg()
@@ -1115,7 +1144,7 @@ func _update_surges(delta: float) -> void:
 			s["s"] = before + surge_speed * delta
 			var now := float(s["s"])
 			node.position = _arena + dir * now + Vector3(0.0, 0.05, 0.0)
-			# shove Space Nomad as the face passes (jumping clear or rolling through dodges it)
+			# the face catches Space Nomad and carries them off (jumping clear or rolling through dodges it)
 			if not bool(s["hit"]) and player != null and not active and not PlayerHealth.is_dead:
 				var rel := player.global_position - _arena
 				var along := rel.x * dir.x + rel.z * dir.z
@@ -1123,11 +1152,14 @@ func _update_surges(delta: float) -> void:
 				if before + 1.5 < along and along <= now + 1.5 and lat < float(s["half"]):
 					s["hit"] = true
 					var feet := player.global_position.y - _ground(player.global_position.x, player.global_position.z)
-					var rolling := player.has_method("is_rolling") and bool(player.call("is_rolling"))
+					var rolling := bool(player.get("is_rolling"))
 					if feet < surge_height * 0.75 and not rolling:
-						player.velocity += dir * surge_push_speed + Vector3(0.0, 3.5, 0.0)
 						_splash(player.global_position, 1.3)
 						car.call("_show_banner", "SWEPT BY THE SURGE")
+						if wave_carry_enabled and _carry.is_empty() and _push.is_empty():
+							_begin_carry(dir, s)
+						else:
+							player.velocity += dir * surge_push_speed + Vector3(0.0, 3.5, 0.0)
 			# kegs ground where the water leaves them
 			var held: Array = []
 			for k: Dictionary in s["kegs"]:
@@ -1158,6 +1190,160 @@ func _update_surges(delta: float) -> void:
 			continue
 		keep.append(s)
 	_surges = keep
+
+# ---------------------------------------------------------------- swept away
+
+## A wave running along `dir` picks Space Nomad up and carries them to the far side of the arena. `surge` = the tide surge doing
+## the carrying; empty = a breaker caught them on the beach, and a wave of its own runs them across the island.
+func _begin_carry(dir: Vector3, surge: Dictionary) -> void:
+	var side := Vector3(-dir.z, 0.0, dir.x)
+	var rel := player.global_position - _arena
+	var along := rel.x * dir.x + rel.z * dir.z
+	# set down on the far side, and never short of a real ride
+	var end := maxf(_arena_r * clampf(wave_carry_arena_fraction, 0.1, 1.0), along + 6.0)
+	if not surge.is_empty():
+		end = minf(end, float(surge["reach"]) - 5.5) # before the surge itself sinks away
+	# they drift toward the middle of the wave's path, and are always set down on dry land well inside the wave barrier
+	var lat := rel.x * side.x + rel.z * side.z
+	var lat_goal := clampf(lat, -_arena_r * 0.5, _arena_r * 0.5)
+	for i in 24:
+		var p := _arena + dir * end + side * lat_goal
+		var from_isle := p - _isle
+		if end <= along + 2.0 or Vector2(from_isle.x, from_isle.z).length() < _shore_r(atan2(from_isle.z, from_isle.x)) - 3.0:
+			break
+		end -= 1.0
+	_carry = {"dir": dir, "side": side, "lat": lat, "lat_goal": lat_goal, "along": along, "end": end, "surge": surge, "t": 0.0,
+			"y": player.global_position.y}
+	if surge.is_empty():
+		# a breaker of its own to ride: a curling crest that folds over them all the way across
+		var length := 14.0
+		var runner: Array = _breakers.make_runner(length, wave_carry_wave_height)
+		var node := Node3D.new()
+		node.rotation.y = atan2(dir.x, dir.z)
+		add_child(node)
+		node.add_child(runner[0] as Node3D)
+		var foam := _crest_foam(length, wave_carry_wave_height)
+		node.add_child(foam)
+		_carry["node"] = node
+		_carry["mat"] = runner[1]
+		_carry["foam"] = foam
+		_carry["rise"] = 0.0
+		_place_runner(node, dir, side, along, lat)
+	# white water boiling round them while they ride
+	var churn := CPUParticles3D.new()
+	churn.amount = 36
+	churn.lifetime = 0.7
+	churn.local_coords = false
+	churn.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	churn.emission_sphere_radius = 0.8
+	churn.direction = Vector3.UP
+	churn.spread = 65.0
+	churn.initial_velocity_min = 1.2
+	churn.initial_velocity_max = 4.2
+	churn.gravity = Vector3(0.0, -9.0, 0.0)
+	churn.scale_amount_min = 0.5
+	churn.scale_amount_max = 1.5
+	churn.color = Color(0.93, 1.0, 1.0, 0.32)
+	churn.color_ramp = _fade_ramp()
+	churn.mesh = _puff_quad(false)
+	churn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	churn.position = player.global_position
+	add_child(churn)
+	_carry["churn"] = churn
+	_play_sfx("roar", -5.0, 1.1)
+
+func _place_runner(node: Node3D, dir: Vector3, side: Vector3, along: float, lat: float) -> void:
+	var p := _arena + dir * (along - 1.5) + side * lat
+	node.position = Vector3(p.x, maxf(_ground(p.x, p.z), _water_y) - 0.06, p.z)
+
+func _update_carry(delta: float) -> void:
+	_carry_cool = maxf(_carry_cool - delta, 0.0)
+	# a carrying wave that has let go runs on a little, falls into white water and melts away
+	if not _tails.is_empty():
+		var keep: Array = []
+		for w: Dictionary in _tails:
+			var wt := float(w["t"]) + delta
+			w["t"] = wt
+			w["along"] = float(w["along"]) + wave_carry_speed * maxf(1.0 - wt / 1.2, 0.0) * delta
+			var wm := w["mat"] as ShaderMaterial
+			wm.set_shader_parameter("collapse", smoothstep(0.0, 0.5, wt))
+			wm.set_shader_parameter("dissolve", clampf((wt - 0.3) / 1.1, 0.0, 1.0))
+			_place_runner(w["node"] as Node3D, w["dir"], w["side"], float(w["along"]), float(w["lat"]))
+			if wt >= 1.5:
+				(w["node"] as Node).queue_free()
+			else:
+				keep.append(w)
+		_tails = keep
+	if player == null:
+		return
+	if _carry.is_empty():
+		# a breaker coming down on the beach picks them up (rolling through it dodges)
+		if not wave_carry_enabled or _breakers == null or not _barrier_on or active or not _push.is_empty() or _carry_cool > 0.0 \
+				or PlayerHealth.is_dead or bool(car.get("is_exiting")):
+			return
+		if not _breakers.crest_swept(player.global_position - _isle) or bool(player.get("is_rolling")):
+			return
+		var to_arena := _arena - player.global_position
+		to_arena.y = 0.0
+		if to_arena.length() < 1.0:
+			return
+		_splash(player.global_position, 1.8)
+		car.call("_show_banner", "SWEPT AWAY BY THE WAVES")
+		_begin_carry(to_arena.normalized(), {})
+		return
+	var dir: Vector3 = _carry["dir"]
+	var side: Vector3 = _carry["side"]
+	var surge: Dictionary = _carry["surge"]
+	var t := float(_carry["t"]) + delta
+	_carry["t"] = t
+	var along := float(_carry["along"])
+	var dropped := active or PlayerHealth.is_dead or bool(car.get("is_exiting"))
+	if not surge.is_empty():
+		if bool(surge["dying"]) or not is_instance_valid(surge["node"]):
+			dropped = true
+		else:
+			along = maxf(along, float(surge["s"]) + 1.5)
+	else:
+		along += wave_carry_speed * delta
+	# drift toward the middle of the wave's path, so the far side is still inside the arena
+	var lat := move_toward(float(_carry["lat"]), float(_carry["lat_goal"]), 6.0 * delta)
+	_carry["along"] = along
+	_carry["lat"] = lat
+	if _carry.has("node"):
+		_carry["rise"] = move_toward(float(_carry["rise"]), 1.0, delta / 0.25)
+		var cm := _carry["mat"] as ShaderMaterial
+		cm.set_shader_parameter("rise", float(_carry["rise"]))
+		cm.set_shader_parameter("curl", 0.78 + 0.12 * sin(t * 3.1))
+		_place_runner(_carry["node"] as Node3D, dir, side, along, lat)
+	var at := _arena + dir * along + side * lat
+	var ride := maxf(_ground(at.x, at.z), _water_y) + wave_carry_ride_height + 0.12 * sin(t * 7.0)
+	at.y = lerpf(float(_carry["y"]), ride, clampf(delta * 10.0, 0.0, 1.0))
+	_carry["y"] = at.y
+	# the water puts out any fire it crosses
+	for f: Dictionary in _fires:
+		var fat: Vector3 = f["at"]
+		if float(f["life"]) > 1.5 and Vector2(fat.x - at.x, fat.z - at.z).length() < float(f["r"]) + 1.5:
+			f["life"] = 1.5
+			_burst(fat + Vector3(0.0, 0.8, 0.0), Color(0.85, 0.9, 0.95, 0.5), 12, 1.6, 2.5, 3.5, false)
+	var churn := _carry["churn"] as CPUParticles3D
+	churn.position = at + Vector3(0.0, 0.3, 0.0)
+	if not dropped and along < float(_carry["end"]):
+		player.global_position = at
+		player.velocity = Vector3.ZERO
+		return
+	# set down (or dropped where they are when a cutscene, death or the exit cuts the ride short)
+	churn.emitting = false
+	get_tree().create_timer(1.0).timeout.connect(churn.queue_free)
+	if _carry.has("node"):
+		(_carry["foam"] as CPUParticles3D).emitting = false
+		_tails.append({"node": _carry["node"], "mat": _carry["mat"], "t": 0.0, "dir": dir, "side": side, "along": along, "lat": lat})
+	_carry.clear()
+	_carry_cool = 1.2
+	_push_cool = maxf(_push_cool, 0.3)
+	if not dropped:
+		player.global_position = at
+		player.velocity = dir * wave_carry_release_speed + Vector3(0.0, 2.5, 0.0)
+		_splash(at, 1.4)
 
 func _make_keg() -> Node3D:
 	if _keg_mesh == null:

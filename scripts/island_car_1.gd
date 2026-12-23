@@ -169,6 +169,16 @@ const PirateCinematics := preload("res://scripts/pirate_boss_cinematics.gd")
 @export_range(15.0, 120.0, 1.0) var crashing_wave_arc_degrees: float = 56.0
 @export_range(1.0, 12.0, 0.1) var crashing_wave_wash_reach: float = 6.0
 @export_range(-40.0, 6.0, 0.5) var crashing_wave_volume_db: float = -12.0
+## Swept away: a wave that catches Space Nomad (a breaker coming down on the beach, or a tide surge) carries them, riding in it,
+## to the far side of the boss arena. Rolling through the wave dodges it. Speed = the run a breaker sends across the island (m/s;
+## a surge keeps surge_speed), arena fraction = how far past the arena's centre they are set down (share of its half width),
+## wave height / ride height (m), release speed = how fast they are let go (m/s). Off = breakers pass harmlessly, surges only shove.
+@export var wave_carry_enabled: bool = true
+@export_range(4.0, 30.0, 0.5) var wave_carry_speed: float = 13.0
+@export_range(0.1, 1.0, 0.01) var wave_carry_arena_fraction: float = 0.85
+@export_range(0.8, 5.0, 0.1) var wave_carry_wave_height: float = 2.8
+@export_range(0.0, 3.0, 0.05) var wave_carry_ride_height: float = 0.9
+@export_range(0.0, 15.0, 0.5) var wave_carry_release_speed: float = 5.0
 @export_group("Tide Phase")
 ## Phase 2 at pirate_rage_hp_threshold: broadside cutscene, shells leave burning ground, then sea surges cross the clearing.
 @export var tide_phase_enabled: bool = true
@@ -180,7 +190,8 @@ const PirateCinematics := preload("res://scripts/pirate_boss_cinematics.gd")
 ## Burn damage per fire_tick seconds while standing in a fire (fraction of max HP).
 @export_range(0.0, 0.5, 0.01) var fire_damage_fraction: float = 0.04
 @export var fire_tick: float = 0.6
-## Seconds between sea surges (0 = none). A surge shoves (surge_push_speed) unless you jump it or roll through; it douses fires.
+## Seconds between sea surges (0 = none). A surge carries you off (see wave_carry_enabled; with that off it shoves at
+## surge_push_speed) unless you jump it or roll through; it douses fires.
 @export var surge_interval: float = 7.0
 @export var surge_speed: float = 10.0
 @export var surge_push_speed: float = 13.0

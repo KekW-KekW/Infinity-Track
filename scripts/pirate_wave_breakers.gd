@@ -1,9 +1,10 @@
 extends Node3D
 ## Breaking waves for the Cyborg Pirate Captain fight (island_car_1). Made by pirate_boss_cinematics.gd beside the wave barrier.
 ## While the barrier stands, swells peel off the inside of the wave wall, roll in over the shallows, pitch over and crash on the
-## beach in a burst of spray; a sheet of foam then runs up the sand and drains back. Looks and sound only: nothing in here pushes
-## or hurts anyone (the barrier and the tide surges do that). The owner sets the tunables below before setup() and flips
-## `running` with the barrier. This node sits on the island centre, just under the sea surface, like the barrier ring.
+## beach in a burst of spray; a sheet of foam then runs up the sand and drains back. Looks and sound only: nothing in here moves
+## or hurts anyone. The owner asks crest_swept() whether a breaker has just come down on Space Nomad and does the carrying
+## itself. The owner sets the tunables below before setup() and flips `running` with the barrier. This node sits on the island
+## centre, just under the sea surface, like the barrier ring.
 
 const STEPS := 240 # shoreline samples round the island (1.5 degrees each)
 const WASH_ROWS := 10
@@ -13,6 +14,7 @@ const COLLAPSE_TIME := 0.6
 const WASH_UP := 1.0
 const WASH_HOLD := 0.25
 const WASH_DRAIN := 1.9
+const FACE_LEAD := 1.0 # the steep face runs this far ahead of the crest line (m)
 ## Breaker cross-section, one unbroken line from the back of the swell, over the crest, round the lip (outer skin out to the tip,
 ## inner skin back) and down the hollow face to its foot: [offset out from the crest line (m), height share, crest 0..1, lip 0..1,
 ## inner skin 0/1]. All lip rows start on the crest; the shader rolls them over as the wave breaks.
@@ -49,8 +51,13 @@ class Breaker:
 	var roll: float = 1.0
 	var dist: float = 5.0
 	var height: float = 3.0
+	var i0: int = 0
 	var mid_i: int = 0
 	var cols: int = 30
+	var face_prev: float = 0.0 # where the face is, in metres out from the shoreline (last frame / now)
+	var face_now: float = 0.0
+	var standing: bool = false # tall enough to knock someone over
+	var swept: bool = false
 	var crashed: bool = false
 	var line: PackedVector3Array = PackedVector3Array()
 	var mid: Vector3 = Vector3.ZERO
@@ -106,13 +113,14 @@ uniform float dissolve = 0.0; // 0..1 melting away
 uniform float reach = 1.0;    // radius of the rolling lip (m)
 uniform float murk = 0.8;
 uniform float seed = 0.0;
+uniform float straight = 0.0; // 1 = a straight wave running toward local +z (make_runner) instead of a ring closing on the centre
 uniform sampler2D foam_tex : source_color, repeat_enable;
 varying float crest;
 varying float fallen;
 varying float lipped;
 void vertex() {
-	vec2 dir = normalize(VERTEX.xz);
-	float a = atan(VERTEX.z, VERTEX.x);
+	vec2 dir = mix(VERTEX.xz / max(length(VERTEX.xz), 0.001), vec2(0.0, -1.0), straight);
+	float a = mix(atan(VERTEX.z, VERTEX.x), VERTEX.x * 0.03, straight);
 	crest = COLOR.r;
 	float ends = COLOR.b;
 	float lip = COLOR.g;
@@ -160,7 +168,10 @@ void fragment() {
 	// lit from whichever side it is seen
 	vec3 n = normalize(NORMAL);
 	NORMAL = dot(n, VIEW) < 0.0 ? -n : n;
-	ALPHA = clamp(1.0 - dissolve * 1.45 + max(f, f2 * 0.8) * 0.62, 0.0, 1.0);
+	// white water is lace with the ground showing through, and the lace thins until nothing is left
+	float lace = max(f, f2 * 0.8);
+	float need = max(fallen * 0.16, dissolve * 1.15 - 0.12);
+	ALPHA = clamp(0.52 + (lace - need) * 4.0, 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 }
 "
@@ -277,6 +288,44 @@ func _wave_mesh(i0: int, cols: int, height: float) -> ArrayMesh:
 	st.generate_normals()
 	return st.commit()
 
+## A straight stretch of breaker for the owner to drive itself (the wave that carries Space Nomad across the island): the crest
+## lies along local x and it travels toward local +z. Returns [MeshInstance3D (not in the tree yet), its ShaderMaterial]; set
+## the material's rise / curl / collapse / dissolve (0..1) to play it.
+func make_runner(length: float, height: float) -> Array:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows := ROWS.size()
+	var cols := clampi(int(length / 0.7), 8, 48)
+	for c in cols + 1:
+		var u := float(c) / float(cols)
+		var ends := smoothstep(0.0, 0.3, minf(u, 1.0 - u))
+		for j in rows:
+			var q: Array = ROWS[j]
+			st.set_color(Color(float(q[2]), float(q[3]), ends, float(q[4])))
+			st.set_uv(Vector2(u * length * 0.25, float(j) / float(rows - 1)))
+			st.add_vertex(Vector3((u - 0.5) * length, float(q[1]) * height, -float(q[0])))
+	for c in cols:
+		for j in rows - 1:
+			var a0 := c * rows + j
+			var b0 := (c + 1) * rows + j
+			for k: int in [a0, a0 + 1, b0, b0, a0 + 1, b0 + 1]:
+				st.add_index(k)
+	st.generate_normals()
+	var mat := ShaderMaterial.new()
+	mat.shader = _wave_shader
+	mat.set_shader_parameter("straight", 1.0)
+	mat.set_shader_parameter("murk", murk)
+	mat.set_shader_parameter("seed", _rng.randf() * 40.0)
+	mat.set_shader_parameter("reach", height * 0.26)
+	mat.set_shader_parameter("rise", 0.0)
+	mat.set_shader_parameter("foam_tex", _foam)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = height * 2.0
+	return [mi, mat]
+
 func _wash_mesh(i0: int, cols: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -324,7 +373,10 @@ func spawn(at_angle: float = NAN) -> bool:
 		return false
 	var b := Breaker.new()
 	b.cols = cols
+	b.i0 = i0
 	b.mid_i = (i0 + cols / 2) % STEPS
+	b.face_now = _start_out - FACE_LEAD
+	b.face_prev = b.face_now
 	b.height = maxf(wave_height, 0.3) * clampf(intensity, 0.5, 2.0) * _rng.randf_range(0.85, 1.15)
 	b.dist = _start_out + CRASH_IN
 	b.roll = b.dist / maxf(wave_speed, 0.5)
@@ -364,6 +416,27 @@ func spawn(at_angle: float = NAN) -> bool:
 	_live.append(b)
 	return true
 
+## True, once per breaker, when a standing breaker's face has just come down on this point (or the point has walked into it).
+## `local` = the point's position relative to the island centre.
+func crest_swept(local: Vector3) -> bool:
+	if not _ok or _live.is_empty():
+		return false
+	var f := fposmod(atan2(local.z, local.x), TAU) / TAU * float(STEPS)
+	var i := int(f) % STEPS
+	var out := Vector2(local.x, local.z).length() - lerpf(_shore[i], _shore[(i + 1) % STEPS], f - floor(f))
+	for b: Breaker in _live:
+		if b.swept or not b.standing:
+			continue
+		# not under the low, tapering ends
+		var c := posmod(i - b.i0, STEPS)
+		var margin := maxi(int(float(b.cols) * 0.14), 2)
+		if c < margin or c > b.cols - margin:
+			continue
+		if out >= b.face_now and out <= maxf(b.face_prev, b.face_now + 2.2):
+			b.swept = true
+			return true
+	return false
+
 func _process(delta: float) -> void:
 	if running and enabled and _ok and interval > 0.0:
 		_clock -= delta
@@ -378,11 +451,15 @@ func _process(delta: float) -> void:
 		var tc := b.t - b.roll
 		var fall := clampf(tc / COLLAPSE_TIME, 0.0, 1.0)
 		var gone := clampf((tc - COLLAPSE_TIME * 0.55) / 1.4, 0.0, 1.0)
+		# it rolls in, and once it has broken the white water runs on up the beach
+		var run := clampf(tc / (COLLAPSE_TIME + 1.3), 0.0, 1.0)
+		var travel := b.dist * lerpf(k, k * k, 0.25) + wash_reach * 0.5 * (1.0 - (1.0 - run) * (1.0 - run))
+		b.face_prev = b.face_now
+		b.face_now = _start_out - travel - FACE_LEAD
+		b.standing = k > 0.3 and tc < COLLAPSE_TIME
 		if gone < 1.0:
 			# it shoals as it comes in: taller and steeper, then the lip goes over
-			# ...and once it has broken, the white water runs on up the beach
-			var run := clampf(tc / (COLLAPSE_TIME + 1.3), 0.0, 1.0)
-			b.wave_mat.set_shader_parameter("travel", b.dist * lerpf(k, k * k, 0.25) + wash_reach * 0.5 * (1.0 - (1.0 - run) * (1.0 - run)))
+			b.wave_mat.set_shader_parameter("travel", travel)
 			b.wave_mat.set_shader_parameter("rise", smoothstep(0.0, 0.35, k) * lerpf(0.72, 1.0, smoothstep(0.25, 0.9, k)))
 			b.wave_mat.set_shader_parameter("curl", smoothstep(0.4, 1.0, k))
 			b.wave_mat.set_shader_parameter("collapse", fall * fall * (3.0 - 2.0 * fall))
