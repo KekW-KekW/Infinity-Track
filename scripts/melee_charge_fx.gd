@@ -12,6 +12,11 @@ extends Node3D
 ##  - Floor: a thin ring under the player fills clockwise with the charge.
 ## Colours come from the weapon (element / rarity colour passed to drive()).
 
+@export_group("Brightness")
+## Master brightness of the whole charge effect (blade energy, streaks, arcs, embers, glint, floor ring, light).
+## 1.0 = the first Dec 23 look; the user asked for 35% less.
+@export_range(0.0, 2.0, 0.05) var brightness: float = 0.65
+
 @export_group("Timing")
 ## Nothing shows for this long after the button goes down, so a normal tap never flickers the effect.
 @export var start_delay: float = 0.1
@@ -511,7 +516,7 @@ func _step_sheath(hot: Color, ready_f: float) -> void:
 		m.set_shader_parameter("ready", ready_f)
 		m.set_shader_parameter("flash", _flash)
 		m.set_shader_parameter("fade", _fade)
-		m.set_shader_parameter("energy", sheath_energy)
+		m.set_shader_parameter("energy", sheath_energy * brightness)
 		m.set_shader_parameter("tint", _tint)
 		m.set_shader_parameter("hot", hot)
 
@@ -581,7 +586,8 @@ func _step_ribbons(delta: float, on: bool, hot: Color) -> void:
 		return
 	_ribbon_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for v: Array in verts:
-		_ribbon_im.surface_set_color(v[2])
+		var vc: Color = v[2]
+		_ribbon_im.surface_set_color(Color(vc.r, vc.g, vc.b, vc.a * brightness))
 		_ribbon_im.surface_set_uv(v[1])
 		_ribbon_im.surface_add_vertex(v[0])
 	_ribbon_im.surface_end()
@@ -677,7 +683,7 @@ func _step_glint(ready_f: float) -> void:
 	_glint.global_position = _axis(1.0)
 	_glint.scale = Vector3.ONE * size
 	_glint_mat.set_shader_parameter("tint", _tint)
-	_glint_mat.set_shader_parameter("fade", _fade)
+	_glint_mat.set_shader_parameter("fade", _fade * brightness)
 	_glint_mat.set_shader_parameter("spin", _ready_age * 0.9)
 
 func _step_ring(hot: Color, ready_f: float) -> void:
@@ -691,7 +697,7 @@ func _step_ring(hot: Color, ready_f: float) -> void:
 	_ring_mat.set_shader_parameter("ready", ready_f)
 	_ring_mat.set_shader_parameter("flash", _flash)
 	_ring_mat.set_shader_parameter("fade", _fade)
-	_ring_mat.set_shader_parameter("energy", ground_ring_energy)
+	_ring_mat.set_shader_parameter("energy", ground_ring_energy * brightness)
 	_ring_mat.set_shader_parameter("tint", _tint)
 	_ring_mat.set_shader_parameter("hot", hot)
 
@@ -700,7 +706,7 @@ func _step_light(hot: Color) -> void:
 	_light.omni_range = light_range
 	_light.light_color = _tint.lerp(hot, 0.35 + 0.5 * _flash)
 	var flick := 0.88 + 0.12 * sin(_clock * 31.0) * sin(_clock * 17.3)
-	_light.light_energy = (light_energy * _ease_out(_k) * flick + ready_light_spike * _flash) * _fade
+	_light.light_energy = (light_energy * _ease_out(_k) * flick + ready_light_spike * _flash) * _fade * brightness
 
 # ---------------------------------------------------------------- body wind-up (layered after the hold stance)
 
