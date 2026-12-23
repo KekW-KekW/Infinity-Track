@@ -1,5 +1,5 @@
 shader_type spatial;
-// Wildgrass creatures: soft cel shading with a watercolour edge, painted from the vertex colours. Lit by one fixed key
+// Wildgrass creatures: watercolour shading (two soft washes, pooled pigment, a wet highlight) painted from the vertex colours. Lit by one fixed key
 // direction (not the scene lights) so a creature reads the same in the night hangar and in any car it is summoned into.
 // Vertex alpha below 1 marks a glowing part (flames, droplets, spots). `flash` whites the body out on a hit, `dissolve`
 // eats it away in star dust.
@@ -11,6 +11,7 @@ uniform vec3 ambient_tint : source_color = vec3(1.0, 1.0, 1.0);
 uniform float flash = 0.0;
 uniform vec3 flash_col : source_color = vec3(1.0, 1.0, 1.0);
 uniform float glow = 0.0;
+uniform float gloss = 0.3;
 uniform float dissolve = 0.0;
 uniform vec3 dissolve_col : source_color = vec3(1.0, 0.86, 0.4);
 varying vec3 wn;
@@ -39,17 +40,29 @@ void vertex() {
 
 void fragment() {
 	vec3 n = normalize(wn);
-	float ndl = dot(n, normalize(light_dir));
-	float paper = vnoise(op * 9.0) * 0.55 + vnoise(op * 24.0) * 0.45;
-	float band = smoothstep(-0.1, 0.1, ndl + (paper - 0.5) * 0.22);
-	float top = smoothstep(0.5, 0.8, ndl);
+	vec3 l = normalize(light_dir);
+	float ndl = dot(n, l);
+	float paper = vnoise(op * 7.0) * 0.6 + vnoise(op * 19.0) * 0.4;
+	// two washes laid wet: a broad half tone and a deeper core shadow, their edges wandering with the paper
+	float lit = smoothstep(-0.3, 0.36, ndl + (paper - 0.5) * 0.34);
+	float core = smoothstep(-0.8, -0.22, ndl + (paper - 0.5) * 0.22);
 	vec3 base = COLOR.rgb;
-	vec3 col = base * mix(shade_tint, vec3(1.0), band);
-	col += base * 0.1 * top;
-	col *= 0.93 + 0.12 * paper;
+	vec3 wash = base * shade_tint;
+	vec3 col = mix(mix(wash * vec3(0.76, 0.74, 0.9), wash, core), base, lit);
+	// where the light sits full on a form the paper shows through
+	float top = smoothstep(0.5, 0.95, ndl);
+	col = mix(col, mix(col, vec3(1.0), 0.2), top);
+	col *= 0.9 + 0.16 * paper;
+	col += (vnoise(op * 3.1 + 7.0) - 0.5) * vec3(0.05, 0.0, -0.05); // warm and cool drift through the wash
 	vec3 v = normalize(CAMERA_POSITION_WORLD - wp);
-	float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-	col += vec3(0.5, 0.68, 1.0) * rim * 0.2 * band;
+	float ndv = max(dot(n, v), 0.0);
+	// pigment pools toward the ink line
+	col *= mix(0.84, 1.0, smoothstep(0.0, 0.5, ndv));
+	// a soft wet highlight
+	float spec = smoothstep(0.94, 0.985, dot(n, normalize(l + v)));
+	col = mix(col, vec3(1.0), spec * gloss * lit);
+	float rim = pow(1.0 - ndv, 3.0);
+	col += vec3(0.5, 0.68, 1.0) * rim * 0.14 * (1.0 - lit * 0.5);
 	float em = clamp(1.0 - COLOR.a, 0.0, 1.0);
 	col = mix(col, base * (1.05 + glow * 0.6) + base * rim * 0.5, em);
 	col *= ambient_tint;

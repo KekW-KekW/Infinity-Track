@@ -184,15 +184,15 @@ const BOSS_RELICS: Array[Dictionary] = [
 	{"id": "hooked_pride", "boss": "techno_angler", "num": 5, "name": "HOOKED PRIDE", "trigger": "passive", "tag": "FIRST STRIKE",
 		"desc": "First strike on a full-health foe: a short speed and crit burst. 20s cooldown.", "color": Color(1.0, 0.8, 0.3)},
 	# 11 WILDGRASS (Wildgrass Car: one creature caught with the Master Star; behaviour in wildgrass_creature_totems.gd)
-	{"id": "creature_cinderam", "boss": "wildgrass", "num": 1, "name": "CINDERAM", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+	{"id": "creature_cindrake", "boss": "wildgrass", "num": 1, "name": "CINDRAKE", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
 		"desc": "Joins you as you enter a car. KILN BURST: a fire nova scorches and shoves every foe around you.", "color": Color(1.0, 0.5, 0.15)},
-	{"id": "creature_drizzotter", "boss": "wildgrass", "num": 2, "name": "DRIZZOTTER", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+	{"id": "creature_tidewyrm", "boss": "wildgrass", "num": 2, "name": "TIDEWYRM", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
 		"desc": "Joins you as you enter a car. TIDE MEND: when your health runs low it heals you and washes foes back.", "color": Color(0.35, 0.8, 1.0)},
-	{"id": "creature_turfadillo", "boss": "wildgrass", "num": 3, "name": "TURFADILLO", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+	{"id": "creature_cragback", "boss": "wildgrass", "num": 3, "name": "CRAGBACK", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
 		"desc": "Joins you as you enter a car. STONE GUARD: it rolls in front of the first hit and blocks it.", "color": Color(0.2, 0.62, 0.24)},
-	{"id": "creature_rimeowl", "boss": "wildgrass", "num": 4, "name": "RIMEOWL", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+	{"id": "creature_rimewing", "boss": "wildgrass", "num": 4, "name": "RIMEWING", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
 		"desc": "Joins you as you enter a car. WHITEOUT: a freezing gust stuns and slows the foes around you.", "color": Color(0.6, 0.92, 1.0)},
-	{"id": "creature_sporetoad", "boss": "wildgrass", "num": 5, "name": "SPORETOAD", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
+	{"id": "creature_gloopcap", "boss": "wildgrass", "num": 5, "name": "GLOOPCAP", "trigger": "passive", "tag": "SUMMON // ONCE PER CAR",
 		"desc": "Joins you as you enter a car. SPORE VEIL: a poison cloud eats at foes and slows them.", "color": Color(0.45, 1.0, 0.15)},
 ]
 

@@ -23,7 +23,7 @@ float vnoise(vec3 x) {
 
 void vertex() {
 	op = VERTEX;
-	VERTEX += NORMAL * width;
+	VERTEX += NORMAL * width * (0.6 + 0.8 * vnoise(VERTEX * 6.0 + 1.3)); // the line swells and thins like a brush pen
 }
 
 void fragment() {

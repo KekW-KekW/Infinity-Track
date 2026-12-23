@@ -4,11 +4,11 @@ extends Node
 ## per car, on entrance: it pops out of a burst of star dust, follows along, uses its one signature move at the right
 ## moment and then goes home. Each creature has its own move:
 ##
-##   creature_cinderam    KILN BURST   a fire nova scorches and shoves every enemy around you (first enemy in range)
-##   creature_drizzotter  TIDE MEND    heals you and washes enemies back (when your health first runs low)
-##   creature_turfadillo  STONE GUARD  rolls in front of the first hit, blocks it, and guards a little longer
-##   creature_rimeowl     WHITEOUT     a freezing gust stuns and slows the enemies around you (first enemy in range)
-##   creature_sporetoad   SPORE VEIL   a poison cloud on the nearest enemy that eats at and slows whatever stands in it
+##   creature_cindrake  KILN BURST   a fire nova scorches and shoves every enemy around you (first enemy in range)
+##   creature_tidewyrm  TIDE MEND    heals you and washes enemies back (when your health first runs low)
+##   creature_cragback  STONE GUARD  rolls in front of the first hit, blocks it, and guards a little longer
+##   creature_rimewing  WHITEOUT     a freezing gust stuns and slows the enemies around you (first enemy in range)
+##   creature_gloopcap  SPORE VEIL   a poison cloud on the nearest enemy that eats at and slows whatever stands in it
 ##
 ## Enemies are hurt, stunned, slowed and pushed only through the car's own totem manager (deal_damage / stun_enemy /
 ## slow_enemy / push_enemy), so bosses stay immune to control as usual. Hits on Space Nomad arrive through
@@ -34,29 +34,29 @@ const FONT_PATH := "res://fonts/frosty_ui.tres"
 @export var summon_leave_delay: float = 1.5
 ## Scene file names (without .tscn) where nothing is summoned.
 @export var summon_skip_scenes: PackedStringArray = PackedStringArray(["wildgrass_car_1"])
-@export_group("Cinderam // Kiln Burst")
+@export_group("Cindrake // Kiln Burst")
 @export var kiln_burst_radius: float = 7.5
 @export var kiln_burst_damage: float = 3.0
 @export var kiln_burst_knockback: float = 7.0
-@export_group("Drizzotter // Tide Mend")
+@export_group("Tidewyrm // Tide Mend")
 @export var tide_mend_heal: float = 30.0
 ## It mends when health falls to this share of the maximum.
 @export_range(0.05, 1.0, 0.01) var tide_mend_hp_trigger: float = 0.65
 @export var tide_mend_push_radius: float = 5.0
 @export var tide_mend_push: float = 6.0
-@export_group("Turfadillo // Stone Guard")
+@export_group("Cragback // Stone Guard")
 ## Hits blocked outright, starting with the one that set it off.
 @export var stone_guard_blocks: int = 2
 ## The guard waits this long for its remaining blocks, then crumbles.
 @export var stone_guard_seconds: float = 6.0
-@export_group("Rimeowl // Whiteout")
+@export_group("Rimewing // Whiteout")
 @export var whiteout_radius: float = 8.5
 @export var whiteout_stun_seconds: float = 2.5
 ## Move speed of gusted enemies afterwards (0.5 = half speed) and for how long.
 @export var whiteout_slow: float = 0.5
 @export var whiteout_slow_seconds: float = 5.0
 @export var whiteout_damage: float = 1.0
-@export_group("Sporetoad // Spore Veil")
+@export_group("Gloopcap // Spore Veil")
 @export var spore_veil_radius: float = 4.5
 @export var spore_veil_seconds: float = 6.0
 @export var spore_veil_tick: float = 0.75
@@ -118,7 +118,7 @@ func _filter_damage(amount: float) -> float:
 		out = float(_prev_filter.call(amount))
 	if out <= 0.0 or PlayerHealth.is_dead or PlayerHealth.is_invulnerable():
 		return out
-	var pal := _pal("turfadillo")
+	var pal := _pal("cragback")
 	if pal.is_empty():
 		return out
 	var st := str(pal["state"])
@@ -273,7 +273,7 @@ func _step_pal(m: Node, host: Node3D, p: Node3D, pal: Dictionary, delta: float) 
 			if float(pal["t"]) > 0.7:
 				_try_move(m, host, p, n, pal)
 		"act":
-			if str(pal["kind"]) == "turfadillo":
+			if str(pal["kind"]) == "cragback":
 				var f := _facing(p)
 				n.global_position = n.global_position.lerp(p.global_position + f * 1.0, clampf(delta * 10.0, 0.0, 1.0))
 				if _guard_left <= 0 or _t > _guard_until:
@@ -318,19 +318,19 @@ func _follow(p: Node3D, n: Node3D, pal: Dictionary, delta: float) -> void:
 func _try_move(m: Node, host: Node3D, p: Node3D, n: Node3D, pal: Dictionary) -> void:
 	var kind := str(pal["kind"])
 	match kind:
-		"cinderam":
+		"cindrake":
 			if not _near(m, n.global_position, minf(summon_trigger_range, kiln_burst_radius * 0.75)).is_empty():
 				_act(pal)
 				_kiln_burst(m, host, n)
-		"drizzotter":
+		"tidewyrm":
 			if PlayerHealth.fraction() <= tide_mend_hp_trigger:
 				_act(pal)
 				_tide_mend(m, host, p, n)
-		"rimeowl":
+		"rimewing":
 			if not _near(m, n.global_position, minf(summon_trigger_range, whiteout_radius * 0.75)).is_empty():
 				_act(pal)
 				_whiteout(m, host, n)
-		"sporetoad":
+		"gloopcap":
 			var foes := _near(m, p.global_position, summon_trigger_range)
 			if not foes.is_empty():
 				_act(pal)
@@ -368,10 +368,10 @@ func _kiln_burst(m: Node, host: Node3D, n: Node3D) -> void:
 		var t := e as Node3D
 		var away := t.global_position - at
 		away.y = 0.0
-		m.call("deal_damage", t, kiln_burst_damage, "Fire", "creature_cinderam")
+		m.call("deal_damage", t, kiln_burst_damage, "Fire", "creature_cindrake")
 		if is_instance_valid(t) and away.length() > 0.01:
 			m.call("push_enemy", t, away.normalized() * kiln_burst_knockback)
-	_done_acting("cinderam")
+	_done_acting("cindrake")
 
 func _tide_mend(m: Node, host: Node3D, p: Node3D, n: Node3D) -> void:
 	n.call("hop", 0.5, 0.45)
@@ -392,7 +392,7 @@ func _tide_mend(m: Node, host: Node3D, p: Node3D, n: Node3D) -> void:
 		away.y = 0.0
 		if away.length() > 0.01:
 			m.call("push_enemy", t, away.normalized() * tide_mend_push)
-	_done_acting("drizzotter")
+	_done_acting("tidewyrm")
 
 func _whiteout(m: Node, host: Node3D, n: Node3D) -> void:
 	n.call("set_charge", true)
@@ -412,11 +412,11 @@ func _whiteout(m: Node, host: Node3D, n: Node3D) -> void:
 	_flash(host, at + Vector3(0, 1.4, 0), Color(0.7, 0.9, 1.0), 4.0, whiteout_radius * 1.5)
 	for e in _near(m, at, whiteout_radius):
 		var t := e as Node3D
-		m.call("deal_damage", t, whiteout_damage, "Frozen", "creature_rimeowl")
+		m.call("deal_damage", t, whiteout_damage, "Frozen", "creature_rimewing")
 		if is_instance_valid(t):
 			m.call("stun_enemy", t, whiteout_stun_seconds)
 			m.call("slow_enemy", t, whiteout_slow, whiteout_slow_seconds)
-	_done_acting("rimeowl")
+	_done_acting("rimewing")
 
 func _spore_veil(host: Node3D, n: Node3D, foes: Array) -> void:
 	var target := foes[0] as Node3D
@@ -475,7 +475,7 @@ func _spore_veil(host: Node3D, n: Node3D, foes: Array) -> void:
 	cloud.global_position = at + Vector3(0, 0.9, 0)
 	_ring(host, at + Vector3(0, 0.15, 0), Color(0.45, 1.0, 0.15), spore_veil_radius, 0.6)
 	_clouds.append({"node": cloud, "at": at, "left": spore_veil_seconds, "tick": 0.0})
-	_done_acting("sporetoad")
+	_done_acting("gloopcap")
 
 func _step_clouds(m: Node, delta: float) -> void:
 	for i in range(_clouds.size() - 1, -1, -1):
@@ -490,7 +490,7 @@ func _step_clouds(m: Node, delta: float) -> void:
 			c["tick"] = spore_veil_tick
 			for e in _near(m, c["at"], spore_veil_radius):
 				var t := e as Node3D
-				m.call("deal_damage", t, spore_veil_tick_damage, "Poison", "creature_sporetoad")
+				m.call("deal_damage", t, spore_veil_tick_damage, "Poison", "creature_gloopcap")
 				if is_instance_valid(t):
 					m.call("slow_enemy", t, spore_veil_slow, spore_veil_tick + 0.2)
 		if float(c["left"]) <= 0.0:

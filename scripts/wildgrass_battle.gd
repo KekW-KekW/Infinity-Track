@@ -582,7 +582,7 @@ func _signature_fx() -> void:
 	foe.call("hop", 0.5, 0.4)
 	_play("cast", _cry_pitch())
 	match kind:
-		"turfadillo": # curls up and bowls itself at you
+		"cragback": # curls up and bowls itself at you
 			var rig := foe.get("rig") as Node3D
 			var near := _home_p + _dir * 1.4
 			near.y = _home_f.y
@@ -596,15 +596,15 @@ func _signature_fx() -> void:
 			var back := create_tween()
 			back.tween_interval(0.15)
 			back.tween_property(foe, "global_position", _home_f, 0.4).set_trans(Tween.TRANS_SINE)
-		"drizzotter": # flings the tail drop up; it comes down as rain
+		"tidewyrm": # flings the tail drop up; it comes down as rain
 			await _volley(1, col, from + Vector3(0, 0.6, 0), to + Vector3(0, 5.0, 0), 0.4, 0.3, 0.2)
 			await _volley(9, col, to + Vector3(0, 5.0, 0), to, 0.0, 1.3, 0.45)
-		"rimeowl": # a fan of ice shards on a white gust
+		"rimewing": # a fan of ice shards on a white gust
 			Star.dust(car, from, Color(0.9, 0.97, 1.0), 26, 5.0)
 			await _volley(11, col, from, to, 0.5, 1.5, 0.4)
-		"sporetoad": # the cap coughs a slow cloud of spores
+		"gloopcap": # the cap coughs a slow cloud of spores
 			await _volley(14, col, from + Vector3(0, 0.5, 0), to, 1.4, 1.2, 0.75)
-		_: # cinderam: three fireballs lobbed in high arcs
+		_: # cindrake: three fireballs lobbed in high arcs
 			await _volley(3, Color(1.0, 0.55, 0.15), from + Vector3(0, 0.3, 0), to, 2.4, 0.5, 0.55)
 
 ## `count` glowing motes travel from `from` to `to` on arcs `arc` metres high, scattered by `spread`, and pop on arrival.
