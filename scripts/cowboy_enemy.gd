@@ -61,7 +61,10 @@ enum { ST_IDLE, ST_MOVE, ST_AIM, ST_FIRE, ST_RELOAD, ST_STAGGER }
 @export var duster_color: Color = Color(0.33, 0.22, 0.13)
 @export var hat_color: Color = Color(0.36, 0.26, 0.17)
 @export var bandana_color: Color = Color(0.62, 0.07, 0.05)
-@export var hat_tilt_deg: float = 7.0
+## Forward tip of the hat in degrees (negative = pushed back, so the faceplate and optics show while the head dips to aim).
+@export var hat_tilt_deg: float = -8.0
+## Brim reach at the sides, in rig units (the head is about 0.1).
+@export var hat_brim_radius: float = 0.185
 @export var spur_spin_speed: float = 9.0
 
 var _skel: Skeleton3D
@@ -560,7 +563,7 @@ func _socket(short_name: String) -> Node3D:
 
 func _brim_pt(t: float, f: float) -> Vector3:
 	var u := _u
-	var r := lerpf(0.104, 0.225 + 0.035 * cos(t) * cos(t), f) * u
+	var r := lerpf(0.104, hat_brim_radius + 0.03 * cos(t) * cos(t), f) * u
 	var y := (0.075 * sin(t) * sin(t) * pow(f, 1.6) - 0.02 * cos(t) * cos(t) * f) * u
 	return Vector3(sin(t) * r * 0.96, y, cos(t) * r * 1.08)
 
@@ -751,7 +754,6 @@ func _build_leg(sd: String, s: float) -> void:
 	var hj := _joint(sd + "UpLeg")
 	var k := _joint(sd + "Leg")
 	var an := _joint(sd + "Foot")
-	var toe := _joint(sd + "ToeBase")
 	var sole := _lo
 	# thigh: leather chaps over the frame, bronze plate, holster on the right
 	var g := Geo.new()
@@ -784,6 +786,11 @@ func _build_leg(sd: String, s: float) -> void:
 	g3.box("leather", Vector3(an.x, sole + 0.04 * u, an.z + 0.03 * u), Vector3(0.07, 0.05, 0.1) * u, Basis(Vector3.RIGHT, 0.2))
 	g3.box("bronze", Vector3(an.x, sole + 0.045 * u, an.z - 0.052 * u), Vector3(0.076, 0.012, 0.012) * u) # spur band
 	g3.tube("bronze", Vector3(an.x, sole + 0.045 * u, an.z - 0.05 * u), Vector3(an.x, sole + 0.05 * u, an.z - 0.1 * u), 0.008 * u, -1.0, 6)
+	# armoured toe cap: part of the boot itself (this rig's toe joint sits ahead of the foot, so parts hung on it float off the boot)
+	var tz := an.z + 0.092 * u
+	g3.box("gun", Vector3(an.x, sole + 0.03 * u, tz), Vector3(0.07, 0.048, 0.052) * u)
+	g3.box("dark", Vector3(an.x, sole + 0.008 * u, tz), Vector3(0.078, 0.016, 0.062) * u)
+	g3.ball("bronze", Vector3(an.x, sole + 0.03 * u, tz + 0.022 * u), 0.034 * u, 0.7, 8, 5)
 	g3.commit(foot, _mats)
 	var rotor := Node3D.new()
 	rotor.name = "SpurRotor"
@@ -799,11 +806,6 @@ func _build_leg(sd: String, s: float) -> void:
 	gr.tube("cyan", Vector3(-0.007 * u, 0.0, 0.0), Vector3(0.007 * u, 0.0, 0.0), 0.012 * u, -1.0, 8)
 	gr.commit(rotor, _mats)
 	_spurs.append(rotor)
-	var g4 := Geo.new()
-	g4.box("gun", Vector3(toe.x, sole + 0.03 * u, toe.z + 0.035 * u), Vector3(0.07, 0.048, 0.08) * u)
-	g4.box("dark", Vector3(toe.x, sole + 0.008 * u, toe.z + 0.035 * u), Vector3(0.078, 0.016, 0.09) * u)
-	g4.ball("bronze", Vector3(toe.x, sole + 0.03 * u, toe.z + 0.075 * u), 0.034 * u, 0.7, 8, 5)
-	g4.commit(_socket(sd + "ToeBase"), _mats)
 
 ## The Six-Shooter in the right fist: barrel along the fingers, grip through the fist (same model the player holds).
 func _build_gun() -> void:

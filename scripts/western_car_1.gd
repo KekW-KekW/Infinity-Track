@@ -246,16 +246,31 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabl
 uniform vec3 col : source_color = vec3(1.0, 0.86, 0.6);
 uniform float strength = 0.1;
 uniform float top_y = 15.0;
+uniform vec2 centre = vec2(0.9, 7.4); // x, y of the shaft's middle
+uniform float lean = 0.1;
+uniform vec2 half_size = vec2(3.9, 2.7); // across the car, along the car
+uniform float first_z = -0.5;
+uniform float step_z = 24.0;
 varying vec3 wp;
+varying vec3 wn;
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = NORMAL;
 }
 void fragment() {
 	float h = clamp(wp.y / top_y, 0.0, 1.0);
 	float f = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.5);
 	float mote = 0.8 + 0.2 * sin(wp.y * 1.7 + wp.x * 2.3 + wp.z * 1.1 + TIME * 0.4);
+	// fade each face out toward the sides of the shaft so it reads as a soft beam, not a slab
+	vec2 d = wp.xy - centre;
+	float lx = abs(d.x * cos(lean) + d.y * sin(lean)) / half_size.x;
+	float lz = abs(mod(wp.z - first_z + step_z * 0.5, step_z) - step_z * 0.5) / half_size.y;
+	float ex = 1.0 - smoothstep(0.25, 1.0, lx);
+	float ez = 1.0 - smoothstep(0.25, 1.0, lz);
+	vec3 an = abs(wn);
+	float edge = an.z > 0.6 ? ex : (an.y > 0.8 ? ex * ez : ez);
 	ALBEDO = col;
-	ALPHA = strength * f * mix(0.3, 1.0, h) * mote;
+	ALPHA = strength * f * mix(0.3, 1.0, h) * mote * edge;
 }
 """
 
@@ -470,6 +485,10 @@ func _make_materials() -> void:
 	shaft.shader = shaft_shader
 	shaft.set_shader_parameter("strength", light_shaft_strength)
 	shaft.set_shader_parameter("top_y", SPRING_H + RISE)
+	shaft.set_shader_parameter("centre", Vector2(0.9, (SPRING_H + RISE - 0.16) * 0.5))
+	shaft.set_shader_parameter("half_size", Vector2(4.6 * 0.85, 3.2 * 0.85))
+	shaft.set_shader_parameter("first_z", ZA - BAY * 1.5)
+	shaft.set_shader_parameter("step_z", BAY * 2.0)
 	_mats["shaft"] = shaft
 	_mats["iron"] = _m(Color(0.1, 0.1, 0.11), 0.55, 0.8)
 	_mats["pipe"] = _m(Color(0.2, 0.22, 0.21), 0.5, 0.8)
@@ -1403,12 +1422,12 @@ func _saloon() -> void:
 	g.box("timber", Vector3(-12.78, 7.62, zm), Vector3(0.07, 0.3, z0 - z1 + 0.4))
 	# false front with the big sign
 	_parapet(g, "red", -1.0, z0, z1, top, 10.1, "", 1.2)
-	g.box("signboard", Vector3(xf + 0.12, 10.25, zm), Vector3(0.08, 2.5, 17.0))
+	g.box("signboard", Vector3(xf + 0.12, 10.25, zm), Vector3(0.08, 2.5, 11.0))
 	for e: float in [-1.0, 1.0]:
-		g.box("gold", Vector3(xf + 0.15, 10.25 + e * 1.25, zm), Vector3(0.08, 0.09, 17.1))
-		g.box("gold", Vector3(xf + 0.15, 10.25, zm + e * 8.5), Vector3(0.08, 2.59, 0.09))
-	_text("THE LAST STOP", Vector3(xf + 0.18, 11.05, zm), Vector3(1.0, 0.0, 0.0), 9.0, 0.62, CREAM)
-	_text("SALOON", Vector3(xf + 0.18, 9.95, zm), Vector3(1.0, 0.0, 0.0), 14.5, 1.75, Color(1.0, 0.8, 0.36))
+		g.box("gold", Vector3(xf + 0.15, 10.25 + e * 1.25, zm), Vector3(0.08, 0.09, 11.1))
+		g.box("gold", Vector3(xf + 0.15, 10.25, zm + e * 5.5), Vector3(0.08, 2.59, 0.09))
+	_text("THE LAST STOP", Vector3(xf + 0.18, 11.1, zm), Vector3(1.0, 0.0, 0.0), 9.0, 0.7, CREAM)
+	_text("SALOON", Vector3(xf + 0.18, 9.9, zm), Vector3(1.0, 0.0, 0.0), 14.5, 2.5, Color(1.0, 0.8, 0.36))
 	_neon_sign(Vector3(-12.72, 6.2, z0 - 0.3), Vector3(1.0, 0.0, 0.0), 0.75, 2.3, "B\nA\nR", "neon_r", Color(1.0, 0.2, 0.15))
 	_neon_sign(Vector3(-12.72, 6.2, z1 + 0.3), Vector3(1.0, 0.0, 0.0), 0.75, 2.6, "O\nP\nE\nN", "neon_c", Color(0.25, 0.95, 1.0))
 	# the bar: front counter with stools on the boardwalk side, back bar with mirror and bottles
