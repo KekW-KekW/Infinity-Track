@@ -122,9 +122,9 @@ signal run_won
 ## True = only items in the armor slots and the equipped weapon count. False = items carried in the [I] grid count too.
 @export var apply_max_age_only_when_equipped: bool = true
 @export_group("Boss Car Progression")
-## Dec 22: added to the HP multiplier of every boss and miniboss for each Boss Car cleared (Conductor slain) this run (0.2 = +20% each).
+## Dec 22: added to the HP multiplier of every boss and miniboss for each Boss Car cleared (Conductor slain) this run (0.3 = +30% each; was 0.2 until Dec 23).
 ## Regular enemies stay at normal stats. Incoming damage scales by the same factor while a boss / miniboss is alive.
-@export var boss_enemy_scale_step: float = 0.2
+@export var boss_enemy_scale_step: float = 0.3
 ## Dec 22: per boss or miniboss defeated this run: added to each of the Rare / Epic / Legendary drop probabilities (0.03 = 3 points).
 @export var boss_luck_high_tier_bonus: float = 0.03
 ## Per boss or miniboss defeated this run: taken from each of the Common / Uncommon drop probabilities (never below 0).
