@@ -13,7 +13,7 @@ static var _mgr: Node
 
 ## Dec 16 weapon overhaul rarity / element rules (shop_manager.gd roll_weapon_item and the GET ANYTHING cheat follow them).
 ## Lowest rarity a weapon can exist at (0 Common .. 4 Legendary). Weapons not listed: any rarity.
-static var min_rarity: Dictionary = {"kusarigama": 2, "grenade_launcher": 3,
+static var min_rarity: Dictionary = {"kusarigama": 2, "grenade_launcher": 3, "six_shooter": 1,
 	"throwing_knife": 1, "dart": 1, "shuriken": 1, "kunai": 1, "tomahawk": 1, "chakram": 1, "pilum": 1, "javelin": 1}
 ## Highest rarity a weapon can exist at. Weapons not listed: Legendary. These throwables are Uncommon only.
 static var max_rarity: Dictionary = {"throwing_knife": 1, "dart": 1, "shuriken": 1, "kunai": 1, "tomahawk": 1, "chakram": 1, "pilum": 1, "javelin": 1}
@@ -37,12 +37,12 @@ static var allowed_elements: Dictionary = {
 	"trident": ["Water", "Frozen"],
 	"battleaxe": ["Bleed", "Frozen", "Poison"],
 	"sledgehammer": ["Frozen", "Poison"], "whip": ["Frozen", "Poison"],
-	"pistol": ["Bleed"], "six_shooter": ["Bleed"], "machine_gun": ["Bleed"], "shotgun": ["Bleed"], "sniper_rifle": ["Bleed"],
+	"pistol": ["Bleed"], "machine_gun": ["Bleed"], "shotgun": ["Bleed"], "sniper_rifle": ["Bleed"],
 	"throwing_club": ["Frozen", "Bleed"], "bolas": ["Frozen", "Bleed"],
 }
 ## Fixed element per item (never rolled): "" = no element, "Bleed" = base Bleed status, else that element.
 static var fixed_element: Dictionary = {"frag_grenade": "", "pipe_bomb": "", "dynamite": "", "flashbang": "", "smoke_grenade": "", "grenade_launcher": "",
-	"caltrops": "Bleed", "molotov": "Fire", "incendiary_grenade": "Fire"}
+	"caltrops": "Bleed", "molotov": "Fire", "incendiary_grenade": "Fire", "six_shooter": "Bleed"}
 ## Elements that can roll at any rarity; every other element / Bleed can only roll Rare (2) and above.
 static var free_rarity_elements: Array[String] = ["Fire", "Water", "Earth"]
 static var other_element_min_rarity: int = 2

@@ -1499,24 +1499,29 @@ static func _six_shooter(r: Node3D) -> void:
 			tor(r, 0.0042, 0.0021, Vector3(-0.095 + float(sx) * 0.1, 0.082 if sx == 0.0 else 0.026, zc + 0.0045 * sz), br, Vector3(0, 0, 1))
 		var cir := P([0.004, 0.026, 0.004, 0.036, -0.004, 0.044, -0.004, 0.052]) # circuit trace on the rear cheek
 		rib(r, cir, 0.0035, 0.0285, neon(1))
-	# ---- cylinder: end plates, brass collars, central axle, six brass cartridge cases with cyan energy cores
-	for sx in [cx - 0.043, cx + 0.043]:
-		tube(r, Vector3(sx - 0.005, cy, 0), Vector3(sx + 0.005, cy, 0), 0.047, gm, -1.0, 24)
-		tor(r, 0.0462, 0.0055, Vector3(sx, cy, 0), br, Vector3(1, 0, 0))
-	tube(r, Vector3(cx - 0.048, cy, 0), Vector3(cx + 0.05, cy, 0), 0.0125, dark(), -1.0, 16) # axle
-	tube(r, Vector3(cx - 0.065, cy, 0), Vector3(cx - 0.048, cy, 0), 0.0075, steel(), -1.0, 12) # ejector rod nose
-	tube(r, Vector3(cx - 0.04, cy, 0), Vector3(cx + 0.04, cy, 0), 0.027, gm, -1.0, 20) # drum behind the chambers
+	# ---- cylinder: end plates, brass collars, central axle, six brass cartridge cases with cyan energy cores.
+	# It is its own node (group "six_shooter_cylinder", axis = local X) so shots and the spin reload can turn it.
+	var cyl := Node3D.new()
+	cyl.name = "Cylinder"
+	cyl.position = Vector3(cx, cy, 0)
+	cyl.add_to_group("six_shooter_cylinder")
+	r.add_child(cyl)
+	for sx in [-0.043, 0.043]:
+		tube(cyl, Vector3(sx - 0.005, 0, 0), Vector3(sx + 0.005, 0, 0), 0.047, gm, -1.0, 24)
+		tor(cyl, 0.0462, 0.0055, Vector3(sx, 0, 0), br, Vector3(1, 0, 0))
+	tube(cyl, Vector3(-0.048, 0, 0), Vector3(0.05, 0, 0), 0.0125, dark(), -1.0, 16) # axle
+	tube(cyl, Vector3(-0.065, 0, 0), Vector3(-0.048, 0, 0), 0.0075, steel(), -1.0, 12) # ejector rod nose
+	tube(cyl, Vector3(-0.04, 0, 0), Vector3(0.04, 0, 0), 0.027, gm, -1.0, 20) # drum behind the chambers
 	for i in 6:
 		var a := TAU * float(i) / 6.0 + 0.18
-		var off := Vector3(0.0, sin(a) * 0.031, cos(a) * 0.031)
-		var p := Vector3(cx, cy, 0.0) + off
-		tube(r, p + Vector3(-0.041, 0, 0), p + Vector3(0.041, 0, 0), 0.0112, neon(1), -1.0, 14) # cyan energy chamber
-		tube(r, p + Vector3(-0.0415, 0, 0), p + Vector3(-0.0295, 0, 0), 0.0124, br, -1.0, 14) # brass front cap
-		tube(r, p + Vector3(0.0295, 0, 0), p + Vector3(0.0415, 0, 0), 0.0124, br, -1.0, 14) # brass rear cap
-		tor(r, 0.0118, 0.0018, p + Vector3(0.0, 0, 0), br, Vector3(1, 0, 0)) # mid band
+		var p := Vector3(0.0, sin(a) * 0.031, cos(a) * 0.031)
+		tube(cyl, p + Vector3(-0.041, 0, 0), p + Vector3(0.041, 0, 0), 0.0112, neon(1), -1.0, 14) # cyan energy chamber
+		tube(cyl, p + Vector3(-0.0415, 0, 0), p + Vector3(-0.0295, 0, 0), 0.0124, br, -1.0, 14) # brass front cap
+		tube(cyl, p + Vector3(0.0295, 0, 0), p + Vector3(0.0415, 0, 0), 0.0124, br, -1.0, 14) # brass rear cap
+		tor(cyl, 0.0118, 0.0018, p, br, Vector3(1, 0, 0)) # mid band
 	for i in 6: # flute ribs between the chambers
 		var a2 := TAU * (float(i) + 0.5) / 6.0 + 0.18
-		box(r, Vector3(0.082, 0.0055, 0.0055), Vector3(cx, cy + sin(a2) * 0.0455, cos(a2) * 0.0455), dark())
+		box(cyl, Vector3(0.082, 0.0055, 0.0055), Vector3(0.0, sin(a2) * 0.0455, cos(a2) * 0.0455), dark())
 	for i in 3: # copper induction coil around the axle at the rear
 		tor(r, 0.0165, 0.0034, Vector3(cx + 0.058 + float(i) * 0.0075, cy, 0), cu, Vector3(1, 0, 0))
 	# ---- induction hammer (copper coil + notched spur)

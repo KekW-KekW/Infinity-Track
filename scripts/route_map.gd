@@ -183,7 +183,7 @@ const EDGES: Array = [
 ## Elite / miniboss cars (Forest Monster, Abominable Snowman, the Fishing Car's Techno-Angler). Never drawn by Enemy nodes.
 @export var elite_scenes: Array[String] = ["res://scenes/jungle_car_1.tscn", "res://scenes/island_car_1.tscn", "res://scenes/hivemind_car_1.tscn", "res://scenes/broken_car_1.tscn", "res://scenes/fishing_car_1.tscn"]
 ## Gremlin (goblin icon) cars. Enemy nodes load only these.
-@export var enemy_scenes: Array[String] = ["res://scenes/ocean_car_1.tscn", "res://scenes/ikea_car_1.tscn", "res://scenes/asylum_car_1.tscn", "res://scenes/cat_car_1.tscn", "res://scenes/blocky_car_1.tscn", "res://scenes/lava_car_1.tscn", "res://scenes/cryo_car_1.tscn", "res://scenes/gravity_car_1.tscn", "res://scenes/backrooms_car_1.tscn"]
+@export var enemy_scenes: Array[String] = ["res://scenes/ocean_car_1.tscn", "res://scenes/ikea_car_1.tscn", "res://scenes/asylum_car_1.tscn", "res://scenes/cat_car_1.tscn", "res://scenes/blocky_car_1.tscn", "res://scenes/lava_car_1.tscn", "res://scenes/cryo_car_1.tscn", "res://scenes/gravity_car_1.tscn", "res://scenes/backrooms_car_1.tscn", "res://scenes/western_car_1.tscn"]
 ## Mystery (? icon) cars. Mystery nodes load only these.
 @export var mystery_scenes: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/casino_car_1.tscn", "res://scenes/mario_car_1.tscn", "res://scenes/kart_car_1.tscn", "res://scenes/doom_car_1.tscn", "res://scenes/red_light_car_1.tscn"]
 ## Boss (crowned skull) cars. The Asylum return only comes up once its first visit has.
@@ -191,7 +191,7 @@ const EDGES: Array = [
 ## Dec 23 three-route split: Boss Cars cleared 0 / 1 / 2 pick route 1 / 2 / 3. Enemy, Elite (miniboss), Mystery and Boss nodes draw only
 ## from that route's lists (Shops and Treasure rooms are unchanged). Endless mode uses the full lists above.
 @export_group("Route Pools")
-@export var route1_enemy: Array[String] = ["res://scenes/ikea_car_1.tscn", "res://scenes/asylum_car_1.tscn", "res://scenes/cat_car_1.tscn"]
+@export var route1_enemy: Array[String] = ["res://scenes/ikea_car_1.tscn", "res://scenes/asylum_car_1.tscn", "res://scenes/cat_car_1.tscn", "res://scenes/western_car_1.tscn"]
 @export var route1_elite: Array[String] = ["res://scenes/broken_car_1.tscn", "res://scenes/jungle_car_1.tscn"]
 @export var route1_mystery: Array[String] = ["res://scenes/casino_car_1.tscn", "res://scenes/kart_car_1.tscn"]
 @export var route1_boss: Array[String] = ["res://scenes/reactor_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/asylum_return_car_1.tscn"]

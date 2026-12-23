@@ -387,6 +387,8 @@ func _build_table() -> void:
 		"Accurate sidearm", "Snappy, accurate shots with crisp handling", [CYAN, ICE],
 		{"kind": "bolt", "speed": 90.0, "range": 20.0, "gravity": 0.0, "damage": 0.8, "cooldown": 0.28, "stamina": 1.5,
 		"projectile_model": "tracer", "gun": true, "two_handed": true})
+	# Six-Shooter: Uncommon to Legendary only, innate base Bleed (WeaponDrops.min_rarity / fixed_element), 25 Bleed per shot
+	# (WeaponSpecials.six_shooter_bleed_per_shot), 6 in the cylinder + 48 reserve, round-by-round spin reload.
 	_add("six_shooter", 2, 27, "Six-Shooter", "Gun", "Medium range", TIER_MEDIUM,
 		"Heavy piercing revolver", "Six cyan energy chambers, one hard-hitting piercing round per pull", [CYAN, ICE],
 		{"kind": "bolt", "speed": 100.0, "range": 24.0, "gravity": 0.0, "damage": 1.5, "cooldown": 0.3, "stamina": 2.0,

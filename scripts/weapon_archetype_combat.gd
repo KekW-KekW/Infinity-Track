@@ -42,8 +42,8 @@ const FOCUS_WEAPONS := ["bow", "pistol", "six_shooter", "machine_gun", "shotgun"
 @export var focus_recoil_reduction: float = 0.3
 ## Headshot damage x (sniper keeps WeaponSpecials.sniper_headshot_multiplier); same head zone as the sniper.
 @export var pistol_headshot_multiplier: float = 2.0
-## Six-Shooter headshots (heavy revolver rounds).
-@export var six_shooter_headshot_multiplier: float = 2.5
+## Six-Shooter headshots: the same as the pistol.
+@export var six_shooter_headshot_multiplier: float = 2.0
 @export var machine_gun_headshot_multiplier: float = 1.5
 @export var shotgun_headshot_multiplier: float = 1.3
 ## Grenade launcher headshot: an extra impact hit of this much damage before the grenade does its normal thing.
@@ -780,8 +780,22 @@ func _use_round(eq: Dictionary) -> void:
 		return
 	var left := maxi(int(g["mag"]) - 1, 0)
 	specials.call("patch_item", _player(), str(eq.get("id", "")), "mag", left, false)
+	if str(eq.get("archetype", "")) == "six_shooter":
+		_spin_six_cylinder(1.0 / 6.0, 0.1) # the cylinder indexes one chamber per shot
 	if left == 0 and int(g["reserve"]) <= 0:
 		_flash("OUT OF AMMO")
+
+## Turns the held Six-Shooter's cylinder (model node in group "six_shooter_cylinder") by `turns` over `time` seconds.
+func _spin_six_cylinder(turns: float, time: float) -> void:
+	var player := _player()
+	if player == null or not is_inside_tree():
+		return
+	for n in get_tree().get_nodes_in_group("six_shooter_cylinder"):
+		var c := n as Node3D
+		if c == null or not player.is_ancestor_of(c):
+			continue
+		var tw := c.create_tween()
+		tw.tween_property(c, "rotation:x", c.rotation.x + TAU * turns, maxf(time, 0.02)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func _start_reload(eq: Dictionary) -> void:
 	var g := WeaponDrops.gun_of(eq)
@@ -822,8 +836,12 @@ func _step_reload(delta: float) -> void:
 		take = mini(take, 1)
 	specials.call("patch_item", _player(), _reload_item, "reserve", int(g["reserve"]) - take, false)
 	specials.call("patch_item", _player(), _reload_item, "mag", int(g["mag"]) + take)
-	if six and int(g["mag"]) + take < int(g["size"]) and int(g["reserve"]) - take > 0:
-		_reload_t = maxf(float(specials.call("reload_time_of", "six_shooter")), 0.1)
+	if six: # spin reload: the cylinder whirls for every round thumbed in, with a longer flourish on the last one
+		var more := int(g["mag"]) + take < int(g["size"]) and int(g["reserve"]) - take > 0
+		var per := maxf(float(specials.call("reload_time_of", "six_shooter")), 0.1)
+		_spin_six_cylinder(float(specials.get("six_shooter_reload_spin_turns")) if more else float(specials.get("six_shooter_reload_final_spin_turns")), per * 0.85 if more else 0.45)
+		if more:
+			_reload_t = per
 
 ## Right click held with an aimed weapon (the focus / sniper scope).
 func _focusing() -> bool:

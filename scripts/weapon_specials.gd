@@ -142,6 +142,11 @@ const INVENTORY_META_KEY := "infinity_train_inventory_state"
 @export var six_shooter_recoil_yaw_deg: float = 0.9
 ## Reload is round by round: this is the time to thumb ONE round into the cylinder (6 rounds + 48 reserve).
 @export var six_shooter_reload_time_per_round: float = 0.55
+## Spin reload: turns the cylinder makes for each round loaded, and for the flourish after the last round.
+@export var six_shooter_reload_spin_turns: float = 1.0
+@export var six_shooter_reload_final_spin_turns: float = 2.5
+## Innate base Bleed of the Six-Shooter: Bleed added per shot that hits (flat, every rarity).
+@export var six_shooter_bleed_per_shot: float = 25.0
 @export_subgroup("Machine Gun")
 ## Fully automatic with a set recoil pattern: per shot (sideways deg, x the kick up). Past the end the last 8 repeat.
 @export var machine_gun_recoil_kick_deg: float = 0.9
@@ -610,6 +615,8 @@ func _step_stuns() -> void:
 func weapon_bleed_hit(t: Node3D, weapon_id: String, rarity: int) -> void:
 	var gun := gun_ids.has(weapon_id)
 	var amount := (gun_bleed_per_hit if gun else weapon_bleed_per_hit) + bleed_buildup_per_rarity * float(maxi(rarity - kusarigama_base_rarity, 0))
+	if weapon_id == "six_shooter": # its own flat number; the other guns and Bleed weapons are unchanged
+		amount = six_shooter_bleed_per_shot
 	add_bleed(t, amount, bleed_burst(rarity) * (gun_bleed_burst_multiplier if gun else 1.0))
 
 func add_bleed(t: Node3D, amount: float, burst_fraction: float) -> void:

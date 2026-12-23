@@ -54,6 +54,7 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 	"res://scenes/backrooms_car_1.tscn",
 	"res://scenes/doom_car_1.tscn",
 	"res://scenes/red_light_car_1.tscn",
+	"res://scenes/western_car_1.tscn",
 ]
 ## Never put the same car twice in a row (when the pool allows it).
 @export var avoid_immediate_repeat: bool = true
