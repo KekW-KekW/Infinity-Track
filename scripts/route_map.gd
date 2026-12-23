@@ -180,18 +180,35 @@ const EDGES: Array = [
 @export var weight_extra_treasure: float = 4.0
 @export var elite_min_layer: int = 3
 @export var max_elites: int = 4
-## Elite / miniboss cars (Forest Monster, Abominable Snowman). Never drawn by Enemy nodes.
-@export var elite_scenes: Array[String] = ["res://scenes/jungle_car_1.tscn", "res://scenes/island_car_1.tscn", "res://scenes/hivemind_car_1.tscn", "res://scenes/broken_car_1.tscn"]
+## Elite / miniboss cars (Forest Monster, Abominable Snowman, the Fishing Car's Techno-Angler). Never drawn by Enemy nodes.
+@export var elite_scenes: Array[String] = ["res://scenes/jungle_car_1.tscn", "res://scenes/island_car_1.tscn", "res://scenes/hivemind_car_1.tscn", "res://scenes/broken_car_1.tscn", "res://scenes/fishing_car_1.tscn"]
 ## Gremlin (goblin icon) cars. Enemy nodes load only these.
 @export var enemy_scenes: Array[String] = ["res://scenes/ocean_car_1.tscn", "res://scenes/ikea_car_1.tscn", "res://scenes/asylum_car_1.tscn", "res://scenes/cat_car_1.tscn", "res://scenes/blocky_car_1.tscn", "res://scenes/lava_car_1.tscn", "res://scenes/cryo_car_1.tscn", "res://scenes/gravity_car_1.tscn", "res://scenes/backrooms_car_1.tscn"]
 ## Mystery (? icon) cars. Mystery nodes load only these.
 @export var mystery_scenes: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/casino_car_1.tscn", "res://scenes/mario_car_1.tscn", "res://scenes/kart_car_1.tscn", "res://scenes/doom_car_1.tscn", "res://scenes/red_light_car_1.tscn"]
 ## Boss (crowned skull) cars. The Asylum return only comes up once its first visit has.
-@export var boss_scenes: Array[String] = ["res://scenes/reactor_car_1.tscn", "res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/fishing_car_1.tscn", "res://scenes/asylum_return_car_1.tscn", "res://scenes/you_boss_car_1.tscn"]
+@export var boss_scenes: Array[String] = ["res://scenes/reactor_car_1.tscn", "res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/asylum_return_car_1.tscn", "res://scenes/you_boss_car_1.tscn"]
+## Dec 23 three-route split: Boss Cars cleared 0 / 1 / 2 pick route 1 / 2 / 3. Enemy, Elite (miniboss), Mystery and Boss nodes draw only
+## from that route's lists (Shops and Treasure rooms are unchanged). Endless mode uses the full lists above.
+@export_group("Route Pools")
+@export var route1_enemy: Array[String] = ["res://scenes/ikea_car_1.tscn", "res://scenes/asylum_car_1.tscn", "res://scenes/cat_car_1.tscn"]
+@export var route1_elite: Array[String] = ["res://scenes/broken_car_1.tscn", "res://scenes/jungle_car_1.tscn"]
+@export var route1_mystery: Array[String] = ["res://scenes/casino_car_1.tscn", "res://scenes/kart_car_1.tscn"]
+@export var route1_boss: Array[String] = ["res://scenes/reactor_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/asylum_return_car_1.tscn"]
+@export var route2_enemy: Array[String] = ["res://scenes/ocean_car_1.tscn", "res://scenes/cryo_car_1.tscn", "res://scenes/backrooms_car_1.tscn", "res://scenes/wildgrass_car_1.tscn"]
+@export var route2_elite: Array[String] = ["res://scenes/fishing_car_1.tscn", "res://scenes/island_car_1.tscn"]
+@export var route2_mystery: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/doom_car_1.tscn"]
+@export var route2_boss: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn"]
+@export var route3_enemy: Array[String] = ["res://scenes/gravity_car_1.tscn", "res://scenes/blocky_car_1.tscn", "res://scenes/lava_car_1.tscn", "res://scenes/jungle_car_1.tscn"]
+@export var route3_elite: Array[String] = ["res://scenes/hivemind_car_1.tscn"]
+@export var route3_mystery: Array[String] = ["res://scenes/red_light_car_1.tscn", "res://scenes/mario_car_1.tscn"]
+@export var route3_boss: Array[String] = ["res://scenes/you_boss_car_1.tscn"]
+@export var use_route_pools: bool = true
+@export_group("")
 ## Final boss: after this many Boss Cars are cleared in a run (RunManager.boss_cars_cleared), every boss node leads to final_boss_scene
 ## (the "You" fight) and it is left out of the random boss pool before that. "" = no final boss.
 @export var final_boss_scene: String = "res://scenes/you_boss_car_1.tscn"
-@export var final_boss_after_cars: int = 3
+@export var final_boss_after_cars: int = 2 # Dec 23: three-route split, route 3 (3rd Boss Car) ends on You
 ## What a Mystery node turns out to be when picked.
 @export var mystery_enemy_chance: float = 0.55
 @export var mystery_elite_chance: float = 0.10
@@ -584,9 +601,21 @@ func _pick_from(pool: Array) -> String:
 	last_scene = pick
 	return pick
 
+## 0..2 = which route's lists apply (Boss Cars cleared this run); -1 = use the full lists (switch off, or endless mode).
+func _route_stage() -> int:
+	if not use_route_pools or Ascension.endless:
+		return -1
+	return clampi(int(_rm_get("boss_cars_cleared", 0)), 0, 2)
+
+func _route_list(kind: String, full: Array) -> Array:
+	var st := _route_stage()
+	if st < 0:
+		return full
+	return get("route%d_%s" % [st + 1, kind])
+
 func _enemy_pool() -> Array:
 	var pool: Array = []
-	for p in enemy_scenes:
+	for p in _route_list("enemy", enemy_scenes):
 		if ResourceLoader.exists(p) and not (bool(_rm_get("asylum_completed", false)) and p == _rm_get("asylum_first_visit_scene", "")):
 			pool.append(p) # the Asylum arena leaves the Gremlin cars once it has been cleared
 	return pool
@@ -595,6 +624,11 @@ func _boss_pool() -> Array:
 	var pool: Array = []
 	if Ascension.endless: # endless mode: every boss, the You fight included, can come up again
 		for p in boss_scenes:
+			if ResourceLoader.exists(p) and (p != _rm_get("asylum_return_boss_scene", "") or bool(_rm_get("asylum_completed", false))):
+				pool.append(p)
+		return pool
+	if _route_stage() >= 0:
+		for p in _route_list("boss", boss_scenes):
 			if ResourceLoader.exists(p) and (p != _rm_get("asylum_return_boss_scene", "") or bool(_rm_get("asylum_completed", false))):
 				pool.append(p)
 		return pool
@@ -638,9 +672,9 @@ func _scene_for(kind: int) -> String:
 		Kind.BOSS:
 			return _pick_from(_boss_pool())
 		Kind.ELITE:
-			return _pick_from(_group_pool(elite_scenes))
+			return _pick_from(_group_pool(_route_list("elite", elite_scenes)))
 		Kind.MYSTERY:
-			return _pick_from(_group_pool(mystery_scenes))
+			return _pick_from(_group_pool(_route_list("mystery", mystery_scenes)))
 	return _pick_from(_enemy_pool())
 
 # ---------------------------------------------------------------- view
