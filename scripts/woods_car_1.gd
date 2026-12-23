@@ -100,6 +100,25 @@ const Model := preload("res://scripts/woods_animal_model.gd")
 @export var chips_when_totem_owned: int = 12
 @export var totem_antler_size: float = 0.7
 
+@export_group("Woods: Challenge Timer")
+## Seconds the player has to hunt all the animals. When it runs out the player is teleported to the EXIT door,
+## CHALLENGE FAILED shows in red, the animals still standing lose interest and the door opens. 0 switches the timer off.
+@export var challenge_time_limit: float = 300.0
+@export var challenge_failed_text: String = "CHALLENGE FAILED"
+@export var challenge_failed_color: Color = Color(1.0, 0.1, 0.08)
+@export var challenge_failed_text_size: int = 64
+## Seconds the red text stays on screen, and how long it then takes to fade.
+@export var challenge_failed_hold: float = 3.5
+@export var challenge_failed_fade: float = 1.0
+## How far in front of the EXIT door the player is put down, in metres.
+@export var challenge_fail_door_distance: float = 5.0
+## A failed hunt gives no Hunting Totem, even if the rest of the animals are hunted afterwards.
+@export var challenge_fail_forfeits_totem: bool = true
+## The countdown at the top of the screen: its colour, its size, and the last seconds in which it turns red and pulses.
+@export var challenge_timer_color: Color = Color(1.0, 0.9, 0.68)
+@export var challenge_timer_text_size: int = 34
+@export var challenge_warn_time: float = 30.0
+
 var forest: RefCounted
 var _left: Dictionary = {"bear": 0, "coyote": 0, "rabbit": 0, "deer": 0}
 var _homes: Dictionary = {}
@@ -270,6 +289,7 @@ func _post_build() -> void:
 		exit_blocker.position = _exit_pos + Vector3(0, 2.1, 1.2)
 	_spawn_animals()
 	_build_air()
+	_setup_challenge_timer()
 
 func _spawn_animals() -> void:
 	var counts := {"bear": bear_count, "coyote": coyote_count, "rabbit": rabbit_count, "deer": deer_count}
@@ -361,7 +381,7 @@ func _build_air() -> void:
 		_leaves.mesh = lq
 		add_child(_leaves)
 
-func _process_car(_delta: float) -> void:
+func _process_car(delta: float) -> void:
 	if player == null:
 		return
 	var p := player.global_position
@@ -369,6 +389,86 @@ func _process_car(_delta: float) -> void:
 		_motes.global_position = p + Vector3(0, 3.0, 0)
 	if _leaves != null:
 		_leaves.global_position = p + Vector3(0, 8.5, 0)
+	_update_challenge_timer(delta)
+
+# ---------------------------------------------------------------- challenge timer
+
+var _challenge_left: float = 0.0
+var _challenge_over: bool = false
+var _challenge_failed: bool = false
+var _challenge_label: Label
+var _challenge_fail_label: Label
+
+func _setup_challenge_timer() -> void:
+	_challenge_left = challenge_time_limit
+	_challenge_over = challenge_time_limit <= 0.0
+	if _challenge_over or hud == null:
+		return
+	_challenge_label = _make_label(6.0, 48.0, challenge_timer_text_size, challenge_timer_color, Color(0.12, 0.05, 0.02), Control.PRESET_CENTER_TOP)
+	_challenge_label.text = _clock_text(_challenge_left)
+	_challenge_fail_label = _make_label(-184.0, -100.0, challenge_failed_text_size, challenge_failed_color, Color(0.16, 0.0, 0.0), Control.PRESET_CENTER)
+	_challenge_fail_label.add_theme_constant_override("outline_size", 12)
+	_challenge_fail_label.text = challenge_failed_text
+	_challenge_fail_label.modulate.a = 0.0
+
+func _clock_text(seconds: float) -> String:
+	var whole := int(ceil(maxf(seconds, 0.0)))
+	return "%d:%02d" % [floori(float(whole) / 60.0), whole % 60]
+
+func _update_challenge_timer(delta: float) -> void:
+	if _challenge_over:
+		return
+	if not exit_locked: # every animal is hunted in time: the challenge is passed
+		_challenge_over = true
+		if _challenge_label != null:
+			_challenge_label.visible = false
+		return
+	_challenge_left -= delta
+	if _challenge_label != null:
+		_challenge_label.text = _clock_text(_challenge_left)
+		if _challenge_left <= challenge_warn_time:
+			var pulse := 0.5 + 0.5 * sin(pulse_time * 9.0)
+			_challenge_label.add_theme_color_override("font_color", challenge_failed_color.lerp(Color(1.0, 0.75, 0.6), pulse * 0.45))
+	if _challenge_left <= 0.0:
+		_fail_challenge()
+
+## Time is up: the player is put in front of the EXIT door, the red text shows, the animals still standing lose
+## interest and the door opens (without the EXIT UNLOCKED text), so the run goes on. The Hunting Totem is forfeited.
+func _fail_challenge() -> void:
+	_challenge_over = true
+	_challenge_failed = true
+	if challenge_fail_forfeits_totem:
+		_totem_done = true
+	if _challenge_label != null:
+		_challenge_label.visible = false
+	for e in enemies:
+		if is_instance_valid(e):
+			e.set("player", null) # nobody to chase or run from: they go back to roaming
+	if player != null and is_instance_valid(player):
+		var at := _exit_pos + Vector3(0.0, 0.0, maxf(challenge_fail_door_distance, 3.0))
+		if forest != null:
+			at = forest.push_out(at, 0.8)
+		at.y = 0.2
+		player.global_position = at
+		player.velocity = Vector3.ZERO
+		var pivot := player.get_node_or_null("CameraPivot") as Node3D
+		if pivot != null:
+			pivot.rotation.y = 0.0 # look at the door
+	exit_locked = false
+	if exit_blocker != null and is_instance_valid(exit_blocker):
+		exit_blocker.queue_free()
+	exit_blocker = null
+	_update_counter()
+	if banner_tween != null and banner_tween.is_valid():
+		banner_tween.kill()
+	if banner_label != null:
+		banner_label.modulate.a = 0.0 # nothing else on screen behind the red text
+	if _challenge_fail_label != null:
+		_challenge_fail_label.text = challenge_failed_text
+		_challenge_fail_label.modulate.a = 1.0
+		var tw := create_tween()
+		tw.tween_interval(maxf(challenge_failed_hold, 0.1))
+		tw.tween_property(_challenge_fail_label, "modulate:a", 0.0, maxf(challenge_failed_fade, 0.05))
 
 func _counter_text() -> String:
 	var parts: Array[String] = []
