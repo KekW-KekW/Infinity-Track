@@ -37,6 +37,7 @@ const VisualAttachments := preload("res://scripts/relics_poc/relic_visual_attach
 	"pirate_boss.gd": "pirate_captain",
 	"abominable_snowman_boss.gd": "yeti",
 	"techno_angler_boss.gd": "techno_angler",
+	"kaiju_boss.gd": "ikazuron", # Kaiju Car: no totem set of its own; listed so totems cannot push, pull or stun it
 }
 ## Totems a defeated boss drops (random ones of its set that are not owned yet).
 @export var boss_relics_per_kill: int = 1

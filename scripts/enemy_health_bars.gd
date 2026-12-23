@@ -4,7 +4,7 @@ extends Node
 ## is read-only: it just displays `hp` against `max_hp` (if the enemy has one) or the highest hp seen. Surge (reactor_boss) has
 ## his own top-of-screen bar, and spores / tutorial dummies are skipped.
 
-const SKIP_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd", "techno_angler_boss.gd", "jungle_spore.gd", "tutorial_target.gd"]
+const SKIP_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd", "techno_angler_boss.gd", "kaiju_boss.gd", "jungle_spore.gd", "tutorial_target.gd"]
 const BAR_W := 0.9
 const BAR_H := 0.09
 const GAP := 0.04

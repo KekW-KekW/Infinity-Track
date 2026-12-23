@@ -42,6 +42,7 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 	"res://scenes/knight_car_1.tscn",
 	"res://scenes/lost_city_car_1.tscn",
 	"res://scenes/fishing_car_1.tscn",
+	"res://scenes/kaiju_car_1.tscn",
 	"res://scenes/wildgrass_car_1.tscn",
 	"res://scenes/woods_car_1.tscn",
 	"res://scenes/you_boss_car_1.tscn",
@@ -80,7 +81,7 @@ signal run_won
 ## Boss car (Surge boss).
 @export var boss_car_scene: String = "res://scenes/reactor_car_1.tscn"
 ## Further boss cars (Lord of Snow, Conductor, Knight, Lost City). Boss slots draw from boss_car_scene + these, each at most once per loop.
-@export var extra_boss_scenes: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/fishing_car_1.tscn", "res://scenes/you_boss_car_1.tscn"]
+@export var extra_boss_scenes: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/fishing_car_1.tscn", "res://scenes/kaiju_car_1.tscn", "res://scenes/you_boss_car_1.tscn"]
 ## A boss car appears on every Nth car (3 = 3rd, 6th, ...). 0 = boss is just a normal pool car.
 ## Only used when use_car_car_car_boss_shop_pattern (Car Cycle) is off.
 @export var boss_car_interval: int = 3
@@ -144,9 +145,9 @@ const UNLIMITED_HP_POOL := 1.0e8
 ## Special (non-boss) enemies that also get the 25% bonus weapon roll on death; every *_boss.gd gets it too. (The Treasure
 ## Car Mimic is left out: beating it pays out as a chest, which already rolls the bonus.)
 @export var bonus_weapon_enemy_scripts: PackedStringArray = PackedStringArray(["forest_monster.gd"])
-const BOSS_CAR_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "you_boss.gd"]
+const BOSS_CAR_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "kaiju_boss.gd", "you_boss.gd"]
 ## Every boss fight that drops a reward item (the Boss Cars plus the Island car's Pirate Captain).
-const REWARD_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd", "techno_angler_boss.gd", "you_boss.gd"]
+const REWARD_BOSS_SCRIPTS: PackedStringArray = ["reactor_boss.gd", "frost_boss.gd", "conductor_boss.gd", "knight_boss.gd", "pirate_boss.gd", "mutant_boss.gd", "techno_angler_boss.gd", "kaiju_boss.gd", "you_boss.gd"]
 
 ## Shown when a boss dies. Bosses = the *_boss.gd scripts: the characters with their own large named health bar.
 const BOSS_SLAIN_TEXT := "CONDUCTOR SLAIN"

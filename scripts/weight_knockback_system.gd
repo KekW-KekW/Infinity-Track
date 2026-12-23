@@ -63,7 +63,7 @@ extends Node
 ## Boss weights.
 @export var boss_weights: Dictionary = {
 	"Lord of Snow": 6.0, "Conductor (Cindermaw)": 6.0, "Mutant": 6.0, "Black Knight": 6.0, "Undead Demon": 6.0,
-	"Abominable Snowman": 6.0, "Surge (Red Spaceman)": 5.0, "Pirate Captain": 5.0, "Techno-Angler": 6.0,
+	"Abominable Snowman": 6.0, "Surge (Red Spaceman)": 5.0, "Pirate Captain": 5.0, "Techno-Angler": 6.0, "Ikazuron": 10.0,
 }
 ## Weapon weight classes (1 light .. 5 heaviest) by archetype id. Negative = unassigned (keeps the old tier knockback).
 ## The starting Dagger (Laser Light Blade) is class 1 but has no knockback at all, so it is not listed.
@@ -157,7 +157,7 @@ extends Node
 @export var boss_lookup: Dictionary = {
 	"frost_boss": "Lord of Snow", "conductor_boss": "Conductor (Cindermaw)", "mutant_boss": "Mutant",
 	"knight_boss": "Black Knight", "asylum_demon_boss": "Undead Demon", "abominable_snowman_boss": "Abominable Snowman",
-	"reactor_boss": "Surge (Red Spaceman)", "pirate_boss": "Pirate Captain", "techno_angler_boss": "Techno-Angler",
+	"reactor_boss": "Surge (Red Spaceman)", "pirate_boss": "Pirate Captain", "techno_angler_boss": "Techno-Angler", "kaiju_boss": "Ikazuron",
 }
 ## Car scene file -> room name (finds the exempt rooms; everything else goes by the enemy's own script).
 @export var room_car_ids: Dictionary = {
