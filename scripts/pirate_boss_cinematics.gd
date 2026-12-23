@@ -15,12 +15,15 @@ const PlayerHealth := preload("res://scripts/player_health.gd")
 const CheatState := preload("res://scripts/cheats.gd")
 const Kit := preload("res://scripts/pirate_kit.gd")
 const Props := preload("res://scripts/pirate_props.gd")
+const Breakers := preload("res://scripts/pirate_wave_breakers.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const FIRE_SHADER := "res://assets/pirate/shaders/fire.gdshader"
 const FOAM_TEX := "res://assets/pirate/tex/foam.png"
 const TUNABLES: PackedStringArray = ["teleport_player_to_fight", "fight_start_distance", "boss_intro_cinematic_enabled",
 		"boss_intro_deck_time", "boss_intro_landing_hold", "boss_intro_title", "boss_intro_subtitle", "cutscene_letterbox_height",
 		"wave_barrier_enabled", "wave_barrier_damage", "wave_barrier_offset", "wave_barrier_height", "wave_barrier_push_time", "wave_opacity", "wave_murk",
+		"crashing_waves_enabled", "crashing_wave_interval", "crashing_wave_height", "crashing_wave_speed", "crashing_wave_arc_degrees",
+		"crashing_wave_wash_reach", "crashing_wave_volume_db",
 		"tide_phase_enabled", "tide_cutscene_duration", "tide_banner", "broadside_shell_count", "fire_patch_radius",
 		"fire_patch_lifetime", "fire_damage_fraction", "fire_tick", "surge_interval", "surge_speed", "surge_push_speed",
 		"surge_height", "surge_warn_time", "surge_keg_count", "keg_fuse_time", "keg_blast_radius", "keg_damage_fraction"]
@@ -40,6 +43,16 @@ var wave_barrier_height: float = 6.5
 ## How solid the wave wall / surges look (1 = fully opaque, was 0.74 base) and how much they are clouded with murky green-grey.
 var wave_opacity: float = 0.97
 var wave_murk: float = 0.8
+## Breaking waves (pirate_wave_breakers.gd): while the barrier stands, swells roll out of the wave wall and crash on the beach.
+## Looks and sound only. Seconds between breakers (somewhere round the island), crest height (m), roll-in speed (m/s), width of
+## one breaker (degrees of shoreline), how far the foam runs up the sand (m), crash loudness (dB).
+var crashing_waves_enabled: bool = true
+var crashing_wave_interval: float = 1.0
+var crashing_wave_height: float = 4.0
+var crashing_wave_speed: float = 3.8
+var crashing_wave_arc_degrees: float = 56.0
+var crashing_wave_wash_reach: float = 6.0
+var crashing_wave_volume_db: float = -12.0
 var wave_barrier_push_time: float = 0.55
 var tide_phase_enabled: bool = true
 var tide_cutscene_duration: float = 5.6
@@ -100,6 +113,7 @@ var _ring_mat: ShaderMaterial
 var _ring_rise: float = 0.0
 var _ring_goal: float = 0.0
 var _spray: CPUParticles3D
+var _breakers: Breakers
 var _push: Dictionary = {}
 var _push_cool: float = 0.0
 var _hazards_on: bool = false
@@ -568,6 +582,21 @@ func _build_ring() -> void:
 	_spray.mesh = _puff_quad(false)
 	_spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_spray)
+	if crashing_waves_enabled:
+		_breakers = Breakers.new()
+		_breakers.name = "WaveBreakers"
+		_breakers.interval = crashing_wave_interval
+		_breakers.wave_height = crashing_wave_height
+		_breakers.wave_speed = crashing_wave_speed
+		_breakers.arc_degrees = crashing_wave_arc_degrees
+		_breakers.wash_reach = crashing_wave_wash_reach
+		_breakers.volume_db = crashing_wave_volume_db
+		_breakers.murk = wave_murk
+		_breakers.position = _ring.position
+		add_child(_breakers)
+		# crests start inside the body of the wave wall, so each breaker grows out of its face
+		var foam: Texture2D = load(FOAM_TEX) as Texture2D if ResourceLoader.exists(FOAM_TEX) else null
+		_breakers.setup(_isle, _water_y, _shore_r, _ground, wave_barrier_offset + 3.2, foam)
 
 func _fade_ramp() -> Gradient:
 	var g := Gradient.new()
@@ -609,6 +638,10 @@ func _update_ring(delta: float) -> void:
 	_ring.visible = _ring_rise > 0.01
 	_ring_mat.set_shader_parameter("rise", _ring_rise)
 	_spray.emitting = _ring_rise > 0.5
+	if _breakers != null:
+		# breakers come once the wall is up, stop when he falls, and run taller and closer together in the tide phase
+		_breakers.running = _barrier_on and _ring_rise > 0.7 and _boss_ok()
+		_breakers.intensity = clampf(_ring_rise, 1.0, 1.5)
 
 ## In the waves = past the shoreline by wave_barrier_offset (wading out, swimming, or out along a bridge).
 func _update_barrier(delta: float) -> void:

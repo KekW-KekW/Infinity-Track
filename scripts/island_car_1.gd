@@ -159,6 +159,16 @@ const PirateCinematics := preload("res://scripts/pirate_boss_cinematics.gd")
 ## Wave wall / surge opacity (1 = solid) and murkiness (0 = clear teal, 1 = dark grey-green).
 @export_range(0.3, 1.0, 0.01) var wave_opacity: float = 0.97
 @export_range(0.0, 1.0, 0.01) var wave_murk: float = 0.8
+## Breaking waves: while the barrier stands, swells roll out of the wave wall and crash on the fight island's beach (looks and
+## sound only: no damage, no push). Interval = seconds between breakers somewhere round the island, height = crest (m), speed =
+## roll-in (m/s), arc = width of one breaker (degrees of shoreline), wash reach = how far the foam runs up the sand (m).
+@export var crashing_waves_enabled: bool = true
+@export_range(0.2, 8.0, 0.1) var crashing_wave_interval: float = 1.0
+@export_range(1.0, 8.0, 0.1) var crashing_wave_height: float = 4.0
+@export_range(1.0, 10.0, 0.1) var crashing_wave_speed: float = 3.8
+@export_range(15.0, 120.0, 1.0) var crashing_wave_arc_degrees: float = 56.0
+@export_range(1.0, 12.0, 0.1) var crashing_wave_wash_reach: float = 6.0
+@export_range(-40.0, 6.0, 0.5) var crashing_wave_volume_db: float = -12.0
 @export_group("Tide Phase")
 ## Phase 2 at pirate_rage_hp_threshold: broadside cutscene, shells leave burning ground, then sea surges cross the clearing.
 @export var tide_phase_enabled: bool = true
