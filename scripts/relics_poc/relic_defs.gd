@@ -208,6 +208,13 @@ const BOSS_RELICS: Array[Dictionary] = [
 		"desc": "Joins you as you enter a car. WISP CHASE: sets burning wisps on up to three foes; they hop on when one falls.", "color": Color(0.45, 1.0, 0.15)},
 ]
 
+## Totems that only one car hands out as its reward (the Woods Car hunt). They are not part of ids() / all_ids(),
+## so shops, chests and the car-clear roll never offer them; each takes a normal Totem Bar slot.
+const REWARD_RELICS: Array[Dictionary] = [
+	{"id": "hunting_totem", "num": 17, "name": "HUNTING TOTEM", "trigger": "passive", "tag": "ON DAMAGE TAKEN",
+		"desc": "Whenever you take damage you regain 40 Over Charge at once.", "color": Color(0.93, 0.8, 0.55)},
+]
+
 static var _tex_cache: Dictionary = {}
 static var _by_id: Dictionary = {}
 
@@ -226,6 +233,8 @@ static func get_def(id: String) -> Dictionary:
 		for r in RELICS:
 			_by_id[str(r["id"])] = r
 		for r in BOSS_RELICS:
+			_by_id[str(r["id"])] = r
+		for r in REWARD_RELICS:
 			_by_id[str(r["id"])] = r
 	var d: Dictionary = _by_id.get(id, {})
 	return d

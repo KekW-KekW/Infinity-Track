@@ -43,6 +43,7 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 	"res://scenes/lost_city_car_1.tscn",
 	"res://scenes/fishing_car_1.tscn",
 	"res://scenes/wildgrass_car_1.tscn",
+	"res://scenes/woods_car_1.tscn",
 	"res://scenes/you_boss_car_1.tscn",
 	"res://scenes/hivemind_car_1.tscn",
 	"res://scenes/cat_car_1.tscn",

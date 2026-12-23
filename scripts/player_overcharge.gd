@@ -100,6 +100,14 @@ static func tick(delta: float) -> void:
 	if exhausted and _current >= max_value() * 0.2:
 		exhausted = false
 
+## Gives Over Charge back at once (the Hunting Totem). Regen rate, regen delay and costs are untouched.
+static func restore(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	_current = minf(current_value() + amount, max_value())
+	if exhausted and _current >= max_value() * 0.2:
+		exhausted = false
+
 static func reset() -> void:
 	_current = max_value()
 	_last_max = _current

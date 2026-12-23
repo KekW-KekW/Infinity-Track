@@ -200,6 +200,10 @@ const DataChips := preload("res://scripts/data_chips.gd")
 @export var throwing_axe_bounces: int = 5
 @export var throwing_axe_lifetime: float = 5.0
 
+@export_group("17 Hunting Totem")
+## Over Charge regained at once each time Space Nomad takes damage (Woods Car reward).
+@export var hunting_totem_overcharge_restore: float = 40.0
+
 ## Totem ids in slot order.
 var owned: Array[String] = []
 ## Boss totems installed (relic_defs.gd BOSS_RELICS). Kept apart from `owned`, which is the 16-slot Totem Bar.
@@ -413,6 +417,15 @@ func _interval(id: String) -> float:
 	return 0.0
 
 # ---------------------------------------------------------------- hooks other code calls
+
+## Space Nomad just lost HP (relics_live.gd calls this after a hit lands). Hunting Totem: Over Charge comes back at once.
+func notify_player_damaged(_amount: float) -> void:
+	if not has_relic("hunting_totem") or hunting_totem_overcharge_restore <= 0.0:
+		return
+	PlayerOvercharge.restore(hunting_totem_overcharge_restore)
+	relic_triggered.emit("hunting_totem")
+	if host != null and player != null and is_instance_valid(player):
+		RelicFx.float_text(host, _chest() + Vector3(0.0, 1.3, 0.0), "+%d OVER CHARGE" % int(round(hunting_totem_overcharge_restore)), RelicDefs.color_of("hunting_totem"), 24)
 
 ## A new car / fight started: once-per-car totems (Vines) arm again.
 func notify_car_entered() -> void:

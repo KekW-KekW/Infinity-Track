@@ -337,6 +337,8 @@ func _after_hit(mgr: Node, source: Node3D, hp_before: float, vel_before: Vector3
 	var body := mgr.get("player") as CharacterBody3D
 	if body != null and is_instance_valid(body) and bool(mgr.call("knockback_immune")):
 		body.velocity = vel_before # the shove of the hit is undone
+	if PlayerHealth.current_health() < hp_before and mgr.has_method("notify_player_damaged"): # Hunting Totem
+		mgr.call("notify_player_damaged", hp_before - PlayerHealth.current_health())
 	if source != null and is_instance_valid(source):
 		mgr.call("player_hit_resolved", source, hp_before - PlayerHealth.current_health())
 
