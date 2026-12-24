@@ -186,7 +186,7 @@ const EDGES: Array = [
 ## Gremlin (goblin icon) cars. Enemy nodes load only these.
 @export var enemy_scenes: Array[String] = ["res://scenes/ocean_car_1.tscn", "res://scenes/ikea_car_1.tscn", "res://scenes/asylum_car_1.tscn", "res://scenes/cat_car_1.tscn", "res://scenes/blocky_car_1.tscn", "res://scenes/lava_car_1.tscn", "res://scenes/cryo_car_1.tscn", "res://scenes/gravity_car_1.tscn", "res://scenes/backrooms_car_1.tscn", "res://scenes/western_car_1.tscn"]
 ## Mystery (? icon) cars. Mystery nodes load only these.
-@export var mystery_scenes: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/casino_car_1.tscn", "res://scenes/mario_car_1.tscn", "res://scenes/kart_car_1.tscn", "res://scenes/doom_car_1.tscn", "res://scenes/red_light_car_1.tscn", "res://scenes/woods_car_1.tscn"]
+@export var mystery_scenes: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/casino_car_1.tscn", "res://scenes/mario_car_1.tscn", "res://scenes/kart_car_1.tscn", "res://scenes/horse_car_1.tscn", "res://scenes/doom_car_1.tscn", "res://scenes/red_light_car_1.tscn", "res://scenes/woods_car_1.tscn"]
 ## Boss (crowned skull) cars. The Asylum return only comes up once its first visit has.
 @export var boss_scenes: Array[String] = ["res://scenes/reactor_car_1.tscn", "res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/asylum_return_car_1.tscn", "res://scenes/kaiju_car_1.tscn", "res://scenes/you_boss_car_1.tscn"]
 ## Dec 23 three-route split: Boss Cars cleared 0 / 1 / 2 pick route 1 / 2 / 3. Enemy, Elite (miniboss), Mystery and Boss nodes draw only
@@ -198,7 +198,7 @@ const EDGES: Array = [
 @export var route1_boss: Array[String] = ["res://scenes/reactor_car_1.tscn", "res://scenes/lost_city_car_1.tscn", "res://scenes/asylum_return_car_1.tscn"]
 @export var route2_enemy: Array[String] = ["res://scenes/ocean_car_1.tscn", "res://scenes/cryo_car_1.tscn", "res://scenes/backrooms_car_1.tscn", "res://scenes/wildgrass_car_1.tscn"]
 @export var route2_elite: Array[String] = ["res://scenes/fishing_car_1.tscn", "res://scenes/island_car_1.tscn"]
-@export var route2_mystery: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/doom_car_1.tscn"]
+@export var route2_mystery: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/doom_car_1.tscn", "res://scenes/horse_car_1.tscn"]
 @export var route2_boss: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/kaiju_car_1.tscn"]
 @export var route3_enemy: Array[String] = ["res://scenes/gravity_car_1.tscn", "res://scenes/blocky_car_1.tscn", "res://scenes/lava_car_1.tscn", "res://scenes/jungle_car_1.tscn"]
 @export var route3_elite: Array[String] = ["res://scenes/hivemind_car_1.tscn"]
@@ -586,7 +586,7 @@ func _rm_get(prop: String, fallback: Variant) -> Variant:
 func _pick_from(pool: Array) -> String:
 	var fresh: Array = []
 	for p in pool:
-		if not used_scenes.has(p) and p != last_scene:
+		if (not no_repeat_per_run or not used_scenes.has(p)) and p != last_scene:
 			fresh.append(p)
 	if fresh.is_empty(): # every car of this kind was visited: allow them again (never the one we just left)
 		for p in pool:
@@ -602,6 +602,13 @@ func _pick_from(pool: Array) -> String:
 	last_scene = pick
 	return pick
 
+## Dec 24: a car is never picked twice in one run (any category; Jungle counts once even though it is an elite and an enemy). Only when
+## every car of a pool has been used does that pool open up again. Off = the old behaviour is not available, cars may then repeat freely.
+@export var no_repeat_per_run: bool = true
+## Dec 24: endless mode ignores the three routes: enemy nodes draw from ALL enemy cars, mini boss nodes from ALL mini boss cars, mystery
+## nodes from ALL mystery cars, boss nodes from ALL boss cars (any order, categories kept). Off = endless uses the old full lists only.
+@export var endless_full_random: bool = true
+
 ## 0..2 = which route's lists apply (Boss Cars cleared this run); -1 = use the full lists (switch off, or endless mode).
 func _route_stage() -> int:
 	if not use_route_pools or Ascension.endless:
@@ -611,6 +618,14 @@ func _route_stage() -> int:
 func _route_list(kind: String, full: Array) -> Array:
 	var st := _route_stage()
 	if st < 0:
+		if Ascension.endless and endless_full_random:
+			# Dec 24 endless: ignore the three routes, every car of this category from any route (jungle is both an elite and an enemy).
+			var all: Array = []
+			for lst in [full, route1_enemy if kind == "enemy" else (route1_elite if kind == "elite" else (route1_mystery if kind == "mystery" else route1_boss)), route2_enemy if kind == "enemy" else (route2_elite if kind == "elite" else (route2_mystery if kind == "mystery" else route2_boss)), route3_enemy if kind == "enemy" else (route3_elite if kind == "elite" else (route3_mystery if kind == "mystery" else route3_boss))]:
+				for p in lst:
+					if not all.has(p):
+						all.append(p)
+			return all
 		return full
 	return get("route%d_%s" % [st + 1, kind])
 
@@ -624,7 +639,7 @@ func _enemy_pool() -> Array:
 func _boss_pool() -> Array:
 	var pool: Array = []
 	if Ascension.endless: # endless mode: every boss, the You fight included, can come up again
-		for p in boss_scenes:
+		for p in _route_list("boss", boss_scenes):
 			if ResourceLoader.exists(p) and (p != _rm_get("asylum_return_boss_scene", "") or bool(_rm_get("asylum_completed", false))):
 				pool.append(p)
 		return pool
