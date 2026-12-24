@@ -8,8 +8,8 @@ extends CanvasLayer
 ##   - hover a slot with the mouse (inventory open, or click-to-move controls) for its name + trigger + description
 ##   - hold `relic_inspect_key` (Tab) for the full manifest: all 16 totems laid out like the sheet, owned ones lit;
 ##     while it is open, keys 1-4 or the mouse wheel turn to the three BOSS TOTEMS pages (three bosses per page)
-##   - boss totems get their own rack at the right of the Totems box (one column per boss, five places each);
-##     it shows once the first boss totem is installed and never uses the 16 Totem Bar slots
+##   - boss totems get their own empty "Boss Totems" box at the right of the Totems box; a boss totem only appears in it
+##     once the player has it (pickup order), and it never uses the 16 Totem Bar slots
 ## Every control ignores the mouse (hover is polled), so clicks and the Laser Light Blade are never blocked.
 
 const RelicDefs := preload("res://scripts/relics_poc/relic_defs.gd")
@@ -51,6 +51,15 @@ const RelicFx := preload("res://scripts/relics_poc/relic_fx.gd")
 @export var cooldown_hud_slot_size: float = 44.0
 @export var cooldown_hud_gap: float = 6.0
 @export var cooldown_hud_font_size: int = 18
+@export_group("Boss Totems Box")
+## Width (pixels) of the empty Boss Totems box inside the inventory's Totems box.
+@export var boss_box_width: float = 340.0
+## Header text of that box.
+@export var boss_box_title: String = "Boss Totems"
+## Biggest size of a boss totem slot in the box (it shrinks to fit when many are owned).
+@export var boss_box_max_slot: float = 34.0
+## Set by relics_live.gd in the hub: the player whose inventory should show the (empty) Totem Bar and Boss Totems box when there is no totem manager.
+var hub_player: Node
 @export_group("Boss Totem Rack")
 ## The rack hangs from the top-right corner, under the DATA CHIPS counter (the left side belongs to the item pop-ups):
 ## x = margin from the right screen edge, y = distance from the top.
@@ -117,6 +126,8 @@ var _boss_slots: Array = []
 var _dock: Control
 var _rack_bg: CanvasItem
 var _rack_title: CanvasItem
+var _boss_panel: Panel
+var _boss_panel_title: Label
 var _flash_tween: Tween
 var _dock_tries: int = 0
 var _hud_only: Array = [] # plates and titles of the corner bar, hidden while the bar sits in the Totems box
@@ -476,14 +487,14 @@ func _input(event: InputEvent) -> void:
 	elif mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 		_show_page(_page - 1)
 
-## Boss rack: nine columns (one per boss, its emblem on top) of five places, top right under DATA CHIPS.
+## Boss Totems box: empty until a boss totem is owned; owned ones fill it in pickup order (no emblems, no locked slots).
 func _build_boss_rack() -> void:
-	var bosses: Array = _bosses()
 	var pad := 9.0
 	var head := 20.0
-	var emblem := boss_slot_size
-	var step := boss_slot_size + boss_slot_gap
-	var sz := Vector2(pad * 2.0 + bosses.size() * step - boss_slot_gap, pad * 2.0 + head + emblem + 4.0 + 5.0 * step - boss_slot_gap)
+	var cap := 0
+	for b in _bosses():
+		cap += RelicDefs.boss_set(str((b as Dictionary)["id"])).size()
+	var sz := Vector2(boss_box_width, pad * 2.0 + head + 3.0 * (boss_slot_size + boss_slot_gap))
 	_boss_rack = Control.new()
 	_boss_rack.name = "BossRelicRack"
 	_boss_rack.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -500,6 +511,23 @@ func _build_boss_rack() -> void:
 	_boss_rack.add_child(bg)
 	_hud_only.append(bg)
 	_rack_bg = bg
+	# the inventory version: an inset dark box with a neon outline, shown only while docked
+	_boss_panel = Panel.new()
+	_boss_panel.name = "BossTotemsBox"
+	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.04, 0.07, 0.9)
+	sb.border_color = Color(1.0, 0.3, 0.9, 0.9)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	_boss_panel.add_theme_stylebox_override("panel", sb)
+	_boss_rack.add_child(_boss_panel)
+	_boss_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_boss_panel_title = _label(boss_box_title, 20, Color(1.0, 0.55, 0.95))
+	_boss_panel_title.position = Vector2(12.0, 4.0)
+	_boss_panel_title.visible = false
+	_boss_rack.add_child(_boss_panel_title)
 	var title := _label("BOSS TOTEMS", 13, Color(0.92, 0.97, 1.0))
 	title.position = Vector2(pad + 2.0, pad - 5.0)
 	_boss_rack.add_child(title)
@@ -511,29 +539,44 @@ func _build_boss_rack() -> void:
 	_boss_count.size = Vector2(98.0, 16.0)
 	_boss_rack.add_child(_boss_count)
 	_boss_slots.clear()
-	_boss_slots.resize(bosses.size() * 5)
-	for b in bosses.size():
-		var boss: Dictionary = bosses[b]
-		var bcol: Color = boss["color"]
-		var x := pad + b * step
-		var em := _texture_rect(RelicDefs.emblem(str(boss["id"])), Vector2(x, pad + head - 2.0), Vector2(emblem, emblem))
-		em.name = "Emblem%d" % b
-		em.modulate = Color(1, 1, 1, 0.35)
-		_boss_rack.add_child(em)
-		var set_ids: Array[String] = RelicDefs.boss_set(str(boss["id"]))
-		for i in set_ids.size():
-			var s := RelicSlot.new()
-			s.index = b * 5 + i
-			s.font = _font
-			s.show_number = false
-			s.empty_accent = Color(bcol.r, bcol.g, bcol.b).darkened(0.35)
-			s.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			s.size = Vector2(boss_slot_size, boss_slot_size)
-			s.pivot_offset = s.size * 0.5
-			s.position = Vector2(x, pad + head + emblem + 4.0 + i * step)
-			s.set_meta("fixed_id", set_ids[i])
-			_boss_rack.add_child(s)
-			_boss_slots[b * 5 + i] = s
+	_boss_slots.resize(cap)
+	for i in cap:
+		var s := RelicSlot.new()
+		s.index = i
+		s.font = _font
+		s.show_number = false
+		s.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		s.size = Vector2(boss_slot_size, boss_slot_size)
+		s.pivot_offset = s.size * 0.5
+		s.visible = false
+		_boss_rack.add_child(s)
+		_boss_slots[i] = s
+	_place_boss_slots(boss_slot_size, 8, 8.0, 28.0)
+
+## Lays the boss slots out as a left-to-right grid of cell-sized slots, `cols` per row.
+func _place_boss_slots(cell: float, cols: int, pad: float, head: float) -> void:
+	var gap := boss_slot_gap
+	for i in _boss_slots.size():
+		var s: RelicSlot = _boss_slots[i]
+		s.position = Vector2(pad + (i % cols) * (cell + gap), head + (i / cols) * (cell + gap))
+		s.size = Vector2(cell, cell)
+		s.pivot_offset = s.size * 0.5
+		s.queue_redraw()
+
+## Biggest cell (<= boss_box_max_slot) at which every possible boss totem fits the area; places the slots and returns the cell.
+func _fit_boss_slots(area: Vector2, pad: float, head: float) -> float:
+	var n := maxi(_boss_slots.size(), 1)
+	var gap := boss_slot_gap
+	var cell := boss_box_max_slot
+	var cols := 1
+	while cell > 12.0:
+		cols = maxi(int(floor((area.x - pad * 2.0 + gap) / (cell + gap))), 1)
+		var rows := int(ceil(float(n) / float(cols)))
+		if rows * (cell + gap) - gap <= area.y - head - pad:
+			break
+		cell -= 1.0
+	_place_boss_slots(cell, cols, pad, head)
+	return cell
 
 ## The boss sets on show: all of relic_defs.gd BOSSES minus the manager's hidden_boss_sets.
 func _bosses() -> Array:
@@ -546,10 +589,10 @@ func _bosses() -> Array:
 			out.append(b)
 	return out
 
-## Where a boss totem sits in the rack (-1 if its set is hidden).
+## Where a boss totem sits in the box (-1 if it is not shown).
 func _boss_slot_of(id: String) -> int:
 	for i in _boss_slots.size():
-		if str((_boss_slots[i] as Control).get_meta("fixed_id", "")) == id:
+		if (_boss_slots[i] as RelicSlot).relic_id == id:
 			return i
 	return -1
 
@@ -575,19 +618,13 @@ func _refresh() -> void:
 		s.queue_redraw()
 	_count.text = "%02d / %02d" % [owned.size(), _slot_count()]
 	var boss := _boss_owned()
-	for s in _boss_slots:
-		var bs: RelicSlot = s
-		var fid := str(bs.get_meta("fixed_id", ""))
-		bs.relic_id = fid if boss.has(fid) else ""
+	for i in _boss_slots.size():
+		var bs: RelicSlot = _boss_slots[i]
+		bs.relic_id = str(boss[i]) if i < boss.size() else ""
+		bs.visible = bs.relic_id != ""
 		bs.queue_redraw()
-	var shown := _bosses()
-	for b in shown.size():
-		var em := _boss_rack.get_node_or_null("Emblem%d" % b) as Control
-		if em != null:
-			var any := false
-			for id in RelicDefs.boss_set(str((shown[b] as Dictionary)["id"])):
-				any = any or boss.has(id)
-			em.modulate = Color(1, 1, 1, 1.0 if any else 0.3)
+	if _dock == null:
+		_layout_rack_hud(true)
 	_boss_count.text = "%02d / %02d" % [boss.size(), _boss_slots.size()]
 	for id in _manifest_entries:
 		(_manifest_entries[id] as Control).modulate = Color(1, 1, 1, 1) if (owned.has(id) or boss.has(id)) else Color(0.45, 0.5, 0.56, 0.4)
@@ -681,7 +718,7 @@ func _update_cooldown_hud() -> void:
 
 func _process(_delta: float) -> void:
 	_update_cooldown_hud()
-	if totem_bar_in_inventory and _dock == null and manager != null and is_instance_valid(manager):
+	if totem_bar_in_inventory and _dock == null and ((manager != null and is_instance_valid(manager)) or (hub_player != null and is_instance_valid(hub_player))):
 		_try_dock()
 	if manager == null or not is_instance_valid(manager) or not _bar.visible:
 		_tooltip.visible = false
@@ -720,11 +757,13 @@ func _tick_manifest() -> void:
 ## The inventory script is not edited: the two controls become children of its box and ignore the mouse.
 func _try_dock() -> void:
 	_dock_tries += 1
-	var player = manager.get("player")
+	var player = manager.get("player") if manager != null else hub_player
 	var inv = player.get("inventory_ui") if player != null and is_instance_valid(player) else null
 	var box: Control = (inv as Node).find_child("TotemsBox", true, false) as Control if inv is Node and is_instance_valid(inv) else null
 	if box == null:
-		if _dock_tries >= 180: # no Totems box in this scene: fall back to the corner bar
+		if _dock_tries >= 180 and manager == null: # the hub: nothing to show without the box
+			set_process(false)
+		elif _dock_tries >= 180: # no Totems box in this scene: fall back to the corner bar
 			totem_bar_in_inventory = false
 			_refresh()
 		return
@@ -737,6 +776,8 @@ func _try_dock() -> void:
 	_boss_rack.reparent(_dock, false)
 	for n in _hud_only:
 		(n as CanvasItem).visible = false
+	_boss_panel.visible = true
+	_boss_panel_title.visible = true
 	layer = totem_inventory_layer
 	box.resized.connect(_layout_dock)
 	tree_exiting.connect(func() -> void:
@@ -756,7 +797,9 @@ func _flash_rack() -> void:
 		_boss_rack.reparent(_root, false)
 		_rack_bg.visible = true
 		_rack_title.visible = true
-		_layout_rack_hud()
+		_boss_panel.visible = false
+		_boss_panel_title.visible = false
+		_layout_rack_hud(false)
 	_boss_rack.modulate.a = 1.0
 	_flash_tween = create_tween()
 	_flash_tween.tween_interval(boss_rack_flash_seconds)
@@ -769,33 +812,38 @@ func _redock_rack() -> void:
 	_boss_rack.reparent(_dock, false)
 	_rack_bg.visible = false
 	_rack_title.visible = false
+	_boss_panel.visible = true
+	_boss_panel_title.visible = true
 	_boss_rack.modulate.a = 1.0
 	_layout_dock()
 
-## The panel's own HUD layout (the same numbers _build_boss_rack uses).
-func _layout_rack_hud() -> void:
-	var nb := _boss_slots.size() / 5
+## The panel's own HUD layout: the corner (no inventory dock) or bottom left above the SHIELD bar (pickup flash).
+func _layout_rack_hud(corner: bool = false) -> void:
 	var pad := 9.0
-	var head := 20.0
+	var head := 24.0
 	var step := boss_slot_size + boss_slot_gap
-	var sz := Vector2(pad * 2.0 + nb * step - boss_slot_gap, pad * 2.0 + head + boss_slot_size + 4.0 + 5.0 * step - boss_slot_gap)
-	_boss_rack.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_boss_rack.offset_left = boss_rack_flash_offset.x
-	_boss_rack.offset_right = boss_rack_flash_offset.x + sz.x
-	_boss_rack.offset_top = -boss_rack_flash_offset.y - sz.y
-	_boss_rack.offset_bottom = -boss_rack_flash_offset.y
-	for b in nb:
-		var x := pad + b * step
-		var em := _boss_rack.get_node_or_null("Emblem%d" % b) as Control
-		if em != null:
-			em.position = Vector2(x, pad + head - 2.0)
-			em.size = Vector2(boss_slot_size, boss_slot_size)
-		for i in 5:
-			var s: RelicSlot = _boss_slots[b * 5 + i]
-			s.position = Vector2(x, pad + head + boss_slot_size + 4.0 + i * step)
-			s.size = Vector2(boss_slot_size, boss_slot_size)
-			s.pivot_offset = s.size * 0.5
-			s.queue_redraw()
+	var cols := maxi(int(floor((boss_box_width - pad * 2.0 + boss_slot_gap) / step)), 1)
+	var shown := 0
+	for s in _boss_slots:
+		if (s as RelicSlot).relic_id != "":
+			shown += 1
+	var rows := maxi(int(ceil(float(shown) / float(cols))), 1)
+	var sz := Vector2(boss_box_width, pad * 2.0 + head - 8.0 + rows * step - boss_slot_gap)
+	if corner:
+		_boss_rack.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		_boss_rack.offset_left = -boss_rack_offset.x - sz.x
+		_boss_rack.offset_right = -boss_rack_offset.x
+		_boss_rack.offset_top = boss_rack_offset.y
+		_boss_rack.offset_bottom = boss_rack_offset.y + sz.y
+	else:
+		_boss_rack.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		_boss_rack.offset_left = boss_rack_flash_offset.x
+		_boss_rack.offset_right = boss_rack_flash_offset.x + sz.x
+		_boss_rack.offset_top = -boss_rack_flash_offset.y - sz.y
+		_boss_rack.offset_bottom = -boss_rack_flash_offset.y
+	_rack_bg.size = sz
+	((_rack_bg as ColorRect).material as ShaderMaterial).set_shader_parameter("size", sz)
+	_place_boss_slots(boss_slot_size, cols, pad, pad + head - 8.0)
 	_boss_count.position = Vector2(sz.x - pad - 100.0, pad - 3.0)
 	_boss_count.size = Vector2(98.0, 16.0)
 
@@ -804,36 +852,23 @@ func _layout_dock() -> void:
 		return
 	var box := (_dock.get_parent() as Control).size
 	var m := totem_box_margin
-	# boss rack on the right: one column per boss (emblem + five places), as tall as the box allows
-	var nb := _boss_slots.size() / 5
-	var step := floorf((box.y - m.y * 2.0 + 3.0) / 6.0)
-	var bs := step - 3.0
-	var rack_w := maxf(nb * step - 3.0, 0.0)
+	# Boss Totems box on the right: empty until the player owns a boss totem
+	var rack_w := boss_box_width
 	var rack_docked := _boss_rack.get_parent() == _dock
 	if rack_docked:
+		var rsz := Vector2(rack_w, box.y - m.y * 2.0)
 		_boss_rack.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		_boss_rack.position = Vector2(box.x - m.x - rack_w, m.y)
-		_boss_rack.size = Vector2(rack_w, 6.0 * step - 3.0)
-	for b in (nb if rack_docked else 0):
-		var em := _boss_rack.get_node_or_null("Emblem%d" % b) as Control
-		if em != null:
-			em.position = Vector2(b * step, 0.0)
-			em.size = Vector2(bs, bs)
-		for i in 5:
-			var s: RelicSlot = _boss_slots[b * 5 + i]
-			s.position = Vector2(b * step, (i + 1) * step)
-			s.size = Vector2(bs, bs)
-			s.pivot_offset = s.size * 0.5
-			s.queue_redraw()
-	if rack_docked:
-		_boss_count.position = Vector2(-104.0, 0.0)
-		_boss_count.size = Vector2(96.0, 16.0)
+		_boss_rack.size = rsz
+		_fit_boss_slots(rsz, 9.0, 34.0)
+		_boss_count.position = Vector2(rack_w - 108.0, 9.0)
+		_boss_count.size = Vector2(98.0, 16.0)
 	# the totem slots on the left, under the box header
 	var n := _slots.size()
 	var cols := clampi(relic_bar_columns, 1, maxi(n, 1))
 	var rows := int(ceil(float(n) / float(cols)))
 	var gap := totem_box_slot_gap
-	var avail := Vector2(box.x - m.x * 2.0 - rack_w - (totem_box_rack_spacing if nb > 0 else 0.0), box.y - totem_box_header_height - m.y)
+	var avail := Vector2(box.x - m.x * 2.0 - rack_w - totem_box_rack_spacing, box.y - totem_box_header_height - m.y)
 	var ss := floorf(minf((avail.x - (cols - 1) * gap) / cols, (avail.y - (rows - 1) * gap) / rows))
 	ss = maxf(ss, 12.0)
 	_bar.position = Vector2(m.x, totem_box_header_height)

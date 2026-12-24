@@ -20,6 +20,7 @@ const PlayerHealth := preload("res://scripts/player_health.gd")
 const BladeWall := preload("res://scripts/blade_wall.gd")
 const BladeSfx := preload("res://scripts/blade_sfx.gd")
 const VisualAttachments := preload("res://scripts/relics_poc/relic_visual_attachments.gd")
+const RelicBarUI := preload("res://scripts/relics_poc/relic_bar_ui.gd")
 
 @export_group("Totems Live")
 ## Master switch for totems in the real game.
@@ -165,6 +166,7 @@ func _enter_scene(scene: Node) -> void:
 		if file == k or file.begins_with(k + "_") or file.ends_with("_" + k):
 			owned.clear()
 			_run_state.clear()
+			_add_empty_totem_boxes(scene)
 			return
 	for k in own_manager_scene_keywords:
 		if file.contains(k):
@@ -201,6 +203,17 @@ func _enter_scene(scene: Node) -> void:
 	mgr.connect("car_cleared", _on_car_cleared)
 	mgr.connect("tree_exiting", _on_manager_leaving.bind(mgr))
 	_bind_blade(scene)
+
+## The hub (and the title scenes) have no totem manager, but the inventory shows the same Totems box with the empty
+## Totem Bar and the empty Boss Totems box as in the cars.
+func _add_empty_totem_boxes(scene: Node) -> void:
+	var player := scene.find_child("Player", true, false)
+	if player == null:
+		return
+	var bar: CanvasLayer = RelicBarUI.new()
+	bar.name = "RelicBarUI"
+	bar.set("hub_player", player)
+	scene.add_child(bar)
 
 func _on_relic_added(id: String, _slot: int) -> void:
 	if not _syncing and not owned.has(id):
