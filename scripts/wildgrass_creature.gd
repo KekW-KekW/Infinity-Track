@@ -9,13 +9,13 @@ extends Node3D
 const SH := "res://assets/wildgrass_car/shaders/"
 const KINDS: Array[String] = ["cindrake", "tidewyrm", "cragback", "rimewing", "gloopcap", "sootfist", "jelliback", "nibbloaf", "chillump", "wispaw"]
 const DATA := {
-	"cindrake": {"name": "CINDRAKE", "element": "Fire", "color": Color(1.0, 0.5, 0.15), "line": Color(0.25, 0.16, 0.3), "height": 1.75, "gloss": 0.1,
+	"cindrake": {"name": "CINDRAKE", "element": "Fire", "color": Color(1.0, 0.5, 0.15), "line": Color(0.25, 0.16, 0.3), "height": 1.8, "gloss": 0.1,
 		"basic": "CLAW RAKE", "signature": "KILN BURST", "charge": "%s stokes the kiln behind its ribs.", "totem": "creature_cindrake"},
 	"tidewyrm": {"name": "TIDEWYRM", "element": "Water", "color": Color(0.35, 0.8, 1.0), "line": Color(0.07, 0.17, 0.27), "height": 1.5, "gloss": 0.2,
 		"basic": "TAIL SLAP", "signature": "RAIN LASH", "charge": "%s turns the tide over its fluke, faster and faster.", "totem": "creature_tidewyrm"},
 	"cragback": {"name": "CRAGBACK", "element": "Earth", "color": Color(0.2, 0.62, 0.24), "line": Color(0.12, 0.1, 0.16), "height": 1.5, "gloss": 0.05,
 		"basic": "CLAW SWIPE", "signature": "BOULDER ROLL", "charge": "%s tucks in behind its plates and starts to rock.", "totem": "creature_cragback"},
-	"rimewing": {"name": "RIMEWING", "element": "Frozen", "color": Color(0.6, 0.92, 1.0), "line": Color(0.1, 0.14, 0.32), "height": 1.7, "gloss": 0.28,
+	"rimewing": {"name": "RIMEWING", "element": "Frozen", "color": Color(0.6, 0.92, 1.0), "line": Color(0.1, 0.14, 0.32), "height": 1.8, "gloss": 0.28,
 		"basic": "WING BUFFET", "signature": "WHITEOUT", "charge": "%s draws the cold in under its wings.", "totem": "creature_rimewing"},
 	"gloopcap": {"name": "GLOOPCAP", "element": "Poison", "color": Color(0.45, 1.0, 0.15), "line": Color(0.3, 0.14, 0.32), "height": 1.5, "gloss": 0.7,
 		"basic": "GOO SLAP", "signature": "SPORE VEIL", "charge": "%s swells. The bulb on its cap begins to smoke.", "totem": "creature_gloopcap"},
@@ -27,7 +27,7 @@ const DATA := {
 		"basic": "HEADBUTT", "signature": "FRUIT FLING", "charge": "%s stops chewing and weighs its snack in one paw.", "totem": "creature_nibbloaf"},
 	"chillump": {"name": "CHILLUMP", "element": "Frozen", "color": Color(0.6, 0.92, 1.0), "line": Color(0.18, 0.27, 0.45), "height": 1.05, "gloss": 0.3,
 		"basic": "SNOWBALL", "signature": "COLD SNAP", "charge": "%s holds its breath. Frost creeps out across the grass.", "totem": "creature_chillump"},
-	"wispaw": {"name": "WISPAW", "element": "Poison", "color": Color(0.45, 1.0, 0.15), "line": Color(0.05, 0.03, 0.1), "height": 1.15, "gloss": 0.1,
+	"wispaw": {"name": "WISPAW", "element": "Poison", "color": Color(0.45, 1.0, 0.15), "line": Color(0.05, 0.03, 0.1), "height": 1.3, "gloss": 0.1,
 		"basic": "NIP", "signature": "WISP CHASE", "charge": "%s howls without a sound. Its wisps gather.", "totem": "creature_wispaw"},
 }
 
@@ -55,7 +55,52 @@ class Geo:
 				ix.append_array(PackedInt32Array([a, d + 1, a + 1, a, d, d + 1]))
 
 	## A round tube through pts. radii and cols have one entry per point; a radius near 0 closes that end to a point.
-	func tube(pts: Array, radii: Array, cols: Array, sides: int = 10) -> void:
+	func tube(pts_in: Array, radii_in: Array, cols_in: Array, sides: int = 10) -> void:
+		# The path is rounded off first: a Catmull-Rom curve through the points (so limbs bend instead of kinking) and a
+		# dome over every end that is still open (so no limb ends in a flat disc).
+		var pts: Array = []
+		var radii: Array = []
+		var cols: Array = []
+		var cnt := pts_in.size()
+		var closed_loop: bool = cnt > 3 and (pts_in[0] as Vector3).distance_to(pts_in[cnt - 1]) < 0.0005
+		var sub := 4 if cnt >= 3 else 1
+		for i in cnt - 1:
+			var p0: Vector3 = pts_in[(i - 1 + cnt - 1) % (cnt - 1)] if closed_loop else pts_in[maxi(i - 1, 0)]
+			var p1: Vector3 = pts_in[i]
+			var p2: Vector3 = pts_in[i + 1]
+			var p3: Vector3 = pts_in[(i + 2) % (cnt - 1)] if closed_loop else pts_in[mini(i + 2, cnt - 1)]
+			var r1 := float(radii_in[mini(i, radii_in.size() - 1)])
+			var r2 := float(radii_in[mini(i + 1, radii_in.size() - 1)])
+			var c1: Color = cols_in[mini(i, cols_in.size() - 1)]
+			var c2: Color = cols_in[mini(i + 1, cols_in.size() - 1)]
+			for k in sub:
+				var u := float(k) / sub
+				pts.append(0.5 * ((2.0 * p1) + (p2 - p0) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u * u + (3.0 * p1 - p0 - 3.0 * p2 + p3) * u * u * u))
+				var su := u * u * (3.0 - 2.0 * u)
+				radii.append(lerpf(r1, r2, su))
+				cols.append(c1.lerp(c2, u))
+		pts.append(pts_in[cnt - 1])
+		radii.append(float(radii_in[mini(cnt - 1, radii_in.size() - 1)]))
+		cols.append(cols_in[mini(cnt - 1, cols_in.size() - 1)])
+		if not closed_loop:
+			for e in 2:
+				var at := 0 if e == 0 else pts.size() - 1
+				var r := float(radii[at])
+				if r < 0.004:
+					continue
+				var dirv: Vector3 = ((pts[0] as Vector3) - (pts[1] as Vector3)).normalized() if e == 0 else ((pts[at] as Vector3) - (pts[at - 1] as Vector3)).normalized()
+				var end_p: Vector3 = pts[at]
+				var end_c: Color = cols[at]
+				for q in [[0.38, 0.925], [0.71, 0.705], [0.92, 0.39], [1.0, 0.0]]:
+					var np: Vector3 = end_p + dirv * r * float(q[0]) * 0.85
+					if e == 0:
+						pts.push_front(np)
+						radii.push_front(r * float(q[1]))
+						cols.push_front(end_c)
+					else:
+						pts.append(np)
+						radii.append(r * float(q[1]))
+						cols.append(end_c)
 		var start := v.size()
 		var x := Vector3.ZERO
 		for i in pts.size():
@@ -337,424 +382,489 @@ func _ring(g: Geo, center: Vector3, ax1: Vector3, ax2: Vector3, r: float, col: C
 		radii.append(r)
 	g.tube(pts, radii, [col], 6)
 
-## A lick of flame: a bent chain of soft blobs that narrow to a tip (vertex alpha below 1, so it glows). `dir` is the
+## A lick of flame: one tapering tongue that leans over at the tip (vertex alpha below 1, so it glows). `dir` is the
 ## way it burns, `curl` bends it sideways.
 func _flame(g: Geo, base: Vector3, dir: Vector3, length: float, width: float, col: Color, curl: float = 0.0) -> void:
 	var d := dir.normalized()
 	var side := d.cross(Vector3(0, 0, 1) if absf(d.z) < 0.9 else Vector3.RIGHT).normalized()
-	for i in 6:
-		var u := float(i) / 5.0
-		var p := base + d * length * u + side * curl * length * u * u
-		var w := width * (1.0 - 0.82 * u * u)
-		g.blob(p, Vector3(w, w * 1.1 + length * 0.05, w), col, Basis.IDENTITY, 10, 7)
+	var hot := Color(lerpf(col.r, 1.0, 0.55), lerpf(col.g, 1.0, 0.55), lerpf(col.b, 1.0, 0.55), col.a)
+	g.tube([base - d * width * 0.3, base + d * length * 0.22 - side * curl * length * 0.12, base + d * length * 0.55 + side * curl * length * 0.1,
+		base + d * length * 0.82 + side * curl * length * 0.34, base + d * length + side * curl * length * 0.62],
+		[width * 0.62, width, width * 0.72, width * 0.36, 0.0], [hot, col, col, col, col], 10)
 
-# Fire: a lean ash-grey drake with a furnace grate for a belly, ember spines down its back and a poker-spade tail.
+## A bat wing in the plane of `xf` (x runs outward on the `sx` side, y up): an arm to the wrist, three fingers, and a
+## membrane whose trailing edge scallops between the finger tips.
+func _bat_wing(g: Geo, xf: Transform3D, sx: float, size: float, inner: Color, edge: Color, bone_col: Color, claw: Color) -> void:
+	var elbow := Vector2(0.3, 0.42) * size
+	var wrist := Vector2(0.52, 0.86) * size
+	var tips: Array = [Vector2(1.0, 0.62) * size, Vector2(0.98, 0.1) * size, Vector2(0.66, -0.24) * size]
+	var hem := Vector2(0.22, -0.2) * size
+	var o: Array = [Vector2(0, 0), elbow, wrist, Vector2(0.8, 0.82) * size]
+	var chain: Array = tips.duplicate()
+	chain.append(hem)
+	o.append(tips[0])
+	for i in chain.size() - 1:
+		var a: Vector2 = chain[i]
+		var b: Vector2 = chain[i + 1]
+		var mid := a.lerp(b, 0.5).lerp(wrist, 0.3)
+		o.append(a.lerp(mid, 0.6))
+		o.append(mid)
+		o.append(b.lerp(mid, 0.6))
+		o.append(b)
+	g.fin(_outline(o, sx), xf, 0.012 * size, inner, edge)
+	g.tube([xf * Vector3(0, 0, 0), xf * Vector3(sx * elbow.x, elbow.y, 0), xf * Vector3(sx * wrist.x, wrist.y, 0)], [0.06 * size, 0.045 * size, 0.032 * size], [bone_col], 8)
+	g.tube([xf * Vector3(sx * wrist.x, wrist.y, 0), xf * Vector3(sx * (wrist.x - 0.02 * size), wrist.y + 0.13 * size, 0)], [0.024 * size, 0.0], [claw], 6)
+	for tp in tips:
+		var t2: Vector2 = tp
+		g.tube([xf * Vector3(sx * wrist.x, wrist.y, 0), xf * Vector3(sx * lerpf(wrist.x, t2.x, 0.55), lerpf(wrist.y, t2.y, 0.5) + 0.04 * size, 0), xf * Vector3(sx * t2.x, t2.y, 0)], [0.026 * size, 0.018 * size, 0.004], [bone_col], 6)
+
+## A thin line drawn on the front (+Z) skin of an ellipsoid at `c` with radii `rad`: `pts2` are x/y offsets from its
+## centre. Used for mouths, seams and creases so they sit in the skin instead of floating before it.
+func _line_on_blob(g: Geo, c: Vector3, rad: Vector3, pts2: Array, width: float, col: Color, lift: float = 0.0) -> void:
+	var pts: Array = []
+	var rr: Array = []
+	for i in pts2.size():
+		var p: Vector2 = pts2[i]
+		var k := sqrt(maxf(1.0 - (p.x / rad.x) * (p.x / rad.x) - (p.y / rad.y) * (p.y / rad.y), 0.02))
+		pts.append(c + Vector3(p.x, p.y, rad.z * k + lift))
+		rr.append(width * (0.55 if i == 0 or i == pts2.size() - 1 else 1.0))
+	g.tube(pts, rr, [col], 6)
+
+## A point on the front (+Z) skin of an ellipsoid (see _line_on_blob).
+func _on_blob(c: Vector3, rad: Vector3, x: float, y: float, lift: float = 0.0) -> Vector3:
+	var k := sqrt(maxf(1.0 - (x / rad.x) * (x / rad.x) - (y / rad.y) * (y / rad.y), 0.02))
+	return c + Vector3(x, y, rad.z * k + lift)
+
+# Fire: a tall pale-lilac dragon in a wide stance: pear-shaped body with a narrow waist and an apricot belly egg, bracers
+# on the forearms, a wedge head with two swept horns, big bat wings (teal membrane burning to ember at the scallops)
+# and a long tail that carries a flame.
 func _build_cindrake() -> void:
-	# Fire: a tall, lean, pale-lilac dragon standing in a wide stance: smooth narrow-waisted torso, a big apricot belly egg,
-	# bracers on the forearms, long upright horns, huge bat wings with a teal-to-ember membrane and a tail ending in a flame.
-	var skin := Color(0.82, 0.76, 0.9)
-	var skin_d := Color(0.62, 0.55, 0.76)
-	var apricot := Color(1.0, 0.68, 0.32)
-	var teal := Color(0.3, 0.6, 0.62)
-	var plum := Color(0.52, 0.4, 0.66)
+	var skin := Color(0.84, 0.78, 0.92)
+	var skin_d := Color(0.64, 0.57, 0.78)
+	var apricot := Color(1.0, 0.66, 0.3)
+	var plum := Color(0.5, 0.38, 0.64)
 	var bone := Color(0.99, 0.95, 0.84)
 	var flame_o := Color(1.0, 0.5, 0.16, 0.25)
 	var flame_t := Color(0.35, 0.95, 0.85, 0.25)
-	var tp := [Vector3(0, 0.46, -0.08), Vector3(0, 0.52, -0.06), Vector3(0, 0.66, -0.03), Vector3(0, 0.82, -0.01), Vector3(0, 0.98, 0.0), Vector3(0, 1.1, 0.02), Vector3(0, 1.2, 0.05), Vector3(0, 1.27, 0.07)]
-	var tw := [0.0, 0.22, 0.18, 0.16, 0.23, 0.26, 0.13, 0.075]
-	var td := [0.0, 0.18, 0.16, 0.14, 0.17, 0.18, 0.1, 0.07]
+	var tp := [Vector3(0, 0.4, -0.06), Vector3(0, 0.46, -0.05), Vector3(0, 0.58, -0.03), Vector3(0, 0.72, -0.01), Vector3(0, 0.86, 0.0), Vector3(0, 0.98, 0.01), Vector3(0, 1.1, 0.03), Vector3(0, 1.2, 0.05), Vector3(0, 1.26, 0.06)]
+	var tw := [0.0, 0.2, 0.27, 0.25, 0.18, 0.19, 0.24, 0.17, 0.09]
+	var td := [0.0, 0.17, 0.22, 0.21, 0.16, 0.16, 0.18, 0.13, 0.08]
 	var g := Geo.new()
-	g.loft(tp, tw, td, skin, skin.lightened(0.08), 0.5, 28)
-	g.blob(Vector3(0, 0.62, 0.1), Vector3(0.155, 0.25, 0.1), apricot, Basis.IDENTITY, 24, 14) # belly egg
-	g.blob(Vector3(-0.05, 0.7, 0.19), Vector3(0.05, 0.1, 0.03), Color(1.0, 0.9, 0.7, 0.4), Basis(Vector3.BACK, 0.3), 10, 8)
-	g.tube([Vector3(-0.07, 1.06, 0.13), Vector3(0.0, 1.04, 0.17), Vector3(0.07, 1.06, 0.13)], [0.008, 0.01, 0.008], [skin_d], 5) # chest line
-	g.tube([Vector3(0.0, 0.98, 0.15), Vector3(0.0, 0.9, 0.14)], [0.008, 0.006], [skin_d], 5)
-	# legs: heavy thighs, a backward knee, a long shin and a three-clawed foot
+	g.loft(tp, tw, td, skin, skin.lightened(0.06), 0.5, 30)
+	# belly egg, set into the front of the hips
+	g.blob(Vector3(0, 0.62, 0.1), Vector3(0.17, 0.23, 0.13), apricot, Basis.IDENTITY, 24, 16)
+	g.blob(Vector3(-0.05, 0.7, 0.2), Vector3(0.04, 0.08, 0.02), Color(1.0, 0.92, 0.75, 0.5), Basis(Vector3.BACK, 0.3), 10, 8)
+	# chest: two soft pectoral plates and a collar-bone line
 	for sx in [-1.0, 1.0]:
-		g.blob(Vector3(sx * 0.24, 0.45, 0.0), Vector3(0.15, 0.25, 0.18), skin, Basis(Vector3.BACK, sx * 0.1), 20, 14)
-		g.blob(Vector3(sx * 0.3, 0.26, -0.06), Vector3(0.07, 0.07, 0.07), skin_d, Basis.IDENTITY, 10, 8)
-		g.tube([Vector3(sx * 0.28, 0.3, -0.05), Vector3(sx * 0.3, 0.17, 0.02), Vector3(sx * 0.3, 0.06, 0.1)], [0.085, 0.065, 0.055], [skin, skin, skin_d], 12)
-		g.blob(Vector3(sx * 0.3, 0.035, 0.17), Vector3(0.07, 0.04, 0.13), skin_d, Basis.IDENTITY, 12, 8)
-		_claws(g, Vector3(sx * 0.3, 0.03, 0.27), Vector3(0, -0.05, 1), 3, 0.05, 0.022, 0.1, bone)
+		g.blob(Vector3(sx * 0.24, 1.14, 0.02), Vector3(0.09, 0.08, 0.09), skin, Basis.IDENTITY, 14, 10) # shoulder
+	# legs: big thighs, a knee knuckle, a slim shin and a long three-clawed foot
+	for sx in [-1.0, 1.0]:
+		g.blob(Vector3(sx * 0.25, 0.47, 0.01), Vector3(0.16, 0.24, 0.19), skin, Basis(Vector3.BACK, sx * 0.18), 22, 16)
+		g.tube([Vector3(sx * 0.28, 0.36, 0.03), Vector3(sx * 0.33, 0.24, -0.04), Vector3(sx * 0.34, 0.12, 0.02), Vector3(sx * 0.34, 0.055, 0.08)], [0.11, 0.075, 0.06, 0.055], [skin, skin, skin, skin_d], 12)
+		g.blob(Vector3(sx * 0.335, 0.25, -0.06), Vector3(0.05, 0.05, 0.05), skin_d, Basis.IDENTITY, 10, 8)
+		g.blob(Vector3(sx * 0.34, 0.04, 0.15), Vector3(0.075, 0.04, 0.13), skin, Basis.IDENTITY, 14, 8)
+		_claws(g, Vector3(sx * 0.34, 0.035, 0.25), Vector3(0, -0.04, 1), 3, 0.05, 0.022, 0.1, bone)
 	_part("Body", g, Vector3.ZERO)
-	# arms with bracers: forearms held out and down, claws curled
+	# arms: upper arm down and out, forearm forward in a plum bracer with a fin, three hooked claws
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
-		ar.tube([Vector3(0, 0, 0), Vector3(sx * 0.15, -0.1, 0.07), Vector3(sx * 0.27, -0.3, 0.2)], [0.065, 0.05, 0.045], [skin, skin, skin], 10)
-		ar.tube([Vector3(sx * 0.19, -0.17, 0.11), Vector3(sx * 0.27, -0.31, 0.2)], [0.068, 0.062], [plum], 10) # bracer
-		ar.tube([Vector3(sx * 0.2, -0.17, 0.09), Vector3(sx * 0.17, -0.07, 0.05), Vector3(sx * 0.12, 0.05, 0.0)], [0.03, 0.022, 0.0], [plum], 7) # bracer spike
-		ar.blob(Vector3(sx * 0.29, -0.34, 0.23), Vector3(0.055, 0.05, 0.06), skin, Basis.IDENTITY, 12, 8)
-		_claws(ar, Vector3(sx * 0.29, -0.37, 0.27), Vector3(sx * 0.1, -0.5, 1), 3, 0.04, 0.014, 0.085, bone)
-		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.22, 1.1, 0.03))
-		_wobble(arm, Vector3(0.06, 0.0, 0.04), 1.4, sx)
-	# wings: a plum arm and three finger bones, the membrane teal at the root and burning to apricot at its scalloped edge
-	var web := [Vector2(0.0, 0.0), Vector2(0.2, 0.3), Vector2(0.42, 0.62), Vector2(0.58, 0.88), Vector2(0.76, 0.7), Vector2(0.78, 0.5), Vector2(0.7, 0.28), Vector2(0.55, 0.12), Vector2(0.48, -0.04), Vector2(0.28, -0.02), Vector2(0.12, -0.1)]
+		var elbow := Vector3(sx * 0.14, -0.2, -0.02)
+		var wrist := Vector3(sx * 0.2, -0.36, 0.17)
+		ar.tube([Vector3(0, 0, 0), elbow, wrist], [0.07, 0.055, 0.05], [skin], 12)
+		ar.tube([elbow.lerp(wrist, 0.3), wrist], [0.068, 0.062], [plum], 12)
+		ar.fin(PackedVector2Array([Vector2(0, 0), Vector2(0.2, 0.0), Vector2(0.05, 0.13), Vector2(-0.03, 0.06)]), _sheet(wrist, (elbow - wrist), Vector3(sx, 0.4, -0.3)), 0.014, plum, skin_d)
+		ar.blob(wrist + Vector3(sx * 0.01, -0.03, 0.05), Vector3(0.06, 0.05, 0.065), skin, Basis.IDENTITY, 12, 8)
+		_claws(ar, wrist + Vector3(sx * 0.01, -0.05, 0.1), Vector3(0, -0.7, 1), 3, 0.038, 0.016, 0.09, bone)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.27, 1.13, 0.02))
+		_wobble(arm, Vector3(0.06, 0.0, 0.03), 1.4, sx)
 	for sx in [-1.0, 1.0]:
 		var w := Geo.new()
-		var xf := Transform3D(Basis(Vector3.UP, sx * 0.28), Vector3(0, 0, 0))
-		w.fin(_outline(web, sx), xf, 0.012, Color(0.2, 0.5, 0.56), Color(0.95, 0.5, 0.35))
-		w.tube([xf * Vector3(0, 0, 0), xf * Vector3(sx * 0.2, 0.3, 0.0), xf * Vector3(sx * 0.42, 0.62, 0.0), xf * Vector3(sx * 0.58, 0.88, 0.0)], [0.045, 0.037, 0.03, 0.014], [skin, skin, plum], 8)
-		for tip in [Vector2(0.78, 0.5), Vector2(0.55, 0.12), Vector2(0.28, -0.02)]:
-			w.tube([xf * Vector3(sx * 0.4, 0.58, 0.0), xf * Vector3(sx * tip.x, tip.y, 0.0)], [0.018, 0.006], [plum], 6)
-		w.tube([xf * Vector3(sx * 0.57, 0.86, 0.0), xf * Vector3(sx * 0.6, 0.97, 0.0)], [0.016, 0.0], [bone], 6)
-		var wing := _part("WingL" if sx < 0.0 else "WingR", w, Vector3(sx * 0.14, 1.02, -0.1))
-		wing.rotation.z = -sx * 0.12
-		wing.scale = Vector3.ONE * 1.35
-		_wobble(wing, Vector3(0.0, 0.1, 0.1), 1.2, 0.0 if sx > 0.0 else PI)
-	# tail: long, sweeping out to the side, a living flame at its tip
+		var xf := _sheet(Vector3.ZERO, Vector3(sx, 0, -0.35), Vector3(0, 1, -0.1))
+		_bat_wing(w, Transform3D(Basis(xf.basis.x * sx, xf.basis.y, xf.basis.x.cross(xf.basis.y) * sx), Vector3.ZERO), sx, 0.95, Color(0.05, 0.3, 0.38), Color(0.85, 0.36, 0.26), skin, bone)
+		var wing := _part("WingL" if sx < 0.0 else "WingR", w, Vector3(sx * 0.14, 1.08, -0.12))
+		_wobble(wing, Vector3(0.0, 0.1, 0.07), 1.2, 0.0 if sx > 0.0 else PI)
+	# tail: thick at the root, sweeping low to the right and up to a flame
 	var tl := Geo.new()
-	var tpts := [Vector3(0, 0, 0), Vector3(0.0, -0.08, -0.2), Vector3(0.08, -0.16, -0.4), Vector3(0.28, -0.22, -0.5), Vector3(0.5, -0.2, -0.46), Vector3(0.66, -0.12, -0.36), Vector3(0.74, -0.04, -0.24)]
-	tl.tube(tpts, [0.14, 0.115, 0.09, 0.07, 0.055, 0.042, 0.03], [skin, skin, skin, skin, skin, skin_d, plum], 12)
+	var tpts := [Vector3(0, 0, 0), Vector3(0.0, -0.1, -0.2), Vector3(0.1, -0.2, -0.38), Vector3(0.32, -0.26, -0.46), Vector3(0.55, -0.22, -0.42), Vector3(0.72, -0.1, -0.34), Vector3(0.8, 0.04, -0.26)]
+	tl.tube(tpts, [0.17, 0.14, 0.11, 0.085, 0.065, 0.048, 0.035], [skin, skin, skin, skin, skin, skin_d, skin_d], 14)
 	var f0: Vector3 = tpts[6]
-	_flame(tl, f0 + Vector3(0.0, 0.03, 0.0), Vector3(0.1, 1.0, 0.0), 0.38, 0.1, flame_o, 0.3)
-	_flame(tl, f0 + Vector3(0.0, 0.03, 0.02), Vector3(-0.2, 1.0, 0.0), 0.3, 0.075, flame_t, -0.3)
-	_flame(tl, f0 + Vector3(0.0, 0.0, 0.0), Vector3(0.3, 1.0, 0.0), 0.26, 0.06, flame_o, 0.4)
-	var tail := _part("Tail", tl, Vector3(0, 0.5, -0.1))
-	_wobble(tail, Vector3(0.0, 0.2, 0.04), 1.2)
-	# head: a long, smooth, tilted wedge with a hooked brow, two tall horns and a lolling tongue
+	_flame(tl, f0, Vector3(0.05, 1.0, 0.0), 0.36, 0.1, flame_o, 0.35)
+	_flame(tl, f0 + Vector3(0.0, 0.0, 0.03), Vector3(-0.35, 1.0, 0.1), 0.26, 0.07, flame_t, -0.4)
+	_flame(tl, f0 + Vector3(0.02, 0.0, -0.03), Vector3(0.45, 1.0, -0.1), 0.24, 0.06, flame_o, 0.5)
+	var tail := _part("Tail", tl, Vector3(0, 0.52, -0.12))
+	_wobble(tail, Vector3(0.0, 0.16, 0.04), 1.2)
+	# neck and head
+	var nk := Geo.new()
+	nk.tube([Vector3(0, 1.22, 0.05), Vector3(0, 1.32, 0.07), Vector3(0, 1.4, 0.1)], [0.085, 0.07, 0.07], [skin], 12)
+	_part("Neck", nk, Vector3.ZERO)
 	var h := Geo.new()
-	h.blob(Vector3(0, 0.03, 0.0), Vector3(0.13, 0.125, 0.15), skin, Basis.IDENTITY, 20, 14)
-	h.tube([Vector3(0, 0.03, 0.08), Vector3(0, 0.0, 0.2), Vector3(0, -0.02, 0.29), Vector3(0, -0.03, 0.335)], [0.1, 0.075, 0.052, 0.028], [skin, skin, skin, skin_d], 12)
-	h.blob(Vector3(0, -0.065, 0.19), Vector3(0.06, 0.03, 0.12), apricot.lightened(0.4), Basis.IDENTITY, 10, 6)
+	var hc := Vector3(0, 0.03, 0.0)
+	var hr := Vector3(0.15, 0.135, 0.16)
+	h.blob(hc, hr, skin, Basis.IDENTITY, 24, 16)
+	h.tube([Vector3(0, 0.02, 0.07), Vector3(0, -0.01, 0.19), Vector3(0, -0.025, 0.27)], [0.115, 0.085, 0.06], [skin, skin, skin], 14) # muzzle
+	h.blob(Vector3(0, -0.07, 0.17), Vector3(0.07, 0.03, 0.11), skin_d.lightened(0.15), Basis.IDENTITY, 12, 8) # jaw
 	for sx in [-1.0, 1.0]:
-		h.tube([Vector3(sx * 0.07, 0.1, -0.02), Vector3(sx * 0.1, 0.25, -0.07), Vector3(sx * 0.07, 0.4, -0.1), Vector3(sx * 0.05, 0.5, -0.1)], [0.05, 0.042, 0.03, 0.0], [skin, skin, skin_d, plum], 9) # horns
-		h.blob(Vector3(sx * 0.052, 0.085, 0.14), Vector3(0.03, 0.02, 0.05), skin_d, Basis.IDENTITY, 8, 6) # brow
-		h.blob(Vector3(sx * 0.02, 0.0, 0.33), Vector3(0.008, 0.007, 0.01), skin_d.darkened(0.4), Basis.IDENTITY, 6, 5)
-	_tongue(h, [Vector3(0.0, -0.045, 0.24), Vector3(0.012, -0.055, 0.31), Vector3(0.025, -0.09, 0.345), Vector3(0.03, -0.15, 0.35), Vector3(0.03, -0.18, 0.345)], 0.03)
-	var head := _part("Head", h, Vector3(0, 1.3, 0.1))
-	head.rotation.x = 0.1
+		h.tube([Vector3(sx * 0.075, 0.11, -0.03), Vector3(sx * 0.11, 0.23, -0.08), Vector3(sx * 0.12, 0.34, -0.14)], [0.055, 0.042, 0.0], [skin, skin, skin_d], 10) # horns
+		h.tube([Vector3(sx * 0.03, 0.085, 0.13), Vector3(sx * 0.09, 0.105, 0.1), Vector3(sx * 0.14, 0.075, 0.04)], [0.012, 0.024, 0.01], [skin_d], 6) # brow ridge
+		h.blob(Vector3(sx * 0.022, -0.005, 0.318), Vector3(0.008, 0.006, 0.006), skin_d.darkened(0.4), Basis.IDENTITY, 6, 5)
+	h.tube([Vector3(0, 0.0, -0.12), Vector3(0, -0.1, -0.2), Vector3(0, -0.24, -0.16)], [0.04, 0.034, 0.03], [skin_d], 8) # the cord from skull to spine
+	_tongue(h, [Vector3(0.0, -0.05, 0.2), Vector3(0.01, -0.058, 0.27), Vector3(0.022, -0.09, 0.305), Vector3(0.026, -0.15, 0.31), Vector3(0.026, -0.18, 0.305)], 0.03)
+	var head := _part("Head", h, Vector3(0, 1.46, 0.12))
+	head.scale = Vector3.ONE * 1.25
+	head.rotation.x = 0.12
 	_wobble(head, Vector3(0.05, 0.1, 0.03), 1.0)
 	var e := Geo.new()
-	_derp_eye(e, Vector3(-0.07, 0.05, 0.095), Vector3(0.05, 0.05, 0.035), Vector2(-0.7, 0.5), 0.34, Color(0.45, 0.7, 1.0))
-	_derp_eye(e, Vector3(0.068, 0.045, 0.1), Vector3(0.042, 0.045, 0.032), Vector2(0.5, -0.7), 0.34, Color(0.45, 0.7, 1.0))
+	_derp_eye(e, _on_blob(hc, hr, -0.075, 0.02, -0.02), Vector3(0.05, 0.05, 0.03), Vector2(-0.7, 0.5), 0.34, Color(0.45, 0.7, 1.0))
+	_derp_eye(e, _on_blob(hc, hr, 0.072, 0.015, -0.02), Vector3(0.043, 0.045, 0.028), Vector2(0.5, -0.7), 0.34, Color(0.45, 0.7, 1.0))
 	_eyes_part(e, Vector3(0, 0.05, 0), head)
 
-# Water: a round river wyrm that sits back on its coiled tail: a sail down its spine, feathery coral gills, paddle
-# flippers and a broad two-lobed fluke.
+# Water: a chubby teal river drake sitting in a splash: ridged cream belly, a frilled white collar, fan ears in cream
+# and navy, a tall crest between two curling feelers, small bat wings and a thick tail with a two-lobed fluke.
 func _build_tidewyrm() -> void:
-	# Water: a chubby teal river drake sitting in a splash of water: striped cream belly, a frilled white collar, wide
-	# cream-and-blue fin ears, a crest and two curling whiskers, small webbed wings and a two-lobed fluke on a thick tail.
-	var teal := Color(0.34, 0.68, 0.76)
+	var teal := Color(0.36, 0.7, 0.78)
 	var teal_d := Color(0.2, 0.47, 0.6)
-	var cream := Color(0.98, 0.88, 0.6)
-	var cream_d := Color(0.86, 0.74, 0.46)
+	var cream := Color(0.99, 0.9, 0.64)
+	var cream_d := Color(0.83, 0.71, 0.45)
 	var white := Color(0.97, 0.98, 1.0)
 	var navy := Color(0.14, 0.3, 0.48)
 	var bone := Color(0.96, 0.95, 0.9)
 	var drop := Color(0.75, 0.93, 1.0, 0.3)
-	var bp := [Vector3(0, 0.1, -0.05), Vector3(0, 0.17, -0.04), Vector3(0, 0.34, -0.02), Vector3(0, 0.52, 0.0), Vector3(0, 0.67, 0.03), Vector3(0, 0.77, 0.06), Vector3(0, 0.83, 0.08)]
-	var bw := [0.0, 0.34, 0.47, 0.45, 0.36, 0.25, 0.17]
-	var bd := [0.0, 0.3, 0.4, 0.38, 0.3, 0.21, 0.15]
+	var bp := [Vector3(0, 0.08, -0.05), Vector3(0, 0.14, -0.04), Vector3(0, 0.26, -0.03), Vector3(0, 0.4, -0.01), Vector3(0, 0.54, 0.01), Vector3(0, 0.67, 0.04), Vector3(0, 0.77, 0.07), Vector3(0, 0.84, 0.09)]
+	var bw := [0.0, 0.33, 0.45, 0.48, 0.44, 0.35, 0.25, 0.17]
+	var bd := [0.0, 0.29, 0.38, 0.41, 0.37, 0.29, 0.21, 0.15]
 	var g := Geo.new()
-	g.loft(bp, bw, bd, teal, cream, 0.62, 30)
-	for k in 7: # belly ridges: pale bands pressed across the cream
-		var y := 0.22 + 0.075 * k
-		var w := 0.34 - 0.02 * absf(float(k) - 2.0) * 0.8
-		g.tube([_on_loft(bp, bw, bd, y, -w, 1.0, 0.0), _on_loft(bp, bw, bd, y, -w * 0.5, 1.0, 0.004), _on_loft(bp, bw, bd, y, 0.0, 1.0, 0.006), _on_loft(bp, bw, bd, y, w * 0.5, 1.0, 0.004), _on_loft(bp, bw, bd, y, w, 1.0, 0.0)], [0.0, 0.012, 0.013, 0.012, 0.0], [cream_d], 5)
-	# frilled collar: a ring of overlapping white scallops
-	for k in 16:
-		var a := TAU * float(k) / 16.0
-		var rr := 0.25 + 0.02 * sin(a * 2.0)
-		g.blob(Vector3(sin(a) * rr, 0.82 + 0.02 * cos(a), 0.09 + cos(a) * rr * 0.82), Vector3(0.1, 0.075, 0.07), white, Basis(Vector3.UP, a), 12, 8)
-	# legs: thick haunches, the feet splayed forward with pads and three white claws
+	g.loft(bp, bw, bd, teal, teal, 0.6, 32)
+	# belly: a cream shield laid on the front, crossed by soft ridges
+	var bc := Vector3(0, 0.42, 0.13)
+	var br := Vector3(0.31, 0.36, 0.3)
+	g.blob(bc, br, cream, Basis.IDENTITY, 28, 18)
+	for k in 6:
+		var y := -0.24 + 0.095 * k
+		var hwid := 0.27 * sqrt(maxf(1.0 - (y / 0.36) * (y / 0.36), 0.05))
+		_line_on_blob(g, bc, br, [Vector2(-hwid, y + 0.01), Vector2(-hwid * 0.5, y - 0.004), Vector2(0, y - 0.008), Vector2(hwid * 0.5, y - 0.004), Vector2(hwid, y + 0.01)], 0.007, cream_d, -0.002)
+	# collar: two rows of overlapping white petals round the neck
+	for row in 2:
+		for k in 14:
+			var a := TAU * (float(k) + 0.5 * row) / 14.0
+			var rr := 0.23 + 0.06 * row
+			var p := Vector3(sin(a) * rr, 0.83 - 0.05 * row, 0.09 + cos(a) * rr * 0.85)
+			g.blob(p, Vector3(0.085, 0.035, 0.1), white, Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, 0.5), 10, 6)
+	# legs: haunches at the sides, shins out to the front, soles up with a pad and three claws
 	for sx in [-1.0, 1.0]:
-		g.blob(Vector3(sx * 0.42, 0.24, 0.12), Vector3(0.21, 0.2, 0.27), teal, Basis.IDENTITY, 18, 12)
-		g.blob(Vector3(sx * 0.42, 0.14, 0.42), Vector3(0.17, 0.13, 0.19), teal, Basis(Vector3.RIGHT, 0.25), 16, 10)
-		g.blob(Vector3(sx * 0.42, 0.12, 0.58), Vector3(0.12, 0.08, 0.04), cream_d, Basis.IDENTITY, 12, 8)
+		g.blob(Vector3(sx * 0.4, 0.22, 0.08), Vector3(0.2, 0.2, 0.26), teal, Basis.IDENTITY, 20, 14)
+		g.tube([Vector3(sx * 0.42, 0.18, 0.2), Vector3(sx * 0.46, 0.13, 0.4), Vector3(sx * 0.47, 0.15, 0.54)], [0.15, 0.13, 0.13], [teal], 14)
+		g.blob(Vector3(sx * 0.47, 0.16, 0.62), Vector3(0.12, 0.14, 0.06), teal, Basis.IDENTITY, 14, 10)
+		g.blob(Vector3(sx * 0.47, 0.14, 0.665), Vector3(0.075, 0.085, 0.02), cream_d, Basis.IDENTITY, 12, 8)
 		for k in 3:
-			var o := (float(k) - 1.0) * 0.075
-			g.tube([Vector3(sx * 0.42 + o, 0.2, 0.58), Vector3(sx * 0.42 + o * 1.3, 0.27, 0.65)], [0.026, 0.0], [bone], 7)
+			var o := (float(k) - 1.0) * 0.07
+			g.tube([Vector3(sx * 0.47 + o, 0.26 - 0.015 * absf(o) * 10.0, 0.63), Vector3(sx * 0.47 + o * 1.2, 0.33 - 0.015 * absf(o) * 10.0, 0.67)], [0.026, 0.0], [bone], 7)
 	_part("Body", g, Vector3.ZERO)
-	# small arms resting on the belly
+	# arms resting on the belly
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
-		ar.tube([Vector3(0, 0, 0), Vector3(sx * 0.1, -0.12, 0.1), Vector3(sx * 0.0, -0.2, 0.2)], [0.085, 0.075, 0.065], [teal], 10)
-		ar.blob(Vector3(sx * -0.01, -0.21, 0.225), Vector3(0.07, 0.06, 0.06), teal, Basis.IDENTITY, 12, 8)
+		ar.tube([Vector3(0, 0, 0), Vector3(sx * 0.08, -0.12, 0.12), Vector3(-sx * 0.04, -0.2, 0.25)], [0.095, 0.085, 0.07], [teal], 12)
+		ar.blob(Vector3(-sx * 0.05, -0.21, 0.27), Vector3(0.07, 0.06, 0.06), teal, Basis.IDENTITY, 12, 8)
 		for k in 3:
 			var o := (float(k) - 1.0) * 0.035
-			ar.tube([Vector3(sx * -0.01 + o, -0.22, 0.265), Vector3(sx * -0.01 + o, -0.25, 0.3)], [0.016, 0.0], [bone], 6)
-		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.33, 0.66, 0.07))
+			ar.tube([Vector3(-sx * 0.05 + o, -0.24, 0.31), Vector3(-sx * 0.05 + o, -0.29, 0.335)], [0.016, 0.0], [bone], 6)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.36, 0.68, 0.06))
 		_wobble(arm, Vector3(0.05, 0.0, 0.03), 1.4, sx)
-	# wings: small, webbed, teal with a pale scalloped edge
-	var web := [Vector2(0.0, 0.0), Vector2(0.1, 0.3), Vector2(0.3, 0.45), Vector2(0.4, 0.28), Vector2(0.34, 0.14), Vector2(0.28, 0.02), Vector2(0.18, -0.12), Vector2(0.08, -0.1)]
 	for sx in [-1.0, 1.0]:
 		var w := Geo.new()
-		var xf := Transform3D(Basis(Vector3.UP, sx * 0.55), Vector3.ZERO)
-		w.fin(_outline(web, sx), xf, 0.012, teal, cream)
-		w.blob(xf * Vector3(sx * 0.2, 0.1, -0.03), Vector3(0.17, 0.12, 0.012), white, Basis(Vector3.UP, sx * 0.55), 14, 8)
-		w.tube([xf * Vector3(0, 0, 0), xf * Vector3(sx * 0.1, 0.3, 0.0), xf * Vector3(sx * 0.3, 0.45, 0.0)], [0.035, 0.028, 0.012], [teal_d], 7)
-		var wing := _part("WingL" if sx < 0.0 else "WingR", w, Vector3(sx * 0.2, 0.62, -0.2))
-		wing.rotation.z = -sx * 0.25
-		wing.scale = Vector3.ONE * 1.7
+		var xf := _sheet(Vector3.ZERO, Vector3(sx, 0, -0.3), Vector3(0, 1, -0.1))
+		_bat_wing(w, Transform3D(Basis(xf.basis.x * sx, xf.basis.y, xf.basis.x.cross(xf.basis.y) * sx), Vector3.ZERO), sx, 0.6, teal, teal_d, teal_d, bone)
+		var wing := _part("WingL" if sx < 0.0 else "WingR", w, Vector3(sx * 0.24, 0.66, -0.2))
 		_wobble(wing, Vector3(0.0, 0.14, 0.1), 1.6, 0.0 if sx > 0.0 else PI)
-	# tail: thick, swung round to the side, a ruffle of white scallops along the back, a two-lobed fluke
+	# tail: thick, curling round to the right, a white ruffle along its top, a two-lobed fluke held high
 	var tl := Geo.new()
-	var tpts := [Vector3(0, 0, 0), Vector3(0.14, 0.0, -0.2), Vector3(0.34, 0.04, -0.3), Vector3(0.58, 0.12, -0.28), Vector3(0.74, 0.24, -0.2), Vector3(0.82, 0.38, -0.14)]
-	tl.tube(tpts, [0.2, 0.17, 0.14, 0.11, 0.085, 0.07], [teal, teal, teal, teal, teal_d, teal_d], 14)
-	for k in 5:
-		var b: Vector3 = tpts[k]
-		tl.blob(b + Vector3(0, 0.13 - 0.01 * k, 0.0), Vector3(0.07, 0.055, 0.06), white, Basis.IDENTITY, 10, 8)
-	var fl := Vector3(0.82, 0.38, -0.14)
-	tl.fin(PackedVector2Array([Vector2(0, 0), Vector2(0.14, 0.1), Vector2(0.28, 0.3), Vector2(0.2, 0.22), Vector2(0.08, 0.28), Vector2(0.0, 0.34), Vector2(-0.08, 0.28), Vector2(-0.2, 0.22), Vector2(-0.28, 0.3), Vector2(-0.14, 0.1)]), _sheet(fl, Vector3(1, 0, 0.1), Vector3(0.2, 1, 0)), 0.02, teal_d, cream)
-	var tail := _part("Tail", tl, Vector3(0.1, 0.22, -0.3))
-	_wobble(tail, Vector3(0.0, 0.14, 0.05), 1.3)
-	# head: round, friendly, a short snout and a wide open smile; fin ears, crest and whiskers
+	var tpts := [Vector3(0, 0, 0), Vector3(0.16, -0.02, -0.2), Vector3(0.38, 0.0, -0.3), Vector3(0.62, 0.06, -0.28), Vector3(0.8, 0.18, -0.2), Vector3(0.9, 0.34, -0.14)]
+	tl.tube(tpts, [0.21, 0.18, 0.15, 0.115, 0.085, 0.06], [teal, teal, teal, teal, teal_d, teal_d], 14)
+	for k in 9:
+		var u := 0.08 + 0.09 * float(k)
+		var seg := int(u * 5.0)
+		var b: Vector3 = (tpts[seg] as Vector3).lerp(tpts[seg + 1], u * 5.0 - float(seg))
+		var rr := lerpf(0.21, 0.07, u)
+		tl.blob(b + Vector3(0, rr * 0.95, -rr * 0.2), Vector3(0.055, 0.045, 0.055), white, Basis.IDENTITY, 10, 8)
+	var fl := Vector3(0.9, 0.34, -0.14)
+	tl.fin(PackedVector2Array([Vector2(0, -0.03), Vector2(0.1, 0.05), Vector2(0.24, 0.14), Vector2(0.36, 0.3), Vector2(0.24, 0.27), Vector2(0.1, 0.2), Vector2(0.0, 0.13), Vector2(-0.1, 0.2), Vector2(-0.24, 0.27), Vector2(-0.36, 0.3), Vector2(-0.24, 0.14), Vector2(-0.1, 0.05)]), _sheet(fl, Vector3(0.75, -0.25, 0.6), Vector3(0.35, 1, 0)), 0.022, teal, teal_d)
+	var tail := _part("Tail", tl, Vector3(0.12, 0.22, -0.28))
+	_wobble(tail, Vector3(0.0, 0.12, 0.05), 1.3)
+	# head
 	var h := Geo.new()
-	h.blob(Vector3(0, 0.0, 0.0), Vector3(0.3, 0.26, 0.27), teal, Basis.IDENTITY, 26, 18)
-	h.blob(Vector3(0, -0.06, 0.2), Vector3(0.17, 0.12, 0.14), teal, Basis.IDENTITY, 18, 12)
-	h.blob(Vector3(0, -0.095, 0.27), Vector3(0.12, 0.05, 0.07), Color(0.75, 0.18, 0.28), Basis.IDENTITY, 14, 8) # open mouth
-	h.blob(Vector3(0, -0.15, 0.2), Vector3(0.1, 0.03, 0.09), cream, Basis.IDENTITY, 10, 6)
-	h.tube([Vector3(-0.14, -0.06, 0.26), Vector3(-0.08, -0.1, 0.32), Vector3(0.0, -0.11, 0.335), Vector3(0.08, -0.1, 0.32), Vector3(0.14, -0.06, 0.26)], [0.008, 0.009, 0.009, 0.009, 0.008], [navy], 5)
+	var hc := Vector3.ZERO
+	var hr := Vector3(0.3, 0.27, 0.28)
+	h.blob(hc, hr, teal, Basis.IDENTITY, 28, 20)
+	var mc := Vector3(0, -0.07, 0.17)
+	var mr := Vector3(0.19, 0.13, 0.17)
+	h.blob(mc, mr, teal, Basis.IDENTITY, 20, 14) # snout
+	h.blob(mc + Vector3(0, -0.055, 0.075), Vector3(0.11, 0.05, 0.09), Color(0.78, 0.2, 0.3), Basis.IDENTITY, 14, 8) # open mouth
+	_line_on_blob(h, mc, mr, [Vector2(-0.15, 0.0), Vector2(-0.09, -0.03), Vector2(0, -0.04), Vector2(0.09, -0.03), Vector2(0.15, 0.0)], 0.006, navy, -0.001)
 	for sx in [-1.0, 1.0]:
-		h.blob(Vector3(sx * 0.03, 0.0, 0.335), Vector3(0.01, 0.008, 0.008), navy, Basis.IDENTITY, 6, 5)
-		var fin_o := PackedVector2Array([Vector2(0, 0), Vector2(0.13, 0.04), Vector2(0.3, 0.2), Vector2(0.14, 0.18), Vector2(0.2, 0.3), Vector2(0.04, 0.2), Vector2(-0.02, 0.1)])
-		h.fin(_outline([Vector2(0, 0), Vector2(0.13, 0.04), Vector2(0.3, 0.2), Vector2(0.14, 0.18), Vector2(0.2, 0.3), Vector2(0.04, 0.2), Vector2(-0.02, 0.1)], sx), _sheet(Vector3(sx * 0.27, 0.03, -0.03), Vector3(sx * 0.9, 0.0, -0.45), Vector3(0.0, 1.0, 0.1)), 0.018, cream, navy)
-		var wk: Array = [Vector3(sx * 0.1, 0.2, 0.0), Vector3(sx * 0.14, 0.36, -0.02), Vector3(sx * 0.24, 0.47, -0.02), Vector3(sx * 0.37, 0.46, 0.02), Vector3(sx * 0.4, 0.4, 0.04)]
-		h.tube(wk, [0.014, 0.012, 0.011, 0.01, 0.014], [cream_d], 6)
-	h.fin(PackedVector2Array([Vector2(-0.07, 0), Vector2(0.0, 0.34), Vector2(0.07, 0.0), Vector2(0.0, -0.04)]), _sheet(Vector3(0, 0.2, 0.02), Vector3(1, 0, 0), Vector3(0, 1, 0.15)), 0.02, navy, teal_d)
-	_tongue(h, [Vector3(0.04, -0.12, 0.3), Vector3(0.06, -0.14, 0.34), Vector3(0.07, -0.19, 0.35), Vector3(0.07, -0.25, 0.34)], 0.04)
-	var head := _part("Head", h, Vector3(0, 1.0, 0.1))
-	head.scale = Vector3.ONE * 1.1
+		h.blob(_on_blob(mc, mr, sx * 0.04, 0.05, -0.004), Vector3(0.011, 0.008, 0.006), navy, Basis.IDENTITY, 6, 5)
+		# fan ear: cream web between three navy rays
+		var ex := _sheet(Vector3(sx * 0.26, 0.04, -0.04), Vector3(sx, 0.0, -0.35), Vector3(0, 1, 0))
+		var eb := Transform3D(Basis(ex.basis.x * sx, ex.basis.y, ex.basis.x.cross(ex.basis.y) * sx), ex.origin)
+		var rays: Array = [Vector2(0.3, 0.3), Vector2(0.38, 0.1), Vector2(0.3, -0.1)]
+		h.fin(_outline([Vector2(0, -0.04), Vector2(0.0, 0.08), rays[0], Vector2(0.28, 0.17), rays[1], Vector2(0.27, 0.0), rays[2], Vector2(0.14, -0.07)], sx), eb, 0.014, cream, cream_d)
+		for ry in rays:
+			var r2: Vector2 = ry
+			h.tube([eb * Vector3(0, 0.02, 0), eb * Vector3(sx * r2.x, r2.y, 0)], [0.022, 0.006], [navy], 6)
+		h.tube([Vector3(sx * 0.09, 0.22, 0.02), Vector3(sx * 0.12, 0.36, 0.0), Vector3(sx * 0.2, 0.46, 0.0), Vector3(sx * 0.31, 0.47, 0.02), Vector3(sx * 0.36, 0.42, 0.03)], [0.016, 0.014, 0.013, 0.012, 0.016], [cream_d], 7) # feeler
+	h.fin(PackedVector2Array([Vector2(-0.08, 0), Vector2(-0.03, 0.2), Vector2(0.02, 0.4), Vector2(0.06, 0.18), Vector2(0.08, 0.0), Vector2(0.0, -0.05)]), _sheet(Vector3(0, 0.2, -0.02), Vector3(0, 0, -1), Vector3(0, 1, -0.2)), 0.02, navy, teal_d) # crest
+	_tongue(h, [Vector3(0.03, -0.14, 0.27), Vector3(0.05, -0.16, 0.33), Vector3(0.06, -0.21, 0.345), Vector3(0.06, -0.27, 0.335)], 0.04)
+	var head := _part("Head", h, Vector3(0, 1.08, 0.1))
 	_wobble(head, Vector3(0.03, 0.08, 0.03), 1.0)
 	var ey := Geo.new()
-	_derp_eye(ey, Vector3(-0.115, 0.06, 0.225), Vector3(0.065, 0.075, 0.04), Vector2(-0.6, 0.5), 0.5)
-	_derp_eye(ey, Vector3(0.115, 0.055, 0.225), Vector3(0.058, 0.068, 0.038), Vector2(0.65, -0.55), 0.5)
+	_derp_eye(ey, _on_blob(hc, hr, -0.125, 0.06, -0.025), Vector3(0.062, 0.074, 0.035), Vector2(-0.6, 0.5), 0.5)
+	_derp_eye(ey, _on_blob(hc, hr, 0.125, 0.055, -0.025), Vector3(0.056, 0.067, 0.033), Vector2(0.65, -0.55), 0.5)
 	_eyes_part(ey, Vector3(0, 0.06, 0), head)
-	# splash round the base
+	# the water it sits in
 	var sp := Geo.new()
-	sp.blob(Vector3(0, 0.0, 0.1), Vector3(0.85, 0.014, 0.6), Color(0.65, 0.88, 0.98, 0.5), Basis.IDENTITY, 28, 4)
-	for s in [Vector3(0.6, 0.25, 0.1), Vector3(-0.62, 0.18, 0.2), Vector3(0.7, 0.4, -0.1), Vector3(-0.5, 0.3, 0.5)]:
-		sp.blob(s, Vector3(0.035, 0.05, 0.035), drop, Basis.IDENTITY, 8, 6)
+	sp.blob(Vector3(0, 0.0, 0.12), Vector3(0.9, 0.014, 0.72), Color(0.65, 0.88, 0.98, 0.5), Basis.IDENTITY, 28, 4)
+	sp.blob(Vector3(0.1, 0.004, 0.14), Vector3(0.6, 0.014, 0.48), Color(0.85, 0.96, 1.0, 0.5), Basis.IDENTITY, 28, 4)
+	for s in [Vector3(0.7, 0.2, 0.1), Vector3(-0.66, 0.14, 0.3), Vector3(0.8, 0.32, -0.05), Vector3(0.62, 0.1, 0.4)]:
+		sp.tube([s, s + Vector3(0, 0.07, 0)], [0.028, 0.0], [drop], 7)
 	_part("Splash", sp, Vector3.ZERO)
 
-# Earth: a hunched, knuckle-walking crag beast: slab plates with green veins in the seams, shovel claws, a nose horn
-# and a boulder on its tail.
+# Earth: a hunched, armour-plated sea titan: rust-red plates over deep blue hide, every plate edged with glowing cyan
+# seams, black spikes on shoulders, forearms and spine, huge claw-fanned fists (one raised), a blue wedge head with
+# a white jaw and swept red crest blades, and a ridged tail ending in a red four-fingered fin.
 func _build_cragback() -> void:
-	# Earth: a hunched, armour-plated sea titan, rust red over deep blue, every plate seamed with glowing cyan circuit lines,
-	# black spikes down its shoulders and back, enormous fan-clawed fists, a white jaw and a four-fingered fin on its tail.
-	var red := Color(0.78, 0.22, 0.18)
-	var red_d := Color(0.55, 0.14, 0.15)
-	var blue := Color(0.2, 0.36, 0.6)
-	var blue_d := Color(0.14, 0.24, 0.45)
-	var grey := Color(0.58, 0.62, 0.66)
-	var white := Color(0.93, 0.94, 0.96)
+	var red := Color(0.8, 0.22, 0.18)
+	var red_d := Color(0.56, 0.14, 0.15)
+	var blue := Color(0.2, 0.37, 0.62)
+	var blue_d := Color(0.13, 0.24, 0.46)
+	var grey := Color(0.6, 0.64, 0.68)
+	var white := Color(0.94, 0.95, 0.97)
 	var cyan := Color(0.55, 0.92, 1.0, 0.22)
-	var black := Color(0.1, 0.1, 0.14)
-	var tp := [Vector3(0, 0.34, -0.2), Vector3(0, 0.42, -0.14), Vector3(0, 0.56, -0.07), Vector3(0, 0.7, 0.0), Vector3(0, 0.84, 0.08), Vector3(0, 0.95, 0.15), Vector3(0, 1.02, 0.2)]
-	var tw := [0.0, 0.3, 0.38, 0.42, 0.45, 0.35, 0.2]
-	var td := [0.0, 0.26, 0.32, 0.34, 0.34, 0.27, 0.15]
+	var black := Color(0.11, 0.11, 0.15)
 	var g := Geo.new()
-	g.loft(tp, tw, td, blue, grey, 0.5, 30)
-	# glowing seams: three belts of hex lines wrapping the torso
-	for k in 4:
-		var y := 0.48 + 0.14 * k
-		var belt: Array = []
-		var br: Array = []
-		for j in 9:
-			var x := -0.34 + 0.085 * j
-			belt.append(_on_loft(tp, tw, td, y + (0.025 if j % 2 == 0 else -0.025), x * (0.8 + 0.06 * k), 1.0, 0.004))
-			br.append(0.011)
-		g.tube(belt, br, [cyan], 5)
-	g.tube([_on_loft(tp, tw, td, 0.5, 0.0, 1.0, 0.004), _on_loft(tp, tw, td, 0.72, 0.0, 1.0, 0.004), _on_loft(tp, tw, td, 0.9, 0.0, 1.0, 0.004)], [0.011, 0.011, 0.011], [cyan], 5)
-	# legs: huge red thighs ringed with cyan, blue shins, white talons
+	# torso: a leaning barrel; blue belly plates under a grey chest plate
+	var tc := Vector3(0, 0.74, 0.02)
+	var trad := Vector3(0.4, 0.42, 0.34)
+	g.blob(tc, trad, blue, Basis.IDENTITY, 30, 20)
+	g.blob(Vector3(0, 0.5, -0.04), Vector3(0.36, 0.26, 0.3), blue_d, Basis.IDENTITY, 24, 14) # hips
+	g.blob(tc + Vector3(0, 0.17, 0.1), Vector3(0.28, 0.17, 0.25), grey, Basis.IDENTITY, 22, 14) # chest plate
+	for sx in [-1.0, 1.0]: # red rib plates wrapping the flanks
+		g.blob(tc + Vector3(sx * 0.27, 0.0, 0.02), Vector3(0.16, 0.3, 0.27), red, Basis.IDENTITY, 18, 14)
+	for k in 3: # belly seams: glowing chevrons
+		var y := -0.24 + 0.12 * k
+		_line_on_blob(g, tc, trad, [Vector2(-0.2, y + 0.05), Vector2(-0.1, y + 0.01), Vector2(0, y - 0.03), Vector2(0.1, y + 0.01), Vector2(0.2, y + 0.05)], 0.011, cyan, 0.0)
+	_line_on_blob(g, tc, trad, [Vector2(0, -0.3), Vector2(0, -0.05)], 0.011, cyan, 0.0)
 	for sx in [-1.0, 1.0]:
-		g.blob(Vector3(sx * 0.36, 0.4, 0.02), Vector3(0.24, 0.3, 0.27), red, Basis.IDENTITY, 24, 16)
-		_ring(g, Vector3(sx * 0.36, 0.4, 0.2), Vector3(0.16, 0, 0), Vector3(0, 0.2, 0), 0.012, cyan, 18)
-		_ring(g, Vector3(sx * 0.36, 0.4, 0.22), Vector3(0.08, 0, 0), Vector3(0, 0.1, 0), 0.012, cyan, 14)
-		g.tube([Vector3(sx * 0.38, 0.22, 0.08), Vector3(sx * 0.4, 0.12, 0.14), Vector3(sx * 0.4, 0.05, 0.2)], [0.15, 0.13, 0.11], [red_d, blue_d, blue_d], 12)
-		g.blob(Vector3(sx * 0.4, 0.04, 0.26), Vector3(0.14, 0.05, 0.17), red_d, Basis.IDENTITY, 14, 8)
-		_claws(g, Vector3(sx * 0.4, 0.045, 0.4), Vector3(0, -0.03, 1), 3, 0.09, 0.034, 0.17, white)
-	# plates and black spikes down the back and across the shoulders
-	for k in 6:
-		var y := 0.62 + 0.07 * k
-		var b := _on_loft(tp, tw, td, y, 0.0, -1.0, 0.0)
-		g.blob(b + Vector3(0, 0.0, -0.01), Vector3(0.13 - 0.01 * k, 0.05, 0.07), red, Basis.IDENTITY, 12, 8)
-		g.tube([b + Vector3(0, 0.0, -0.04), b + Vector3(0, 0.06, -0.17)], [0.045 - 0.003 * k, 0.0], [black], 8)
+		_line_on_blob(g, tc + Vector3(sx * 0.27, 0.0, 0.02), Vector3(0.16, 0.3, 0.27), [Vector2(-sx * 0.1, 0.2), Vector2(-sx * 0.02, 0.05), Vector2(-sx * 0.08, -0.1), Vector2(-sx * 0.02, -0.22)], 0.01, cyan, 0.002)
+	# legs: round red thighs with a cyan ring, blue shins, three white talons
 	for sx in [-1.0, 1.0]:
-		g.blob(Vector3(sx * 0.46, 0.92, 0.1), Vector3(0.23, 0.2, 0.22), red, Basis.IDENTITY, 18, 12)
-		for k in 2:
-			g.tube([Vector3(sx * (0.46 + 0.05 * k), 1.03, 0.08 - 0.07 * k), Vector3(sx * (0.5 + 0.1 * k), 1.19 - 0.04 * k, 0.04 - 0.1 * k)], [0.055, 0.0], [black], 8)
-	g.blob(Vector3(0, 0.8, 0.2), Vector3(0.3, 0.12, 0.14), red, Basis(Vector3.RIGHT, 0.3), 20, 10)
-	g.blob(Vector3(0, 0.62, 0.27), Vector3(0.12, 0.1, 0.05), red_d, Basis.IDENTITY, 12, 8)
+		var thc := Vector3(sx * 0.38, 0.38, 0.06)
+		var thr := Vector3(0.22, 0.27, 0.25)
+		g.blob(thc, thr, red, Basis.IDENTITY, 24, 16)
+		var ring: Array = []
+		for k in 17:
+			var a := TAU * float(k) / 16.0
+			ring.append(Vector2(sin(a) * 0.12, cos(a) * 0.15))
+		_line_on_blob(g, thc, thr, ring, 0.011, cyan, 0.001)
+		_line_on_blob(g, thc, thr, [Vector2(0, -0.15), Vector2(0, -0.24)], 0.011, cyan, 0.001)
+		g.tube([Vector3(sx * 0.4, 0.22, 0.08), Vector3(sx * 0.42, 0.12, 0.1), Vector3(sx * 0.42, 0.06, 0.14)], [0.15, 0.13, 0.12], [red_d, blue_d, blue_d], 14)
+		g.blob(Vector3(sx * 0.42, 0.05, 0.22), Vector3(0.14, 0.055, 0.19), red, Basis.IDENTITY, 16, 10)
+		_claws(g, Vector3(sx * 0.42, 0.05, 0.37), Vector3(0, -0.04, 1), 3, 0.09, 0.036, 0.17, white)
+	# spine plates with black spikes
+	for k in 5:
+		var y := 0.62 + 0.11 * k
+		var z := -0.3 - 0.03 * sin(PI * float(k) / 4.0) + 0.04 * k * 0.5
+		g.blob(Vector3(0, y, z + 0.02), Vector3(0.12, 0.07, 0.08), red, Basis.IDENTITY, 12, 8)
+		g.tube([Vector3(0, y, z - 0.02), Vector3(0, y + 0.07, z - 0.17)], [0.045, 0.0], [black], 8)
 	_part("Body", g, Vector3.ZERO)
-	# arms: massive, blue forearms capped in red, a cyan glyph circle on each, fans of long white claws
+	# shoulders and arms
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
 		var raised: bool = sx > 0.0
-		var elbow := Vector3(sx * 0.2, 0.0 + (0.08 if raised else -0.1), 0.14)
-		var wrist := Vector3(sx * 0.36, (0.2 if raised else -0.22), 0.3)
-		ar.tube([Vector3(0, 0, 0), elbow, wrist], [0.16, 0.18, 0.19], [red, blue, blue], 14)
-		var fdir := Vector3(sx * 0.8, 0.35 if raised else -0.55, 0.25).normalized()
-		var fc := wrist + fdir * 0.14
-		ar.blob(fc, Vector3(0.12, 0.2, 0.2), blue, Basis.looking_at(fdir, Vector3.UP), 18, 12)
-		ar.blob(wrist + Vector3(0, 0, 0.1), Vector3(0.12, 0.12, 0.22), blue_d, Basis.IDENTITY, 14, 10)
-		_ring(ar, fc + Vector3(0, 0.0, 0.17), Vector3(0.1, 0, 0), Vector3(0, 0.11, 0), 0.013, cyan, 18)
-		_ring(ar, fc + Vector3(0, 0.0, 0.175), Vector3(0.05, 0, 0), Vector3(0, 0.055, 0), 0.013, cyan, 12)
-		var side := fdir.cross(Vector3(0, 0, 1)).normalized()
+		ar.blob(Vector3(sx * 0.04, 0.02, 0.0), Vector3(0.21, 0.19, 0.21), red, Basis.IDENTITY, 20, 14) # pauldron
+		for k in 2:
+			ar.tube([Vector3(sx * (0.02 + 0.1 * k), 0.16, -0.02), Vector3(sx * (0.05 + 0.16 * k), 0.36 - 0.06 * k, -0.07)], [0.055, 0.0], [black], 8)
+		var elbow := Vector3(sx * 0.2, -0.16 if not raised else -0.04, 0.1)
+		var wrist := Vector3(sx * 0.26, -0.36 if not raised else 0.12, 0.32)
+		ar.tube([Vector3(sx * 0.04, -0.02, 0.02), elbow, wrist], [0.14, 0.14, 0.16], [red, blue, blue], 16)
+		var fdir := (wrist - elbow).normalized()
+		var fc := wrist + fdir * 0.1
+		var fb := Basis.looking_at(fdir, Vector3.UP)
+		ar.blob(fc, Vector3(0.19, 0.17, 0.2), blue, fb, 20, 14) # gauntlet
+		ar.blob(fc - fb.z * 0.02 + fb.y * 0.1, Vector3(0.15, 0.08, 0.17), red, fb, 16, 10) # red back-of-hand plate
+		_ring(ar, fc + fb.y * 0.172, fb.x * 0.09, fb.z * 0.1, 0.011, cyan, 18)
+		_ring(ar, fc + fb.y * 0.18, fb.x * 0.04, fb.z * 0.045, 0.011, cyan, 12)
+		for k in 2:
+			ar.tube([fc + fb.y * 0.14 + fb.z * (0.12 - 0.16 * k), fc + fb.y * 0.28 + fb.z * (0.16 - 0.18 * k)], [0.04, 0.0], [black], 8)
 		for k in 4:
-			var o := (float(k) - 1.5) * 0.11
-			var base := fc + side * o + fdir * 0.14
-			ar.tube([base, base + fdir * 0.1 + side * o * 0.5, base + fdir * 0.21 + side * o * 1.0 + Vector3(0, 0, 0.04)], [0.045, 0.035, 0.0], [white], 8)
-		ar.tube([wrist + Vector3(0, 0.12, 0.0), wrist + Vector3(0, 0.22, -0.04)], [0.05, 0.0], [black], 7)
-		ar.tube([wrist + Vector3(0, 0.12, 0.1), wrist + Vector3(0, 0.24, 0.08)], [0.045, 0.0], [black], 7)
-		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.42, 0.88, 0.06))
-		_wobble(arm, Vector3(0.06, 0.0, 0.04), 1.2, sx)
-	# tail: thick, ridged, ending in a red four-fingered fin
+			var o := (float(k) - 1.5) * 0.095
+			var base := fc + fb.x * o - fb.z * 0.15 - fb.y * 0.04
+			ar.tube([base, base - fb.z * 0.12 + fb.x * o * 0.25, base - fb.z * 0.25 + fb.x * o * 0.5 - fb.y * 0.07], [0.048, 0.04, 0.0], [white], 9)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.44, 0.98, 0.04))
+		_wobble(arm, Vector3(0.05, 0.0, 0.03), 1.2, sx)
+	# tail
 	var tl := Geo.new()
-	var tpts := [Vector3(0, 0, 0), Vector3(0.0, -0.04, -0.22), Vector3(0.08, -0.06, -0.44), Vector3(0.26, -0.03, -0.58), Vector3(0.46, 0.04, -0.62)]
-	tl.tube(tpts, [0.2, 0.16, 0.12, 0.09, 0.07], [blue, blue, blue_d, blue_d, red], 14)
-	for k in 3:
+	var tpts := [Vector3(0, 0, 0), Vector3(0.0, -0.08, -0.22), Vector3(0.1, -0.14, -0.42), Vector3(0.3, -0.14, -0.54), Vector3(0.5, -0.06, -0.56), Vector3(0.62, 0.06, -0.5)]
+	tl.tube(tpts, [0.23, 0.19, 0.15, 0.115, 0.085, 0.07], [blue, blue, blue_d, blue_d, red_d, red], 16)
+	for k in 4:
 		var b: Vector3 = (tpts[k] as Vector3).lerp(tpts[k + 1], 0.5)
-		tl.tube([b + Vector3(0, 0.1, 0), b + Vector3(0, 0.2, -0.05)], [0.045, 0.0], [black], 7)
+		var rr := lerpf(0.21, 0.08, float(k) / 3.0)
+		tl.tube([b + Vector3(0, rr * 0.8, 0), b + Vector3(0, rr + 0.11, -0.05)], [0.045, 0.0], [black], 7)
+	var fin_at: Vector3 = tpts[5]
 	for f in 4:
-		var a := -0.45 + 0.3 * float(f)
-		tl.tube([tpts[4], (tpts[4] as Vector3) + Vector3(0.16 * cos(a), 0.2 * sin(a + 0.8) + 0.04, -0.03 - 0.02 * f), (tpts[4] as Vector3) + Vector3(0.3 * cos(a) + 0.08, 0.36 * sin(a + 0.9), -0.05 - 0.03 * f)], [0.05, 0.045, 0.0], [red], 8)
-	var tail := _part("Tail", tl, Vector3(0, 0.4, -0.2))
-	_wobble(tail, Vector3(0.0, 0.2, 0.04), 1.1)
-	# head: blue wedge with cyan face glyphs, white lower jaw, swept red crest horns and a loose tongue
+		var a := 0.35 + 0.42 * float(f)
+		tl.tube([fin_at, fin_at + Vector3(cos(a) * 0.14, sin(a) * 0.14, 0.0), fin_at + Vector3(cos(a) * 0.34, sin(a) * 0.34, 0.02)], [0.06, 0.05, 0.0], [red, red, red_d], 9)
+	tl.blob(fin_at, Vector3(0.09, 0.09, 0.07), red, Basis.IDENTITY, 12, 8)
+	var tail := _part("Tail", tl, Vector3(0, 0.5, -0.24))
+	_wobble(tail, Vector3(0.0, 0.16, 0.04), 1.1)
+	# head: thrust forward and low
 	var h := Geo.new()
-	h.blob(Vector3(0, 0.02, 0.0), Vector3(0.24, 0.19, 0.25), blue, Basis.IDENTITY, 24, 16)
-	h.tube([Vector3(0, 0.0, 0.1), Vector3(0, -0.02, 0.26), Vector3(0, -0.03, 0.37), Vector3(0, -0.035, 0.42)], [0.18, 0.14, 0.1, 0.06], [blue, blue, blue_d, blue_d], 14)
-	h.blob(Vector3(0, -0.1, 0.24), Vector3(0.14, 0.07, 0.2), white, Basis.IDENTITY, 18, 10)
-	h.blob(Vector3(0, -0.085, 0.4), Vector3(0.04, 0.03, 0.04), white, Basis.IDENTITY, 10, 8)
-	_ring(h, Vector3(0, 0.1, 0.19), Vector3(0.1, 0, 0), Vector3(0, 0.0, 0.0), 0.0, cyan, 2)
+	var hc := Vector3(0, 0.02, 0.0)
+	var hr := Vector3(0.25, 0.2, 0.27)
+	h.blob(hc, hr, blue, Basis.IDENTITY, 26, 18)
+	h.tube([Vector3(0, 0.0, 0.12), Vector3(0, -0.02, 0.3), Vector3(0, -0.035, 0.4)], [0.19, 0.14, 0.09], [blue, blue, blue_d], 16) # snout
+	h.blob(Vector3(0, -0.11, 0.22), Vector3(0.16, 0.07, 0.22), white, Basis.IDENTITY, 18, 10) # jaw
+	h.tube([Vector3(0, -0.14, 0.4), Vector3(0, -0.2, 0.44)], [0.035, 0.0], [white], 7) # chin point
 	for sx in [-1.0, 1.0]:
 		var gl: Array = []
-		var gr: Array = []
-		for k in 14:
-			var a := TAU * float(k) / 13.0
-			gl.append(Vector3(sx * 0.1 + cos(a) * 0.06, 0.12 + sin(a) * 0.05, 0.19 - 0.02 * absf(cos(a))))
-			gr.append(0.009)
-		h.tube(gl, gr, [cyan], 5)
-		h.tube([Vector3(sx * 0.14, 0.1, 0.0), Vector3(sx * 0.2, 0.22, -0.16), Vector3(sx * 0.26, 0.28, -0.34)], [0.08, 0.065, 0.0], [red, red, red_d], 9)
-		h.tube([Vector3(sx * 0.05, 0.16, 0.05), Vector3(sx * 0.08, 0.3, -0.1), Vector3(sx * 0.1, 0.34, -0.28)], [0.06, 0.05, 0.0], [red, red, red_d], 9)
-	_tongue(h, [Vector3(0.0, -0.1, 0.34), Vector3(0.01, -0.12, 0.42), Vector3(0.025, -0.16, 0.46), Vector3(0.03, -0.23, 0.46), Vector3(0.03, -0.26, 0.455)], 0.04)
-	var head := _part("Head", h, Vector3(0, 1.0, 0.24))
+		for k in 15:
+			var a := TAU * float(k) / 14.0
+			gl.append(Vector2(sx * 0.11 + cos(a) * 0.055, 0.1 + sin(a) * 0.045))
+		_line_on_blob(h, hc, hr, gl, 0.008, cyan, 0.002)
+		_line_on_blob(h, hc, hr, [Vector2(sx * 0.05, 0.1), Vector2(sx * 0.02, 0.02)], 0.008, cyan, 0.002)
+		h.fin(_outline([Vector2(0, 0), Vector2(0.1, 0.02), Vector2(0.28, 0.16), Vector2(0.12, 0.17), Vector2(-0.03, 0.12)], 1.0), _sheet(Vector3(sx * 0.15, 0.12, 0.0), Vector3(sx * 0.35, 0.25, -1), Vector3(0, 1, 0.2)), 0.03, red, red_d)
+		h.fin(_outline([Vector2(0, 0), Vector2(0.1, 0.02), Vector2(0.32, 0.22), Vector2(0.12, 0.2), Vector2(-0.03, 0.13)], 1.0), _sheet(Vector3(sx * 0.07, 0.17, 0.04), Vector3(sx * 0.15, 0.45, -1), Vector3(0, 1, 0.4)), 0.032, red, red_d)
+		h.tube([Vector3(sx * 0.2, -0.06, 0.1), Vector3(sx * 0.31, -0.08, 0.02)], [0.045, 0.0], [black], 7) # cheek spike
+	_tongue(h, [Vector3(0.05, -0.12, 0.36), Vector3(0.06, -0.14, 0.43), Vector3(0.075, -0.18, 0.46), Vector3(0.08, -0.25, 0.455), Vector3(0.08, -0.28, 0.45)], 0.04)
+	var head := _part("Head", h, Vector3(0, 1.1, 0.3))
+	head.rotation.x = 0.18
 	_wobble(head, Vector3(0.04, 0.08, 0.02), 1.0)
 	var ey := Geo.new()
-	_derp_eye(ey, Vector3(-0.115, 0.07, 0.205), Vector3(0.062, 0.062, 0.04), Vector2(-0.6, 0.6), 0.32, Color(1.0, 0.85, 0.2))
-	_derp_eye(ey, Vector3(0.11, 0.065, 0.207), Vector3(0.055, 0.055, 0.038), Vector2(0.6, -0.6), 0.32, Color(1.0, 0.85, 0.2))
-	_eyes_part(ey, Vector3(0, 0.07, 0), head)
-	# spray: glowing droplets off the claws
+	_derp_eye(ey, _on_blob(hc, hr, -0.125, 0.03, -0.02), Vector3(0.07, 0.062, 0.04), Vector2(-0.6, 0.6), 0.34, Color(1.0, 0.85, 0.2))
+	_derp_eye(ey, _on_blob(hc, hr, 0.12, 0.025, -0.02), Vector3(0.062, 0.055, 0.038), Vector2(0.6, -0.6), 0.34, Color(1.0, 0.85, 0.2))
+	_eyes_part(ey, Vector3(0, 0.0, 0), head)
+	# sea spray off the raised claw
 	var sp := Geo.new()
-	for s in [Vector3(-0.8, 0.5, 0.5), Vector3(-0.72, 0.62, 0.4), Vector3(0.85, 0.9, 0.35), Vector3(0.78, 1.0, 0.25)]:
-		sp.blob(s, Vector3(0.03, 0.045, 0.03), cyan, Basis.IDENTITY, 8, 6)
+	for s in [Vector3(0.95, 1.2, 0.5), Vector3(0.86, 1.02, 0.6), Vector3(1.0, 0.9, 0.42), Vector3(-0.75, 0.42, 0.62)]:
+		sp.tube([s, s + Vector3(0, 0.08, 0)], [0.03, 0.0], [cyan], 7)
 	_part("Sac", sp, Vector3.ZERO)
 
-# Frozen: a slim frost drake in rime armour: an icicle crown, a crystal heart and wings made of long ice blades.
+# Frozen: a hunched pearl-and-navy armoured dragon: a smooth helm of a head with a long swept crest on a curved neck,
+# a great glowing pearl set in each shoulder, heavy navy forearms inscribed with red ring glyphs and fanned with white
+# claws, translucent frost wings and a tail ending in a four-fingered fin.
 func _build_rimewing() -> void:
-	# Frozen: a hunched pearl-white and deep-blue armoured dragon: a smooth swept helm of a head on a long curved neck, a
-	# huge glowing pearl set in each shoulder, heavy forearms inscribed with red line-glyphs and white claws, translucent
-	# frost wings and a long tail ending in a pale four-fingered fin.
-	var pearl := Color(0.93, 0.95, 1.0)
-	var pearl_d := Color(0.72, 0.78, 0.9)
-	var navy := Color(0.17, 0.3, 0.55)
+	var pearl := Color(0.94, 0.96, 1.0)
+	var pearl_d := Color(0.74, 0.8, 0.92)
+	var navy := Color(0.18, 0.32, 0.58)
 	var navy_d := Color(0.11, 0.2, 0.42)
-	var red := Color(0.86, 0.22, 0.3)
-	var rose := Color(0.84, 0.6, 0.88)
-	var glow := Color(0.9, 0.7, 1.0, 0.22)
-	var ice := Color(0.72, 0.92, 1.0)
+	var red := Color(0.88, 0.22, 0.3)
+	var rose := Color(0.86, 0.64, 0.9)
+	var glow := Color(0.95, 0.8, 1.0, 0.22)
+	var ice := Color(0.72, 0.9, 1.0)
 	var bone := Color(0.97, 0.98, 1.0)
-	var tp := [Vector3(0, 0.38, -0.1), Vector3(0, 0.48, -0.06), Vector3(0, 0.62, -0.02), Vector3(0, 0.78, 0.02), Vector3(0, 0.92, 0.08), Vector3(0, 1.02, 0.15)]
-	var tw := [0.0, 0.26, 0.24, 0.27, 0.32, 0.2]
-	var td := [0.0, 0.22, 0.2, 0.22, 0.25, 0.17]
 	var g := Geo.new()
-	g.loft(tp, tw, td, navy, pearl, 0.55, 28)
-	# chest plate: a white shield with a red chevron, belly plates banded in navy and red
-	g.blob(Vector3(0, 0.88, 0.17), Vector3(0.27, 0.19, 0.12), pearl, Basis(Vector3.RIGHT, 0.3), 22, 14)
-	g.tube([_on_loft(tp, tw, td, 0.99, -0.2, 1.0, 0.03), _on_loft(tp, tw, td, 0.84, 0.0, 1.0, 0.05), _on_loft(tp, tw, td, 0.99, 0.2, 1.0, 0.03)], [0.012, 0.014, 0.012], [red], 6)
-	for k in 3:
-		var y := 0.5 + 0.1 * k
-		g.tube([_on_loft(tp, tw, td, y, -0.2, 1.0, 0.0), _on_loft(tp, tw, td, y, -0.1, 1.0, 0.01), _on_loft(tp, tw, td, y, 0.0, 1.0, 0.012), _on_loft(tp, tw, td, y, 0.1, 1.0, 0.01), _on_loft(tp, tw, td, y, 0.2, 1.0, 0.0)], [0.0, 0.012, 0.013, 0.012, 0.0], [red if k % 2 == 0 else pearl_d], 5)
-	g.tube([_on_loft(tp, tw, td, 0.46, 0.0, 1.0, 0.0), _on_loft(tp, tw, td, 0.7, 0.0, 1.0, 0.01)], [0.016, 0.016], [pearl_d], 5)
+	var tc := Vector3(0, 0.8, 0.02)
+	var trad := Vector3(0.3, 0.36, 0.26)
+	g.blob(tc, trad, navy, Basis.IDENTITY, 28, 20) # torso
+	g.blob(Vector3(0, 0.52, -0.03), Vector3(0.28, 0.22, 0.24), navy_d, Basis.IDENTITY, 22, 14) # hips
+	g.blob(tc + Vector3(0, 0.12, 0.09), Vector3(0.27, 0.2, 0.22), pearl, Basis.IDENTITY, 22, 14) # white chest plate
+	g.blob(tc + Vector3(0, -0.14, 0.085), Vector3(0.19, 0.2, 0.21), pearl, Basis.IDENTITY, 20, 14) # belly plate
+	_line_on_blob(g, tc + Vector3(0, 0.12, 0.09), Vector3(0.27, 0.2, 0.22), [Vector2(-0.19, 0.1), Vector2(-0.1, 0.0), Vector2(0, -0.1), Vector2(0.1, 0.0), Vector2(0.19, 0.1)], 0.013, red, 0.001)
+	for k in 2:
+		_line_on_blob(g, tc + Vector3(0, -0.14, 0.085), Vector3(0.19, 0.2, 0.21), [Vector2(-0.13, 0.02 - 0.1 * k), Vector2(0, -0.01 - 0.1 * k), Vector2(0.13, 0.02 - 0.1 * k)], 0.012, navy if k == 0 else red, 0.001)
+	for sx in [-1.0, 1.0]:
+		_line_on_blob(g, tc + Vector3(0, -0.14, 0.085), Vector3(0.19, 0.2, 0.21), [Vector2(sx * 0.06, -0.02), Vector2(sx * 0.07, -0.17)], 0.01, red, 0.001)
 	# back fins
 	for k in 3:
-		var b := _on_loft(tp, tw, td, 0.62 + 0.14 * k, 0.0, -1.0, 0.0)
-		g.fin(PackedVector2Array([Vector2(0, 0), Vector2(0.1 - 0.02 * k, 0.04), Vector2(0.02, 0.2)]), _sheet(b, Vector3(0, 0.3, -1), Vector3(0, 1, 0)), 0.012, navy_d, pearl_d)
-	# legs: pale thighs, a pearl at each knee, navy shins and broad white talons
+		g.fin(PackedVector2Array([Vector2(0, -0.02), Vector2(0.14 - 0.02 * k, 0.03), Vector2(0.2 - 0.03 * k, 0.16), Vector2(0.06, 0.1), Vector2(0.0, 0.1)]), _sheet(Vector3(0, 0.6 + 0.16 * k, -0.2 - 0.03 * k), Vector3(0, 0.2, -1), Vector3(0, 1, 0)), 0.014, navy_d, pearl_d)
+	# legs: pale thighs with a red stripe and a small pearl at the knee, navy shins, white talons
 	for sx in [-1.0, 1.0]:
-		g.blob(Vector3(sx * 0.3, 0.34, 0.02), Vector3(0.19, 0.27, 0.22), pearl, Basis(Vector3.BACK, sx * 0.15), 20, 14)
-		g.tube([Vector3(sx * 0.33, 0.12, 0.0), Vector3(sx * 0.34, 0.4, 0.04)], [0.0, 0.0], [red], 4)
-		g.blob(Vector3(sx * 0.34, 0.26, 0.2), Vector3(0.055, 0.055, 0.03), glow, Basis.IDENTITY, 12, 8)
-		g.blob(Vector3(sx * 0.34, 0.25, 0.185), Vector3(0.09, 0.09, 0.05), rose, Basis.IDENTITY, 14, 10)
-		g.tube([Vector3(sx * 0.34, 0.2, 0.05), Vector3(sx * 0.36, 0.1, 0.12), Vector3(sx * 0.37, 0.04, 0.18)], [0.11, 0.09, 0.08], [navy, navy, pearl], 12)
-		g.blob(Vector3(sx * 0.37, 0.035, 0.26), Vector3(0.09, 0.04, 0.15), pearl, Basis.IDENTITY, 14, 8)
-		_claws(g, Vector3(sx * 0.37, 0.035, 0.38), Vector3(0, -0.04, 1), 3, 0.06, 0.028, 0.13, bone)
+		var thc := Vector3(sx * 0.3, 0.38, 0.04)
+		var thr := Vector3(0.18, 0.26, 0.22)
+		g.blob(thc, thr, pearl, Basis.IDENTITY, 22, 16)
+		_line_on_blob(g, thc, thr, [Vector2(sx * 0.07, 0.2), Vector2(sx * 0.09, 0.05), Vector2(sx * 0.07, -0.12)], 0.011, red, 0.001)
+		g.blob(_on_blob(thc, thr, -sx * 0.03, -0.06, -0.012), Vector3(0.05, 0.05, 0.03), rose, Basis.IDENTITY, 12, 8)
+		g.blob(_on_blob(thc, thr, -sx * 0.03, -0.06, 0.008), Vector3(0.028, 0.028, 0.016), glow, Basis.IDENTITY, 10, 6)
+		g.tube([Vector3(sx * 0.33, 0.2, 0.06), Vector3(sx * 0.35, 0.11, 0.1), Vector3(sx * 0.35, 0.06, 0.15)], [0.11, 0.095, 0.085], [navy, navy, navy_d], 14)
+		g.blob(Vector3(sx * 0.35, 0.045, 0.22), Vector3(0.1, 0.045, 0.16), pearl, Basis.IDENTITY, 14, 8)
+		_claws(g, Vector3(sx * 0.35, 0.04, 0.35), Vector3(0, -0.04, 1), 3, 0.065, 0.03, 0.14, bone)
 	_part("Body", g, Vector3.ZERO)
-	# shoulder pearls
+	# shoulder pearls: a ribbed pearl-white housing round a glowing rose orb
 	for sx in [-1.0, 1.0]:
 		var pr := Geo.new()
-		pr.blob(Vector3.ZERO, Vector3(0.17, 0.17, 0.15), pearl_d, Basis.IDENTITY, 20, 14)
-		pr.blob(Vector3(0, 0, 0.1), Vector3(0.115, 0.115, 0.07), rose, Basis.IDENTITY, 18, 12)
-		pr.blob(Vector3(0, 0, 0.14), Vector3(0.07, 0.07, 0.04), glow, Basis.IDENTITY, 14, 10)
+		pr.blob(Vector3.ZERO, Vector3(0.19, 0.19, 0.17), pearl, Basis.IDENTITY, 22, 16)
+		pr.blob(Vector3(0, 0, 0.085), Vector3(0.12, 0.12, 0.1), rose, Basis.IDENTITY, 18, 12)
+		pr.blob(Vector3(0, 0, 0.14), Vector3(0.065, 0.065, 0.05), glow, Basis.IDENTITY, 14, 10)
 		for k in 8:
-			var a := TAU * float(k) / 8.0
-			pr.tube([Vector3(sin(a) * 0.1, cos(a) * 0.1, 0.13), Vector3(sin(a) * 0.175, cos(a) * 0.175, 0.07)], [0.014, 0.014], [pearl], 5)
-		_part("PearlL" if sx < 0.0 else "PearlR", pr, Vector3(sx * 0.4, 1.0, 0.08))
-	# arms: heavy navy forearms with red glyph rings and a fan of white claws
+			var a := TAU * (float(k) + 0.5) / 8.0
+			pr.tube([Vector3(sin(a) * 0.125, cos(a) * 0.125, 0.125), Vector3(sin(a) * 0.19, cos(a) * 0.19, 0.03)], [0.016, 0.016], [rose.darkened(0.15)], 6)
+		var pp := _part("PearlL" if sx < 0.0 else "PearlR", pr, Vector3(sx * 0.37, 1.06, 0.06))
+		pp.rotation = Vector3(-0.15, sx * 0.45, 0.0)
+	# arms
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
 		var raised: bool = sx > 0.0
-		var wrist := Vector3(sx * 0.3, (-0.18 if raised else -0.3), 0.3)
-		ar.tube([Vector3(0, 0, 0), Vector3(sx * 0.16, -0.1, 0.12), wrist], [0.1, 0.12, 0.13], [pearl, navy, navy], 14)
-		ar.blob(wrist + Vector3(sx * 0.03, -0.1, 0.07), Vector3(0.15, 0.2, 0.09), navy, Basis.IDENTITY, 18, 12)
-		_ring(ar, wrist + Vector3(sx * 0.03, -0.1, 0.155), Vector3(0.085, 0, 0), Vector3(0, 0.13, 0), 0.011, red, 18)
-		_ring(ar, wrist + Vector3(sx * 0.03, -0.1, 0.16), Vector3(0.04, 0, 0), Vector3(0, 0.06, 0), 0.011, red, 12)
+		var elbow := Vector3(sx * 0.16, -0.18, 0.04)
+		var wrist := Vector3(sx * 0.22, -0.3 if raised else -0.4, 0.24)
+		ar.tube([Vector3(0, 0, 0), elbow, wrist], [0.1, 0.11, 0.13], [navy, navy, navy], 14)
+		var fdir := (wrist - elbow).normalized()
+		var fc := wrist + fdir * 0.1
+		var fb := Basis.looking_at(fdir, Vector3.UP)
+		ar.blob(fc, Vector3(0.16, 0.14, 0.2), navy, fb, 20, 14)
+		_ring(ar, fc + fb.y * 0.142, fb.x * 0.085, fb.z * 0.11, 0.011, red, 18)
+		_ring(ar, fc + fb.y * 0.15, fb.x * 0.035, fb.z * 0.05, 0.011, red, 12)
+		ar.blob(fc + fb.y * 0.14, Vector3(0.03, 0.02, 0.04), glow, fb, 8, 6)
 		for k in 3:
-			var o := (float(k) - 1.0) * 0.08
-			ar.tube([wrist + Vector3(sx * 0.03 + o, -0.26, 0.08), wrist + Vector3(sx * 0.03 + o * 1.3, -0.36, 0.14), wrist + Vector3(sx * 0.03 + o * 1.5, -0.42, 0.22)], [0.04, 0.032, 0.0], [bone], 8)
-		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.4, 0.98, 0.08))
-		_wobble(arm, Vector3(0.06, 0.0, 0.04), 1.3, sx)
-	# wings: translucent frost sails with pearly veins, swept up behind
-	var web := [Vector2(0.0, 0.0), Vector2(0.15, 0.3), Vector2(0.35, 0.58), Vector2(0.55, 0.82), Vector2(0.62, 0.62), Vector2(0.75, 0.55), Vector2(0.7, 0.36), Vector2(0.82, 0.25), Vector2(0.6, 0.1), Vector2(0.38, 0.0), Vector2(0.2, -0.08)]
+			var o := (float(k) - 1.0) * 0.1
+			var base := fc + fb.x * o - fb.z * 0.15 - fb.y * 0.03
+			ar.tube([base, base - fb.z * 0.11 + fb.x * o * 0.2, base - fb.z * 0.22 + fb.x * o * 0.4 - fb.y * 0.06], [0.05, 0.04, 0.0], [bone], 9)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.42, 0.98, 0.08))
+		_wobble(arm, Vector3(0.05, 0.0, 0.03), 1.3, sx)
+	# wings: frost sails, pale veins
 	for sx in [-1.0, 1.0]:
 		var w := Geo.new()
-		var xf := Transform3D(Basis(Vector3.UP, sx * 0.3), Vector3.ZERO)
-		w.fin(_outline(web, sx), xf, 0.01, ice.lerp(Color(0.8, 0.75, 1.0), 0.4), Color(0.85, 0.95, 1.0, 0.7))
-		for tip in [Vector2(0.55, 0.82), Vector2(0.75, 0.55), Vector2(0.82, 0.25), Vector2(0.6, 0.1)]:
-			w.tube([xf * Vector3(0, 0, 0), xf * Vector3(sx * tip.x * 0.5, tip.y * 0.5, 0.0), xf * Vector3(sx * tip.x, tip.y, 0.0)], [0.025, 0.014, 0.005], [pearl_d], 6)
-		var wing := _part("WingL" if sx < 0.0 else "WingR", w, Vector3(sx * 0.18, 0.95, -0.14))
-		wing.rotation.z = -sx * 0.2
-		wing.scale = Vector3.ONE * 1.2
-		_wobble(wing, Vector3(0.0, 0.1, 0.08), 1.2, 0.0 if sx > 0.0 else PI)
-	# tail: long, pale underneath, a fan of four blue fingers at its end
+		var xf := _sheet(Vector3.ZERO, Vector3(sx, 0.15, -0.5), Vector3(0, 1, -0.2))
+		_bat_wing(w, Transform3D(Basis(xf.basis.x * sx, xf.basis.y, xf.basis.x.cross(xf.basis.y) * sx), Vector3.ZERO), sx, 0.85, Color(0.8, 0.86, 1.0), ice, pearl_d, bone)
+		var wing := _part("WingL" if sx < 0.0 else "WingR", w, Vector3(sx * 0.16, 1.04, -0.16))
+		_wobble(wing, Vector3(0.0, 0.1, 0.07), 1.2, 0.0 if sx > 0.0 else PI)
+	# tail
 	var tl := Geo.new()
-	var tpts := [Vector3(0, 0, 0), Vector3(0.0, -0.02, -0.22), Vector3(0.1, -0.04, -0.44), Vector3(0.3, 0.0, -0.58), Vector3(0.5, 0.1, -0.6), Vector3(0.62, 0.2, -0.54)]
-	tl.tube(tpts, [0.17, 0.14, 0.115, 0.09, 0.07, 0.055], [navy, navy, navy, navy_d, navy_d, navy_d], 14)
+	var tpts := [Vector3(0, 0, 0), Vector3(0.0, -0.06, -0.22), Vector3(0.1, -0.1, -0.42), Vector3(0.3, -0.08, -0.54), Vector3(0.5, 0.02, -0.56), Vector3(0.62, 0.16, -0.5)]
+	tl.tube(tpts, [0.19, 0.155, 0.125, 0.095, 0.075, 0.06], [navy, navy, navy, navy_d, navy_d, navy_d], 14)
+	var fin_at: Vector3 = tpts[5]
 	for f in 4:
-		var a := -0.5 + 0.34 * float(f)
-		tl.tube([tpts[5], (tpts[5] as Vector3) + Vector3(0.08 + 0.04 * cos(a), 0.1 * sin(a + 0.9), -0.02 * f), (tpts[5] as Vector3) + Vector3(0.18 + 0.1 * cos(a), 0.3 * sin(a + 1.0), -0.03 * f)], [0.04, 0.035, 0.0], [navy, navy_d, pearl_d], 8)
-	var tail := _part("Tail", tl, Vector3(0, 0.44, -0.1))
-	_wobble(tail, Vector3(0.0, 0.2, 0.04), 1.1)
-	# head: a smooth pearl helm with a long swept crest, a navy snout and red cheek lines
-	var h := Geo.new()
-	h.blob(Vector3(0, 0.02, 0.0), Vector3(0.17, 0.14, 0.2), pearl, Basis.IDENTITY, 24, 16)
-	h.tube([Vector3(0, 0.02, 0.1), Vector3(0, -0.01, 0.2), Vector3(0, -0.04, 0.28)], [0.12, 0.09, 0.06], [navy, navy, navy_d], 12)
-	h.tube([Vector3(0, 0.1, -0.02), Vector3(0, 0.16, -0.16), Vector3(0, 0.12, -0.34), Vector3(0, 0.02, -0.46)], [0.12, 0.1, 0.07, 0.0], [pearl, pearl, pearl_d, pearl_d], 12) # swept crest
-	h.blob(Vector3(0, 0.15, -0.02), Vector3(0.1, 0.05, 0.14), pearl, Basis.IDENTITY, 14, 8)
-	for sx in [-1.0, 1.0]:
-		h.tube([Vector3(sx * 0.1, 0.0, 0.08), Vector3(sx * 0.12, -0.04, 0.17), Vector3(sx * 0.07, -0.07, 0.27)], [0.014, 0.014, 0.012], [red], 5)
-		h.blob(Vector3(sx * 0.17, -0.02, -0.02), Vector3(0.05, 0.07, 0.07), pearl_d, Basis.IDENTITY, 10, 8)
-	_tongue(h, [Vector3(0.0, -0.085, 0.2), Vector3(0.01, -0.1, 0.26), Vector3(0.02, -0.14, 0.29), Vector3(0.02, -0.2, 0.28)], 0.03)
-	# the neck, curving out of the shoulders
+		var a := 0.3 + 0.42 * float(f)
+		tl.tube([fin_at, fin_at + Vector3(cos(a) * 0.14, sin(a) * 0.14, 0.0), fin_at + Vector3(cos(a) * 0.36, sin(a) * 0.36, 0.02)], [0.055, 0.045, 0.0], [navy, navy, navy_d], 9)
+	tl.blob(fin_at, Vector3(0.08, 0.08, 0.06), navy, Basis.IDENTITY, 12, 8)
+	var tail := _part("Tail", tl, Vector3(0, 0.5, -0.2))
+	_wobble(tail, Vector3(0.0, 0.16, 0.04), 1.1)
+	# neck: thick, curving forward out of the shoulders, navy with a pearl throat
 	var nk := Geo.new()
-	nk.tube([Vector3(0, 0, 0), Vector3(0, 0.1, 0.1), Vector3(0, 0.2, 0.12)], [0.15, 0.115, 0.1], [navy, navy, pearl], 14)
-	_part("Neck", nk, Vector3(0, 1.0, 0.12))
-	var head := _part("Head", h, Vector3(0, 1.3, 0.28))
-	head.rotation.x = 0.15
+	nk.tube([Vector3(0, 1.02, 0.06), Vector3(0, 1.2, 0.14), Vector3(0, 1.36, 0.24), Vector3(0, 1.44, 0.3)], [0.17, 0.135, 0.11, 0.1], [navy], 16)
+	nk.tube([Vector3(0, 1.0, 0.16), Vector3(0, 1.18, 0.23), Vector3(0, 1.34, 0.32)], [0.08, 0.07, 0.05], [pearl], 10)
+	_part("Neck", nk, Vector3.ZERO)
+	# head
+	var h := Geo.new()
+	var hc := Vector3(0, 0.02, 0.0)
+	var hr := Vector3(0.17, 0.15, 0.2)
+	h.blob(hc, hr, pearl, Basis.IDENTITY, 26, 18)
+	h.tube([Vector3(0, 0.0, 0.1), Vector3(0, -0.03, 0.24), Vector3(0, -0.05, 0.32)], [0.125, 0.09, 0.05], [pearl, pearl, pearl_d], 14) # beak-like snout
+	h.blob(Vector3(0, -0.085, 0.14), Vector3(0.1, 0.04, 0.14), navy, Basis.IDENTITY, 14, 8) # navy jaw
+	h.tube([Vector3(0, 0.1, 0.02), Vector3(0, 0.17, -0.14), Vector3(0, 0.15, -0.34), Vector3(0, 0.08, -0.5)], [0.13, 0.11, 0.075, 0.0], [pearl, pearl, pearl_d, pearl_d], 14) # swept crest
+	for sx in [-1.0, 1.0]:
+		_line_on_blob(h, hc, hr, [Vector2(sx * 0.15, -0.02), Vector2(sx * 0.11, -0.07), Vector2(sx * 0.05, -0.1)], 0.012, red, 0.002)
+		h.tube([Vector3(sx * 0.14, 0.04, -0.06), Vector3(sx * 0.22, 0.08, -0.22)], [0.05, 0.0], [pearl_d], 8) # cheek blade
+	_tongue(h, [Vector3(0.0, -0.08, 0.22), Vector3(0.01, -0.095, 0.29), Vector3(0.02, -0.13, 0.32), Vector3(0.02, -0.2, 0.31)], 0.03)
+	var head := _part("Head", h, Vector3(0, 1.5, 0.36))
+	head.rotation.x = 0.2
+	head.scale = Vector3.ONE * 1.15
 	_wobble(head, Vector3(0.04, 0.1, 0.03), 1.0)
 	var ey := Geo.new()
-	_derp_eye(ey, Vector3(-0.085, 0.04, 0.14), Vector3(0.05, 0.048, 0.033), Vector2(-0.6, 0.5), 0.34, Color(1.0, 0.78, 0.2))
-	_derp_eye(ey, Vector3(0.085, 0.036, 0.14), Vector3(0.046, 0.044, 0.032), Vector2(0.6, -0.6), 0.34, Color(1.0, 0.78, 0.2))
-	_eyes_part(ey, Vector3(0, 0.04, 0), head)
-	# water-glass droplets drifting round the wings and claws
+	_derp_eye(ey, _on_blob(hc, hr, -0.095, 0.03, -0.02), Vector3(0.052, 0.048, 0.03), Vector2(-0.6, 0.5), 0.34, Color(1.0, 0.78, 0.2))
+	_derp_eye(ey, _on_blob(hc, hr, 0.095, 0.026, -0.02), Vector3(0.046, 0.044, 0.028), Vector2(0.6, -0.6), 0.34, Color(1.0, 0.78, 0.2))
+	_eyes_part(ey, Vector3(0, 0.03, 0), head)
 	var sp := Geo.new()
-	for s in [Vector3(-0.7, 0.8, 0.0), Vector3(0.8, 1.1, 0.1), Vector3(-0.45, 0.3, 0.4), Vector3(0.6, 0.4, 0.35), Vector3(0.9, 0.7, -0.1)]:
-		sp.blob(s, Vector3(0.025, 0.04, 0.025), Color(0.8, 0.95, 1.0, 0.3), Basis.IDENTITY, 8, 6)
+	for s in [Vector3(-0.75, 0.9, 0.0), Vector3(0.85, 1.2, 0.0), Vector3(-0.5, 0.35, 0.5), Vector3(0.62, 0.5, 0.45), Vector3(0.95, 0.8, -0.2)]:
+		sp.tube([s, s + Vector3(0, 0.07, 0)], [0.026, 0.0], [Color(0.8, 0.95, 1.0, 0.3)], 7)
 	_part("Sac", sp, Vector3.ZERO)
 
-# Poison: a happy heap of lime jelly that sits in its own puddle and grows violet toadstools; the bulb on the big cap
-# swells before it spores.
 func _build_gloopcap() -> void:
 	# Poison: a vast lilac jelly sitting in a puddle of itself: a smooth hooded head with a flat grin and two stubby points,
 	# a wobbling belly with soft creases, arms hanging at its sides, round soles turned to the front with three horn spikes.
@@ -771,15 +881,15 @@ func _build_gloopcap() -> void:
 	var g := Geo.new()
 	g.loft(bp, bw, bd, jel, jel_l, 0.55, 32)
 	g.blob(Vector3(0, 0.36, 0.28), Vector3(0.42, 0.34, 0.26), jel_l.lightened(0.04), Basis.IDENTITY, 28, 16)
+	var blc := Vector3(0, 0.36, 0.28)
+	var blr := Vector3(0.42, 0.34, 0.26)
 	for k in 3: # belly creases: soft wavy folds
-		var y := 0.28 + 0.1 * k
+		var y := -0.12 + 0.11 * float(k)
 		var pts: Array = []
-		var rr: Array = []
-		for j in 9:
-			var x := -0.26 + 0.065 * j
-			pts.append(Vector3(x, y + 0.02 * sin(j * 1.6 + k), 0.44 - 0.14 * (x / 0.3) * (x / 0.3) * 0.7))
-			rr.append(0.009)
-		g.tube(pts, rr, [jel_d], 5)
+		for j in 7:
+			var x := -0.2 + 0.066 * float(j) + 0.04 * float(k % 2)
+			pts.append(Vector2(x, y + 0.018 * sin(float(j) * 1.7 + float(k))))
+		_line_on_blob(g, blc, blr, pts, 0.007, jel_d, -0.001)
 	g.blob(Vector3(-0.14, 0.5, 0.35), Vector3(0.1, 0.05, 0.04), gleam, Basis(Vector3.BACK, 0.4), 10, 8)
 	# soles: two big round feet to the front with a pad and three white spikes along the top
 	for sx in [-1.0, 1.0]:
@@ -799,152 +909,161 @@ func _build_gloopcap() -> void:
 	# arms: thick tapered sleeves hanging to the sides, tiny claws
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
-		ar.tube([Vector3(0, 0, 0), Vector3(sx * 0.14, -0.14, 0.02), Vector3(sx * 0.22, -0.3, 0.07)], [0.17, 0.15, 0.12], [jel, jel, jel_d], 14)
-		ar.blob(Vector3(sx * 0.23, -0.32, 0.08), Vector3(0.1, 0.09, 0.09), jel, Basis.IDENTITY, 12, 8)
+		ar.tube([Vector3(-sx * 0.06, 0.04, 0), Vector3(sx * 0.1, -0.12, 0.03), Vector3(sx * 0.17, -0.3, 0.1)], [0.17, 0.16, 0.12], [jel, jel, jel], 16)
+		ar.blob(Vector3(sx * 0.18, -0.33, 0.11), Vector3(0.11, 0.1, 0.1), jel, Basis.IDENTITY, 12, 8)
 		for k in 3:
 			var o := (float(k) - 1.0) * 0.045
-			ar.tube([Vector3(sx * 0.24 + o * sx, -0.37, 0.12), Vector3(sx * 0.26 + o * sx * 1.3, -0.43, 0.15)], [0.02, 0.0], [bone], 6)
-		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.6, 0.68, 0.1))
+			ar.tube([Vector3(sx * 0.2 + o * sx, -0.4, 0.15), Vector3(sx * 0.22 + o * sx * 1.3, -0.46, 0.18)], [0.02, 0.0], [bone], 6)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.5, 0.7, 0.08))
 		_wobble(arm, Vector3(0.04, 0.0, 0.05), 1.3, sx)
-	# head: wide smooth dome inside a jelly hood with two small points, flat grin, two dot eyes
+	# head: a darker jelly hood round a pale face that dips to a point on the brow, two stubby points on top, a flat grin
 	var h := Geo.new()
-	h.blob(Vector3.ZERO, Vector3(0.4, 0.34, 0.33), jel, Basis.IDENTITY, 30, 20)
-	h.blob(Vector3(0, -0.03, 0.12), Vector3(0.3, 0.27, 0.25), jel_l, Basis.IDENTITY, 28, 16)
+	var hc := Vector3.ZERO
+	var hr := Vector3(0.4, 0.34, 0.33)
+	h.blob(hc, hr, jel, Basis.IDENTITY, 30, 20)
+	var fc := Vector3(0, -0.04, 0.1)
+	var frd := Vector3(0.31, 0.27, 0.26)
+	h.blob(fc, frd, jel_l, Basis.IDENTITY, 28, 18)
+	h.tube([Vector3(0, 0.3, 0.2), Vector3(0, 0.22, 0.3), Vector3(0, 0.13, 0.355)], [0.09, 0.06, 0.0], [jel], 10) # the point of the hood
 	for sx in [-1.0, 1.0]:
-		h.tube([Vector3(sx * 0.22, 0.24, 0.0), Vector3(sx * 0.3, 0.36, -0.02), Vector3(sx * 0.31, 0.43, -0.03)], [0.1, 0.075, 0.0], [jel, jel, jel_d], 10)
-	h.blob(Vector3(0, 0.2, 0.26), Vector3(0.14, 0.04, 0.08), jel, Basis(Vector3.RIGHT, -0.4), 14, 8) # the notch of the hood
-	h.tube([Vector3(-0.2, -0.09, 0.3), Vector3(-0.1, -0.13, 0.36), Vector3(0.0, -0.14, 0.375), Vector3(0.1, -0.13, 0.36), Vector3(0.2, -0.09, 0.3)], [0.008, 0.01, 0.011, 0.01, 0.008], [ink], 6)
-	h.blob(Vector3(-0.12, 0.2, 0.2), Vector3(0.1, 0.05, 0.05), gleam, Basis(Vector3.BACK, 0.45), 10, 8)
-	_tongue(h, [Vector3(0.09, -0.13, 0.35), Vector3(0.11, -0.16, 0.385), Vector3(0.115, -0.22, 0.39), Vector3(0.11, -0.27, 0.38)], 0.045)
+		h.tube([Vector3(sx * 0.2, 0.22, 0.0), Vector3(sx * 0.27, 0.36, -0.01), Vector3(sx * 0.29, 0.44, -0.02)], [0.13, 0.09, 0.0], [jel, jel, jel_d], 12)
+	_line_on_blob(h, fc, frd, [Vector2(-0.17, -0.07), Vector2(-0.09, -0.1), Vector2(0, -0.11), Vector2(0.09, -0.1), Vector2(0.17, -0.07)], 0.007, ink, -0.001)
+	h.blob(Vector3(-0.16, 0.2, 0.2), Vector3(0.09, 0.04, 0.04), gleam, Basis(Vector3.BACK, 0.45), 10, 8)
+	_tongue(h, [_on_blob(fc, frd, 0.08, -0.105, -0.02), _on_blob(fc, frd, 0.09, -0.12, 0.012), _on_blob(fc, frd, 0.095, -0.13, 0.02) + Vector3(0, -0.06, 0), _on_blob(fc, frd, 0.095, -0.13, 0.012) + Vector3(0, -0.11, 0)], 0.042)
 	var head := _part("Head", h, Vector3(0, 1.06, 0.1))
 	_wobble(head, Vector3(0.03, 0.06, 0.03), 1.0)
 	var ey := Geo.new()
-	_derp_eye(ey, Vector3(-0.13, 0.05, 0.3), Vector3(0.055, 0.06, 0.035), Vector2(-0.5, 0.6), 0.5)
-	_derp_eye(ey, Vector3(0.13, 0.045, 0.3), Vector3(0.055, 0.06, 0.035), Vector2(0.6, -0.6), 0.5)
+	_derp_eye(ey, _on_blob(fc, frd, -0.13, 0.07, -0.02), Vector3(0.05, 0.055, 0.03), Vector2(-0.5, 0.6), 0.5)
+	_derp_eye(ey, _on_blob(fc, frd, 0.13, 0.065, -0.02), Vector3(0.05, 0.055, 0.03), Vector2(0.6, -0.6), 0.5)
 	_eyes_part(ey, Vector3(0, 0.05, 0), head)
-	# drips off the chin and hood
-	var dr := Geo.new()
-	for s in [[Vector3(0.38, 1.02, 0.2), 0.05], [Vector3(-0.36, 0.95, 0.1), 0.04], [Vector3(0.2, 0.74, 0.32), 0.035]]:
-		dr.tube([s[0], s[0] + Vector3(0, -0.2, 0)], [s[1], 0.0], [jel_l], 8)
-	_part("Sac", dr, Vector3.ZERO)
 
-# Fire: a stocky alley-cat boxer. Coal fur, linen wraps, mitts whose knuckles glow like stoked coals, a singed
-# neckerchief, one chewed ear and an ember on the end of its bottlebrush tail.
+# Fire: a barrel-chested alley-cat brawler in a wide fighting stance: charcoal-violet fur with dark slash stripes, a
+# spiked mane over the shoulders, a studded belt wreathed in violet fire, banded wrists and ankles, both clawed hands
+# raised in flame, a roaring mouth full of fangs and a bristling tail that burns at the tip.
 func _build_sootfist() -> void:
-	# Fire: a barrel-chested alley-cat brawler in a wide fighting crouch: charcoal-violet fur with slashes of stripe, spiked
-	# shoulder pads, a belt of violet fire studded with spikes, banded wrists, claws wreathed in flame and a tail that burns.
-	var fur := Color(0.28, 0.23, 0.34)
-	var fur_l := Color(0.42, 0.35, 0.48)
-	var fur_d := Color(0.15, 0.12, 0.2)
+	var fur := Color(0.3, 0.25, 0.37)
+	var fur_l := Color(0.45, 0.38, 0.52)
+	var fur_d := Color(0.16, 0.13, 0.21)
 	var flame := Color(0.72, 0.5, 1.0, 0.25)
-	var flame_r := Color(0.95, 0.35, 0.5, 0.25)
-	var band := Color(0.8, 0.22, 0.3)
-	var bone := Color(0.95, 0.93, 0.9)
-	var steel := Color(0.16, 0.15, 0.2)
-	var bp := [Vector3(0, 0.46, -0.02), Vector3(0, 0.55, 0.0), Vector3(0, 0.7, 0.03), Vector3(0, 0.86, 0.06), Vector3(0, 1.0, 0.08), Vector3(0, 1.1, 0.07), Vector3(0, 1.16, 0.05)]
-	var bw := [0.0, 0.28, 0.28, 0.34, 0.46, 0.42, 0.24]
-	var bd := [0.0, 0.2, 0.2, 0.23, 0.27, 0.25, 0.16]
+	var flame_r := Color(0.95, 0.4, 0.55, 0.25)
+	var band := Color(0.82, 0.24, 0.32)
+	var bone := Color(0.96, 0.94, 0.9)
+	var steel := Color(0.17, 0.16, 0.21)
 	var g := Geo.new()
-	g.loft(bp, bw, bd, fur, fur_l, 0.45, 30)
-	# abs and pecs
-	for k in 3:
-		for sx in [-1.0, 1.0]:
-			g.blob(Vector3(sx * 0.075, 0.6 + 0.085 * k, 0.17 - 0.005 * k), Vector3(0.07, 0.04, 0.04), fur_l.lightened(0.05), Basis.IDENTITY, 10, 8)
+	# torso: a wide chest over a narrower waist
+	var cc := Vector3(0, 1.0, 0.03)
+	var cr := Vector3(0.4, 0.3, 0.27)
+	g.blob(cc, cr, fur, Basis.IDENTITY, 30, 20)
+	g.tube([Vector3(0, 0.56, 0.0), Vector3(0, 0.74, 0.02), Vector3(0, 0.9, 0.03)], [0.27, 0.26, 0.3], [fur], 20)
 	for sx in [-1.0, 1.0]:
-		g.blob(Vector3(sx * 0.14, 1.0, 0.2), Vector3(0.14, 0.1, 0.08), fur_l, Basis.IDENTITY, 14, 10)
-	# stripe slashes on the flanks and thighs
-	for st in [[Vector3(0.36, 0.95, 0.0), Vector3(0.28, 0.82, -0.05)], [Vector3(0.38, 0.82, 0.02), Vector3(0.28, 0.7, -0.06)], [Vector3(-0.36, 0.95, 0.0), Vector3(-0.27, 0.8, -0.06)]]:
-		g.tube([st[0], st[1]], [0.025, 0.0], [fur_d], 6)
-	# legs: bent and wide, big feet with dark claws, banded ankles
+		g.blob(cc + Vector3(sx * 0.15, 0.03, 0.13), Vector3(0.18, 0.13, 0.13), fur_l, Basis.IDENTITY, 18, 12) # pecs
+		for k in 3: # abs
+			g.blob(Vector3(sx * 0.07, 0.64 + 0.085 * k, 0.215 + 0.008 * k), Vector3(0.065, 0.04, 0.045), fur_l, Basis.IDENTITY, 10, 8)
+		for k in 2: # flank slashes
+			g.tube([Vector3(sx * 0.37, 1.02 - 0.12 * k, 0.12), Vector3(sx * 0.3, 0.95 - 0.12 * k, 0.21), Vector3(sx * 0.2, 0.9 - 0.12 * k, 0.25)], [0.0, 0.022, 0.0], [fur_d], 6)
+	for k in 5: # chest tuft
+		var a := -0.5 + 0.25 * float(k)
+		g.tube([Vector3(sin(a) * 0.05, 1.03, 0.29), Vector3(sin(a) * 0.09, 0.93, 0.33)], [0.03, 0.0], [fur_l], 6)
+	# hips and legs: thighs splayed wide, banded ankles, clawed feet
+	g.blob(Vector3(0, 0.5, 0.0), Vector3(0.3, 0.17, 0.22), fur, Basis.IDENTITY, 20, 12)
 	for sx in [-1.0, 1.0]:
-		g.blob(Vector3(sx * 0.27, 0.36, 0.02), Vector3(0.17, 0.26, 0.2), fur, Basis(Vector3.BACK, sx * 0.25), 18, 12)
-		g.tube([Vector3(sx * 0.3, 0.28, 0.04), Vector3(sx * 0.36, 0.15, 0.06), Vector3(sx * 0.38, 0.06, 0.1)], [0.11, 0.085, 0.08], [fur, fur, fur_d], 12)
-		g.tube([Vector3(sx * 0.365, 0.17, 0.065), Vector3(sx * 0.372, 0.13, 0.075)], [0.098, 0.098], [band], 12)
-		g.blob(Vector3(sx * 0.38, 0.04, 0.17), Vector3(0.09, 0.045, 0.14), fur_d, Basis.IDENTITY, 12, 8)
-		_claws(g, Vector3(sx * 0.38, 0.035, 0.29), Vector3(0, -0.05, 1), 3, 0.055, 0.018, 0.08, Color(0.78, 0.7, 0.85))
-		g.tube([Vector3(sx * 0.22, 0.5, 0.1), Vector3(sx * 0.3, 0.42, 0.14)], [0.025, 0.0], [fur_d], 6)
-	# belt of fire with spikes
+		g.tube([Vector3(sx * 0.17, 0.48, 0.02), Vector3(sx * 0.36, 0.3, 0.08), Vector3(sx * 0.42, 0.13, 0.04), Vector3(sx * 0.43, 0.07, 0.06)], [0.17, 0.15, 0.1, 0.09], [fur, fur, fur, fur_d], 16)
+		g.tube([Vector3(sx * 0.415, 0.17, 0.045), Vector3(sx * 0.425, 0.11, 0.045)], [0.105, 0.1], [band], 14)
+		g.blob(Vector3(sx * 0.44, 0.05, 0.15), Vector3(0.1, 0.05, 0.16), fur_d, Basis.IDENTITY, 14, 8)
+		_claws(g, Vector3(sx * 0.44, 0.04, 0.28), Vector3(0, -0.04, 1), 3, 0.06, 0.022, 0.09, Color(0.8, 0.72, 0.88))
+		g.tube([Vector3(sx * 0.2, 0.42, 0.17), Vector3(sx * 0.3, 0.36, 0.21), Vector3(sx * 0.4, 0.34, 0.16)], [0.0, 0.02, 0.0], [fur_d], 6) # thigh slash
+	# belt: a dark strap with steel studs, fire licking up from it
 	var belt: Array = []
 	var br: Array = []
 	for k in 25:
 		var a := TAU * float(k) / 24.0
-		belt.append(Vector3(sin(a) * 0.33, 0.55 + 0.03 * sin(a * 6.0), cos(a) * 0.25))
-		br.append(0.04)
+		belt.append(Vector3(sin(a) * 0.29, 0.57, cos(a) * 0.235))
+		br.append(0.045)
 	g.tube(belt, br, [fur_d], 8)
-	for k in 12:
-		var a := TAU * float(k) / 12.0
-		var p := Vector3(sin(a) * 0.335, 0.55, cos(a) * 0.255)
-		g.tube([p, p + Vector3(sin(a) * 0.05, 0.0, cos(a) * 0.05)], [0.016, 0.0], [steel], 5)
-		_flame(g, p + Vector3(0, 0.0, 0), Vector3(sin(a) * 0.15, 1.0, cos(a) * 0.15), 0.2 + 0.05 * float(k % 3), 0.055, flame if k % 2 == 0 else flame_r, 0.25)
-	for k in 3:
-		var a := -0.5 + 0.5 * float(k)
-		var p := Vector3(sin(a) * 0.33, 0.55, cos(a) * 0.26)
-		g.tube([p, p + Vector3(sin(a) * 0.1, 0.0, cos(a) * 0.1)], [0.035, 0.0], [steel], 7)
+	for k in 9:
+		var a := -1.6 + 0.4 * float(k)
+		var p := Vector3(sin(a) * 0.3, 0.57, cos(a) * 0.245)
+		var out := Vector3(sin(a), 0, cos(a))
+		if k % 2 == 0:
+			g.tube([p, p + out * 0.085], [0.036, 0.0], [steel], 8)
+		_flame(g, p + out * 0.03 + Vector3(0, 0.02, 0), Vector3(out.x * 0.5, 1.0, out.z * 0.5), 0.17 + 0.04 * float(k % 3), 0.045, flame if k % 2 == 1 else flame_r, 0.3 if k % 2 == 0 else -0.3)
 	_part("Body", g, Vector3.ZERO)
-	# arms: heavy biceps, banded wrists, fists wreathed in fire, spiked shoulder pads
+	# arms: both raised, elbows out, hands open with long claws, fire round each hand
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
-		var raised: bool = sx > 0.0
-		var elbow := Vector3(sx * 0.26, -0.16, 0.05)
-		var wrist := Vector3(sx * 0.4, (0.05 if raised else -0.28), 0.18)
-		ar.blob(Vector3(sx * 0.03, -0.04, 0.0), Vector3(0.2, 0.2, 0.19), fur, Basis.IDENTITY, 18, 12)
-		ar.tube([Vector3(0, 0, 0), elbow, wrist], [0.15, 0.14, 0.115], [fur, fur, fur_d], 14)
-		ar.tube([wrist - Vector3(0, 0.0, 0.0), wrist + Vector3(sx * 0.03, 0.05 if raised else -0.04, 0.03)], [0.125, 0.125], [band], 14)
-		ar.blob(wrist + Vector3(sx * 0.06, 0.12 if raised else -0.06, 0.07), Vector3(0.12, 0.12, 0.1), fur_d, Basis.IDENTITY, 14, 10)
-		var fp := wrist + Vector3(sx * 0.06, 0.12 if raised else -0.06, 0.07)
+		var elbow := Vector3(sx * 0.3, -0.12, 0.06)
+		var wrist := Vector3(sx * 0.42, 0.12 if sx > 0.0 else 0.0, 0.2)
+		ar.blob(Vector3(sx * 0.03, 0.0, 0.0), Vector3(0.2, 0.19, 0.19), fur, Basis.IDENTITY, 18, 14) # shoulder
+		ar.tube([Vector3(sx * 0.04, -0.02, 0.0), elbow, wrist], [0.15, 0.135, 0.11], [fur, fur, fur], 16)
+		ar.tube([elbow.lerp(wrist, 0.62), elbow.lerp(wrist, 0.86)], [0.125, 0.12], [band], 14)
+		var hand := wrist + Vector3(sx * 0.04, 0.1, 0.05)
+		ar.blob(hand, Vector3(0.11, 0.11, 0.08), fur_d, Basis.IDENTITY, 16, 12)
 		for k in 4:
-			var o := (float(k) - 1.5) * 0.05
-			ar.tube([fp + Vector3(o, 0.04, 0.06), fp + Vector3(o * 1.6, 0.12 if raised else 0.04, 0.14), fp + Vector3(o * 2.0, 0.17 if raised else 0.0, 0.2)], [0.028, 0.022, 0.0], [fur_d, fur_d, bone], 7)
-		for k in 3:
-			_flame(ar, fp + Vector3(-0.08 + 0.08 * float(k), 0.06, -0.02), Vector3(-0.2 + 0.2 * float(k), 1.0, 0.0), 0.35 + 0.06 * float(k), 0.075, flame if k != 1 else flame_r, 0.3)
-		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.42, 1.0, 0.04))
-		_wobble(arm, Vector3(0.08, 0.0, 0.05), 1.6, sx)
-		var pad := Geo.new()
-		pad.blob(Vector3.ZERO, Vector3(0.17, 0.12, 0.17), fur_d, Basis.IDENTITY, 16, 10)
-		for k in 3:
-			var a := -0.5 + 0.5 * float(k)
-			pad.tube([Vector3(sin(a) * 0.1, 0.07, cos(a) * 0.1 - 0.02), Vector3(sin(a) * 0.14 + sx * 0.1, 0.27 + 0.03 * float(k % 2), cos(a) * 0.1 - 0.08)], [0.055, 0.0], [steel], 7)
-		_part("PadL" if sx < 0.0 else "PadR", pad, Vector3(sx * 0.47, 1.1, -0.02))
-	# tail: a bristled tail with a plume of fire
-	var tl := Geo.new()
-	var tpts := [Vector3(0, 0, 0), Vector3(0.1, 0.0, -0.18), Vector3(0.26, 0.08, -0.3), Vector3(0.44, 0.2, -0.32)]
-	tl.tube(tpts, [0.07, 0.065, 0.06, 0.055], [fur, fur, fur, fur_d], 10)
-	for k in 3:
-		var b: Vector3 = (tpts[k] as Vector3).lerp(tpts[k + 1], 0.5)
-		tl.tube([b + Vector3(0, 0.04, 0), b + Vector3(0, 0.12, -0.03)], [0.03, 0.0], [fur_d], 6)
-	for k in 3:
-		_flame(tl, (tpts[3] as Vector3) + Vector3(0, 0.02, 0), Vector3(-0.2 + 0.2 * float(k), 1.0, 0.0), 0.4 + 0.06 * float(k), 0.08, flame if k != 1 else flame_r, 0.3)
-	var tail := _part("Tail", tl, Vector3(0, 0.5, -0.2))
-	tail.scale = Vector3.ONE * 1.2
-	_wobble(tail, Vector3(0.0, 0.15, 0.05), 1.3)
-	# head: broad cat skull, roaring, tufted ears, whiskers, spiked mane
-	var h := Geo.new()
-	h.blob(Vector3(0, 0.0, 0.0), Vector3(0.27, 0.22, 0.23), fur, Basis.IDENTITY, 24, 16)
-	h.blob(Vector3(0, -0.07, 0.15), Vector3(0.18, 0.12, 0.15), fur_l, Basis.IDENTITY, 18, 12)
-	h.blob(Vector3(0, -0.145, 0.15), Vector3(0.13, 0.045, 0.13), Color(0.4, 0.07, 0.15), Basis.IDENTITY, 14, 8) # open mouth
+			var a := (float(k) - 1.5) * 0.42
+			var d := Vector3(sin(a), cos(a), 0.25).normalized()
+			ar.tube([hand + d * 0.07, hand + d * 0.17 + Vector3(0, 0, 0.04), hand + d * 0.24 + Vector3(0, -0.01, 0.11)], [0.03, 0.025, 0.0], [fur_d, fur_d, bone], 8)
+		ar.tube([hand + Vector3(-sx * 0.08, -0.03, 0.03), hand + Vector3(-sx * 0.16, 0.02, 0.1)], [0.03, 0.0], [fur_d, bone], 8) # thumb
+		_flame(ar, hand + Vector3(sx * 0.06, 0.0, -0.06), Vector3(sx * 0.3, 1.0, 0.0), 0.42, 0.085, flame, sx * 0.35)
+		_flame(ar, hand + Vector3(-sx * 0.05, 0.02, -0.07), Vector3(-sx * 0.2, 1.0, 0.0), 0.32, 0.065, flame_r, -sx * 0.4)
+		_flame(ar, hand + Vector3(sx * 0.1, -0.1, -0.04), Vector3(sx * 0.8, 0.6, 0.0), 0.26, 0.06, flame, sx * 0.4)
+		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.44, 1.07, 0.04))
+		_wobble(arm, Vector3(0.06, 0.0, 0.04), 1.6, sx)
+	# mane: big dark fur spikes fanning off the shoulders and the back of the neck
+	var mn := Geo.new()
 	for sx in [-1.0, 1.0]:
-		h.tube([Vector3(sx * 0.06, -0.11, 0.26), Vector3(sx * 0.065, -0.17, 0.25)], [0.02, 0.0], [bone], 6) # upper fangs
-		h.tube([Vector3(sx * 0.07, -0.18, 0.2), Vector3(sx * 0.07, -0.13, 0.21)], [0.016, 0.0], [bone], 6)
-		h.tube([Vector3(sx * 0.2, 0.15, 0.0), Vector3(sx * 0.3, 0.38, -0.04), Vector3(sx * 0.33, 0.45, -0.04)], [0.1, 0.07, 0.0], [fur, fur_d, fur_d], 8) # ear
-		h.blob(Vector3(sx * 0.24, 0.24, 0.02), Vector3(0.05, 0.08, 0.02), Color(0.7, 0.4, 0.5), Basis(Vector3.BACK, -sx * 0.35), 8, 6)
-		for k in 3:
-			h.tube([Vector3(sx * 0.12, -0.03 - 0.025 * k, 0.26), Vector3(sx * (0.3 + 0.03 * k), -0.01 - 0.05 * k, 0.2)], [0.006, 0.0], [bone], 4) # whiskers
-		for k in 3:
-			h.tube([Vector3(sx * (0.2 + 0.02 * k), 0.0 - 0.06 * k, 0.0), Vector3(sx * (0.34 + 0.02 * k), 0.02 - 0.12 * k, -0.07)], [0.05, 0.0], [fur_d], 6) # cheek spikes
+		for k in 4:
+			var a := 0.3 + 0.38 * float(k)
+			mn.tube([Vector3(sx * 0.3, 1.16, -0.06), Vector3(sx * (0.3 + sin(a) * 0.34), 1.16 + cos(a) * 0.34, -0.14)], [0.085, 0.0], [fur_d], 8)
 	for k in 5:
-		h.tube([Vector3((float(k) - 2.0) * 0.06, 0.18, -0.05), Vector3((float(k) - 2.0) * 0.07, 0.31 - 0.03 * absf(float(k) - 2.0), -0.1)], [0.04, 0.0], [fur_d], 6)
-	h.blob(Vector3(0, 0.0, 0.265), Vector3(0.035, 0.025, 0.02), Color(0.8, 0.45, 0.55), Basis.IDENTITY, 8, 6)
-	_tongue(h, [Vector3(0.0, -0.14, 0.22), Vector3(0.02, -0.17, 0.26), Vector3(0.04, -0.23, 0.265), Vector3(0.04, -0.28, 0.26)], 0.045)
-	var head := _part("Head", h, Vector3(0, 1.27, 0.1))
-	head.scale = Vector3.ONE * 1.3
+		mn.tube([Vector3((float(k) - 2.0) * 0.11, 1.2, -0.16), Vector3((float(k) - 2.0) * 0.15, 1.36, -0.34)], [0.08, 0.0], [fur_d], 8)
+	_part("Mane", mn, Vector3.ZERO)
+	# tail
+	var tl := Geo.new()
+	var tpts := [Vector3(0, 0, 0), Vector3(0.12, -0.02, -0.18), Vector3(0.3, 0.04, -0.3), Vector3(0.48, 0.16, -0.32)]
+	tl.tube(tpts, [0.08, 0.085, 0.095, 0.09], [fur, fur, fur, fur_d], 12)
+	for k in 7:
+		var u := 0.2 + 0.12 * float(k)
+		var seg := mini(int(u * 3.0), 2)
+		var b: Vector3 = (tpts[seg] as Vector3).lerp(tpts[seg + 1], u * 3.0 - float(seg))
+		var sgn := 1.0 if k % 2 == 0 else -1.0
+		tl.tube([b + Vector3(0, 0.05 * sgn, 0), b + Vector3(0.07, 0.17 * sgn + 0.03, -0.04)], [0.055, 0.0], [fur_d], 7)
+	_flame(tl, tpts[3], Vector3(0.3, 1.0, 0.0), 0.46, 0.1, flame, 0.4)
+	_flame(tl, (tpts[3] as Vector3) + Vector3(0.0, 0.0, 0.03), Vector3(-0.2, 1.0, 0.0), 0.3, 0.07, flame_r, -0.4)
+	var tail := _part("Tail", tl, Vector3(0.05, 0.52, -0.2))
+	_wobble(tail, Vector3(0.0, 0.15, 0.05), 1.3)
+	# head
+	var h := Geo.new()
+	var hc := Vector3.ZERO
+	var hr := Vector3(0.27, 0.23, 0.24)
+	h.blob(hc, hr, fur, Basis.IDENTITY, 26, 18)
+	var mc := Vector3(0, -0.07, 0.13)
+	var mr := Vector3(0.17, 0.11, 0.15)
+	h.blob(mc, mr, fur_l, Basis.IDENTITY, 20, 14) # muzzle
+	h.blob(Vector3(0, -0.13, 0.17), Vector3(0.115, 0.07, 0.1), Color(0.42, 0.07, 0.16), Basis.IDENTITY, 16, 10) # open mouth
+	h.blob(Vector3(0, -0.19, 0.13), Vector3(0.12, 0.04, 0.12), fur_l, Basis.IDENTITY, 14, 8) # lower jaw
+	for sx in [-1.0, 1.0]:
+		h.tube([Vector3(sx * 0.07, -0.085, 0.26), Vector3(sx * 0.072, -0.15, 0.255)], [0.022, 0.0], [bone], 7) # upper fangs
+		h.tube([Vector3(sx * 0.03, -0.09, 0.275), Vector3(sx * 0.03, -0.12, 0.272)], [0.014, 0.0], [bone], 6)
+		h.tube([Vector3(sx * 0.075, -0.19, 0.21), Vector3(sx * 0.075, -0.135, 0.22)], [0.018, 0.0], [bone], 6) # lower fangs
+		# ear: a tall triangle with a pink inside
+		h.tube([Vector3(sx * 0.17, 0.14, -0.02), Vector3(sx * 0.24, 0.3, -0.04), Vector3(sx * 0.27, 0.42, -0.05)], [0.11, 0.075, 0.0], [fur, fur, fur_d], 10)
+		h.tube([Vector3(sx * 0.18, 0.17, 0.045), Vector3(sx * 0.235, 0.29, 0.02), Vector3(sx * 0.26, 0.37, 0.0)], [0.05, 0.035, 0.0], [Color(0.75, 0.42, 0.52)], 8)
+		for k in 3: # whiskers
+			h.tube([_on_blob(mc, mr, sx * 0.11, 0.03 - 0.025 * k, -0.004), _on_blob(mc, mr, sx * 0.11, 0.03 - 0.025 * k, 0.0) + Vector3(sx * 0.2, 0.03 - 0.04 * k, -0.04)], [0.006, 0.0], [bone], 4)
+		for k in 3: # cheek ruff
+			h.tube([Vector3(sx * 0.2, -0.02 - 0.06 * k, 0.0), Vector3(sx * (0.36 - 0.03 * k), -0.03 - 0.12 * k, -0.06)], [0.06, 0.0], [fur_d], 7)
+		h.tube([Vector3(sx * 0.03, 0.115, 0.2), Vector3(sx * 0.11, 0.135, 0.17), Vector3(sx * 0.19, 0.1, 0.1)], [0.012, 0.028, 0.012], [fur_d], 6) # heavy brow
+	for k in 5: # crown tufts
+		h.tube([Vector3((float(k) - 2.0) * 0.05, 0.19, -0.02), Vector3((float(k) - 2.0) * 0.07, 0.33 - 0.03 * absf(float(k) - 2.0), -0.08)], [0.045, 0.0], [fur_d], 7)
+	h.blob(_on_blob(mc, mr, 0.0, 0.045, 0.004), Vector3(0.032, 0.022, 0.016), Color(0.82, 0.48, 0.58), Basis.IDENTITY, 8, 6) # nose
+	_tongue(h, [Vector3(0.0, -0.16, 0.19), Vector3(0.02, -0.18, 0.25), Vector3(0.035, -0.23, 0.265), Vector3(0.035, -0.29, 0.255)], 0.045)
+	var head := _part("Head", h, Vector3(0, 1.36, 0.1))
 	_wobble(head, Vector3(0.04, 0.1, 0.03), 1.0)
 	var ey := Geo.new()
-	_derp_eye(ey, Vector3(-0.1, 0.06, 0.19), Vector3(0.062, 0.05, 0.036), Vector2(-0.6, 0.5), 0.34, Color(0.95, 0.3, 0.3))
-	_derp_eye(ey, Vector3(0.1, 0.055, 0.19), Vector3(0.056, 0.046, 0.034), Vector2(0.6, -0.6), 0.34, Color(0.95, 0.3, 0.3))
-	_eyes_part(ey, Vector3(0, 0.06, 0), head)
+	_derp_eye(ey, _on_blob(hc, hr, -0.105, 0.055, -0.022), Vector3(0.062, 0.05, 0.034), Vector2(-0.6, 0.5), 0.34, Color(0.95, 0.3, 0.3))
+	_derp_eye(ey, _on_blob(hc, hr, 0.105, 0.05, -0.022), Vector3(0.056, 0.046, 0.032), Vector2(0.6, -0.6), 0.34, Color(0.95, 0.3, 0.3))
+	_eyes_part(ey, Vector3(0, 0.055, 0), head)
 
-# Water: a turtle pup under a dome of pink jelly. Bubbles and a lost starfish ride on the shell, it drips, and a dollop
-# of the stuff sits on its head like a cap.
 func _build_jelliback() -> void:
 	# Water: a glossy pink jelly turtle standing on bent legs, a lilac shell with a pale rim on its back, a curled
 	# spiral tail, a smooth dome of a head and a wide flat smile. Wet drips and puddle blobs sit round its feet.
@@ -963,10 +1082,18 @@ func _build_jelliback() -> void:
 	g.loft(tp, tw, td, pink, pink_l, 0.55, 28)
 	# plastron: four pale plates pressed on the belly, divided by faint seams
 	g.blob(Vector3(0, 0.52, 0.17), Vector3(0.22, 0.27, 0.12), pink_l, Basis.IDENTITY, 24, 14)
+	var plc := Vector3(0, 0.52, 0.17)
+	var plr := Vector3(0.22, 0.27, 0.12)
+	var seam := pink.darkened(0.1)
 	for k in 3:
-		var y := 0.4 + 0.1 * k
-		g.tube([Vector3(-0.21, y, 0.14), Vector3(-0.1, y + 0.01, 0.255), Vector3(0.0, y + 0.015, 0.275), Vector3(0.1, y + 0.01, 0.255), Vector3(0.21, y, 0.14)], [0.0, 0.006, 0.007, 0.006, 0.0], [pink.darkened(0.12)], 5)
-	g.tube([Vector3(0.0, 0.34, 0.255), Vector3(0.0, 0.5, 0.285), Vector3(0.0, 0.66, 0.26)], [0.006, 0.007, 0.006], [pink.darkened(0.12)], 5)
+		var y := -0.13 + 0.12 * float(k)
+		var half := 0.19 * sqrt(1.0 - (y / 0.27) * (y / 0.27))
+		var sp: Array = []
+		for j in 7:
+			var x := lerpf(-half, half, float(j) / 6.0)
+			sp.append(Vector2(x, y + 0.015 * (1.0 - (x / half) * (x / half))))
+		_line_on_blob(g, plc, plr, sp, 0.005, seam, -0.001)
+	_line_on_blob(g, plc, plr, [Vector2(0, -0.22), Vector2(0, -0.1), Vector2(0, 0.02), Vector2(0, 0.14), Vector2(0, 0.22)], 0.005, seam, -0.001)
 	# legs: round thighs, shins, wide three-toed feet
 	for sx in [-1.0, 1.0]:
 		g.blob(Vector3(sx * 0.2, 0.3, 0.0), Vector3(0.17, 0.18, 0.19), pink, Basis.IDENTITY, 18, 12)
@@ -1013,31 +1140,32 @@ func _build_jelliback() -> void:
 	_wobble(tail, Vector3(0.0, 0.0, 0.1), 1.6)
 	# arms: one flung out to the side, one bent across the chest
 	var a1 := Geo.new()
-	a1.tube([Vector3(0, 0, 0), Vector3(-0.15, -0.04, 0.05), Vector3(-0.3, 0.0, 0.12)], [0.11, 0.09, 0.07], [pink, pink, blue], 12)
-	a1.blob(Vector3(-0.33, 0.0, 0.13), Vector3(0.06, 0.04, 0.09), blue.lerp(pink, 0.4), Basis(Vector3.UP, 0.4), 12, 8)
+	a1.tube([Vector3(0.05, 0.02, 0), Vector3(-0.1, -0.05, 0.05), Vector3(-0.21, -0.04, 0.11)], [0.11, 0.1, 0.08], [pink, pink, blue], 12)
+	a1.blob(Vector3(-0.24, -0.04, 0.13), Vector3(0.075, 0.06, 0.075), blue.lerp(pink, 0.4), Basis(Vector3.UP, 0.4), 12, 8)
 	var arm_l := _part("ArmL", a1, Vector3(-0.25, 0.7, 0.05))
 	_wobble(arm_l, Vector3(0.0, 0.0, 0.14), 1.5, 0.0)
 	var a2 := Geo.new()
-	a2.tube([Vector3(0, 0, 0), Vector3(0.07, -0.12, 0.08), Vector3(0.0, -0.2, 0.17)], [0.11, 0.095, 0.075], [pink, pink, blue], 12)
-	a2.blob(Vector3(-0.01, -0.215, 0.185), Vector3(0.065, 0.045, 0.06), blue.lerp(pink, 0.4), Basis.IDENTITY, 12, 8)
+	a2.tube([Vector3(-0.05, 0.02, 0), Vector3(0.08, -0.1, 0.08), Vector3(0.06, -0.19, 0.17)], [0.11, 0.1, 0.08], [pink, pink, blue], 12)
+	a2.blob(Vector3(0.055, -0.21, 0.19), Vector3(0.075, 0.06, 0.07), blue.lerp(pink, 0.4), Basis.IDENTITY, 12, 8)
 	var arm_r := _part("ArmR", a2, Vector3(0.27, 0.68, 0.04))
 	_wobble(arm_r, Vector3(0.1, 0.0, 0.0), 1.3, 1.0)
 	# head: one smooth dome, flat wide smile, tiny nostrils
 	var h := Geo.new()
 	h.blob(Vector3(0, 0.0, 0.0), Vector3(0.33, 0.3, 0.32), pink, Basis.IDENTITY, 30, 20)
 	h.blob(Vector3(0, -0.075, 0.12), Vector3(0.28, 0.2, 0.24), pink.lerp(pink_l, 0.35), Basis.IDENTITY, 24, 14)
-	h.blob(Vector3(0, -0.01, 0.335), Vector3(0.07, 0.04, 0.045), pink, Basis.IDENTITY, 12, 8)
-	h.tube([Vector3(-0.25, -0.1, 0.24), Vector3(-0.16, -0.16, 0.34), Vector3(0.0, -0.19, 0.375), Vector3(0.16, -0.16, 0.34), Vector3(0.25, -0.1, 0.24)], [0.008, 0.01, 0.011, 0.01, 0.008], [ink], 6)
+	var fc := Vector3(0, -0.075, 0.12)
+	var frd := Vector3(0.28, 0.2, 0.24)
+	_line_on_blob(h, fc, frd, [Vector2(-0.2, -0.015), Vector2(-0.13, -0.05), Vector2(-0.05, -0.062), Vector2(0, -0.05), Vector2(0.05, -0.062), Vector2(0.13, -0.05), Vector2(0.2, -0.015)], 0.007, ink, -0.001)
 	for sx in [-1.0, 1.0]:
-		h.blob(Vector3(sx * 0.016, 0.0, 0.375), Vector3(0.007, 0.007, 0.005), ink, Basis.IDENTITY, 6, 4)
+		h.blob(_on_blob(fc, frd, sx * 0.02, 0.03, 0.0), Vector3(0.007, 0.007, 0.004), ink, Basis.IDENTITY, 6, 4)
 	h.blob(Vector3(-0.12, 0.17, 0.15), Vector3(0.1, 0.045, 0.05), Color(1, 1, 1, 0.3), Basis(Vector3.BACK, 0.5), 10, 8)
 	h.blob(Vector3(0.22, 0.12, 0.1), Vector3(0.03, 0.12, 0.05), wet, Basis.IDENTITY, 8, 8) # a drip down the temple
-	_tongue(h, [Vector3(0.12, -0.17, 0.36), Vector3(0.14, -0.2, 0.38), Vector3(0.145, -0.26, 0.385), Vector3(0.14, -0.31, 0.375)], 0.035)
+	_tongue(h, [_on_blob(fc, frd, 0.1, -0.055, -0.02), _on_blob(fc, frd, 0.11, -0.07, 0.012), _on_blob(fc, frd, 0.115, -0.08, 0.02) + Vector3(0, -0.05, 0), _on_blob(fc, frd, 0.115, -0.08, 0.012) + Vector3(0, -0.095, 0)], 0.032)
 	var head := _part("Head", h, Vector3(0, 0.99, 0.06))
 	_wobble(head, Vector3(0.03, 0.08, 0.02), 1.0)
 	var ey := Geo.new()
-	_derp_eye(ey, Vector3(-0.115, 0.06, 0.27), Vector3(0.05, 0.055, 0.03), Vector2(0.7, 0.6), 0.5)
-	_derp_eye(ey, Vector3(0.115, 0.055, 0.27), Vector3(0.05, 0.055, 0.03), Vector2(-0.4, -0.7), 0.5)
+	_derp_eye(ey, _on_blob(fc, frd, -0.12, 0.1, -0.018) - Vector3(0, 0.055, 0), Vector3(0.042, 0.046, 0.026), Vector2(0.7, 0.6), 0.5)
+	_derp_eye(ey, _on_blob(fc, frd, 0.12, 0.095, -0.018) - Vector3(0, 0.055, 0), Vector3(0.042, 0.046, 0.026), Vector2(-0.4, -0.7), 0.5)
 	_eyes_part(ey, Vector3(0, 0.055, 0), head)
 	# puddle round the feet
 	var pd := Geo.new()
@@ -1046,8 +1174,6 @@ func _build_jelliback() -> void:
 		pd.blob(s, Vector3(0.04, 0.03, 0.04), Color(0.72, 0.9, 1.0, 0.45), Basis.IDENTITY, 8, 6)
 	_part("Puddle", pd, Vector3.ZERO)
 
-# Earth: a loaf-round glutton. Golden, toasted on top and scored like bread, cheeks stuffed, a sprout on its head, and
-# a half-eaten gourd it will not put down.
 func _build_nibbloaf() -> void:
 	# Earth: a plump honey-yellow glutton sitting in the grass, hugging a bitten gourd. Long tipped ears, cream belly and
 	# face mask, berry cheeks, banded back, spiked soles turned to the front and a broad notched plume of a tail.
@@ -1094,11 +1220,11 @@ func _build_nibbloaf() -> void:
 	# arms hugging the gourd
 	for sx in [-1.0, 1.0]:
 		var ar := Geo.new()
-		ar.tube([Vector3(0, 0, 0), Vector3(sx * 0.11, -0.07, 0.17), Vector3(-sx * 0.12, 0.04, 0.35), Vector3(-sx * 0.2, 0.11, 0.38)], [0.12, 0.105, 0.09, 0.08], [fur], 14)
-		ar.blob(Vector3(-sx * 0.22, 0.12, 0.395), Vector3(0.085, 0.075, 0.075), fur, Basis.IDENTITY, 14, 10)
+		ar.tube([Vector3(-sx * 0.04, 0.02, 0), Vector3(sx * 0.08, -0.13, 0.16), Vector3(-sx * 0.1, -0.06, 0.33), Vector3(-sx * 0.21, 0.03, 0.39)], [0.115, 0.1, 0.085, 0.075], [fur], 14)
+		ar.blob(Vector3(-sx * 0.235, 0.045, 0.4), Vector3(0.075, 0.07, 0.07), fur, Basis.IDENTITY, 14, 10)
 		for k in 3:
 			var o := (float(k) - 1.0) * 0.04
-			ar.tube([Vector3(-sx * 0.2 + o * 0.4, 0.17 + o * 0.2, 0.455), Vector3(-sx * 0.2 + o * 0.5, 0.19 + o * 0.25, 0.49)], [0.016, 0.0], [bone], 6)
+			ar.tube([Vector3(-sx * 0.25 + o * 0.3, 0.06 + o, 0.455), Vector3(-sx * 0.26 + o * 0.4, 0.07 + o * 1.2, 0.49)], [0.016, 0.0], [bone], 6)
 		var arm := _part("ArmL" if sx < 0.0 else "ArmR", ar, Vector3(sx * 0.4, 0.62, 0.05))
 		_wobble(arm, Vector3(0.03, 0.0, 0.02), 1.4, sx)
 	# the gourd: orange, bitten, ringed with white spikes, a green calyx at the base
@@ -1110,22 +1236,25 @@ func _build_nibbloaf() -> void:
 	for k in 5:
 		var a := -0.9 + 0.45 * k
 		fr.tube([Vector3(sin(a) * 0.12, -0.02 - 0.01 * k, cos(a) * 0.115), Vector3(sin(a) * 0.17, -0.03 - 0.01 * k, cos(a) * 0.17)], [0.024, 0.0], [bone], 6)
-	_part("Fruit", fr, Vector3(0, 0.66, 0.44))
+	var fruit := _part("Fruit", fr, Vector3(0, 0.67, 0.5))
+	fruit.scale = Vector3.ONE * 0.95
 	# head: wide and low, cream face mask framed by a fur hood, berry cheeks, long ears
 	var h := Geo.new()
 	h.blob(Vector3.ZERO, Vector3(0.33, 0.265, 0.285), fur, Basis.IDENTITY, 28, 18)
 	h.blob(Vector3(0, -0.02, 0.095), Vector3(0.255, 0.215, 0.2), cream, Basis.IDENTITY, 28, 16)
-	h.blob(Vector3(0.0, 0.14, 0.2), Vector3(0.12, 0.045, 0.1), fur, Basis(Vector3.RIGHT, -0.3), 14, 8) # fur point on the brow
+	var fc := Vector3(0, -0.02, 0.095)
+	var frd := Vector3(0.255, 0.215, 0.2)
+	h.tube([Vector3(0, 0.24, 0.13), Vector3(0, 0.185, 0.22), Vector3(0, 0.115, 0.275)], [0.085, 0.055, 0.0], [fur], 10) # fur point on the brow
 	for sx in [-1.0, 1.0]:
-		h.blob(Vector3(sx * 0.215, -0.07, 0.205), Vector3(0.062, 0.062, 0.03), berry, Basis.IDENTITY, 16, 10)
-		h.blob(Vector3(sx * 0.2, -0.065, 0.225), Vector3(0.03, 0.03, 0.012), berry.lightened(0.25), Basis.IDENTITY, 8, 6)
+		h.blob(_on_blob(fc, frd, sx * 0.185, -0.04, -0.012), Vector3(0.055, 0.055, 0.025), berry, Basis.IDENTITY, 16, 10)
 		h.tube([Vector3(sx * 0.31, 0.02, 0.0), Vector3(sx * 0.35, 0.0, 0.05)], [0.04, 0.0], [fur_d], 7) # cheek fluff
-	h.blob(Vector3(0, -0.015, 0.29), Vector3(0.026, 0.017, 0.016), brown, Basis.IDENTITY, 8, 6) # nose
-	h.tube([Vector3(0, -0.03, 0.288), Vector3(0, -0.055, 0.282)], [0.005, 0.005], [brown], 5)
-	h.tube([Vector3(-0.065, -0.085, 0.272), Vector3(-0.03, -0.075, 0.285), Vector3(0, -0.075, 0.287), Vector3(0.03, -0.075, 0.285), Vector3(0.065, -0.085, 0.272)], [0.005, 0.006, 0.006, 0.006, 0.005], [brown], 5)
-	for sx in [-1.0, 1.0]: # the two little fangs
-		h.tube([Vector3(sx * 0.03, -0.082, 0.284), Vector3(sx * 0.032, -0.118, 0.282)], [0.012, 0.0], [bone], 6)
-	_tongue(h, [Vector3(0.0, -0.08, 0.28), Vector3(0.005, -0.1, 0.292), Vector3(0.012, -0.135, 0.296), Vector3(0.015, -0.17, 0.29)], 0.03)
+	h.blob(_on_blob(fc, frd, 0.0, 0.0, 0.004), Vector3(0.018, 0.012, 0.008), brown.darkened(0.3), Basis.IDENTITY, 8, 6) # nose
+	# a small "w" mouth with two fangs and the tip of a tongue
+	_line_on_blob(h, fc, frd, [Vector2(-0.075, -0.05), Vector2(-0.04, -0.07), Vector2(0, -0.05), Vector2(0.04, -0.07), Vector2(0.075, -0.05)], 0.006, brown, -0.001)
+	for sx in [-1.0, 1.0]:
+		var fb := _on_blob(fc, frd, sx * 0.04, -0.072, 0.0)
+		h.tube([fb, fb + Vector3(0, -0.032, 0.004)], [0.011, 0.0], [bone], 6)
+	_tongue(h, [_on_blob(fc, frd, 0.0, -0.055, -0.015), _on_blob(fc, frd, 0.0, -0.065, 0.008), _on_blob(fc, frd, 0.0, -0.085, 0.012), _on_blob(fc, frd, 0.0, -0.105, 0.01)], 0.016)
 	var head := _part("Head", h, Vector3(0, 0.98, 0.1))
 	_wobble(head, Vector3(0.03, 0.06, 0.02), 1.0)
 	for sx in [-1.0, 1.0]:
@@ -1140,15 +1269,15 @@ func _build_nibbloaf() -> void:
 		ear.rotation = Vector3(-0.1, 0.0, -sx * (0.22 if sx < 0.0 else 0.62))
 		_wobble(ear, Vector3(0.0, 0.0, 0.08), 1.7, sx)
 	var ey := Geo.new() # one eye squeezed half shut, one wide and wandering
-	_derp_eye(ey, Vector3(-0.13, 0.055, 0.23), Vector3(0.062, 0.066, 0.04), Vector2(-0.6, 0.6), 0.34)
-	_derp_eye(ey, Vector3(0.125, 0.045, 0.235), Vector3(0.05, 0.052, 0.036), Vector2(0.7, -0.5), 0.34)
+	_derp_eye(ey, _on_blob(fc, frd, -0.12, 0.085, -0.02) - Vector3(0, 0.05, 0), Vector3(0.05, 0.054, 0.03), Vector2(-0.6, 0.6), 0.34)
+	_derp_eye(ey, _on_blob(fc, frd, 0.12, 0.075, -0.02) - Vector3(0, 0.05, 0), Vector3(0.042, 0.045, 0.028), Vector2(0.7, -0.5), 0.34)
 	_eyes_part(ey, Vector3(0, 0.05, 0), head)
 	# tail: a broad, notched, striped plume standing up behind the haunch
 	var tl := Geo.new()
 	var tail_pts := [Vector3(0, 0, 0), Vector3(0.06, 0.05, -0.1), Vector3(0.14, 0.13, -0.16)]
 	tl.tube(tail_pts, [0.09, 0.075, 0.06], [brown, brown, fur_d], 10)
 	var plume := [Vector2(0.0, 0.0), Vector2(0.2, 0.06), Vector2(0.28, 0.2), Vector2(0.2, 0.22), Vector2(0.3, 0.38), Vector2(0.18, 0.4), Vector2(0.24, 0.58), Vector2(0.06, 0.46), Vector2(-0.05, 0.3), Vector2(-0.04, 0.12)]
-	tl.fin(_outline(plume), _sheet(Vector3(0.14, 0.13, -0.16), Vector3(0.9, 0.0, -0.35), Vector3(0.0, 1.0, 0.0)), 0.035, fur, fur_d)
+	tl.fin(_outline(plume), _sheet(Vector3(0.14, 0.13, -0.16), Vector3(0.9, 0.0, -0.35), Vector3(0.0, 1.0, 0.0)), 0.07, fur, fur_d)
 	var tail := _part("Tail", tl, Vector3(0.38, 0.28, -0.3))
 	tail.rotation.z = -0.15
 	tail.scale = Vector3.ONE * 1.6
@@ -1224,112 +1353,123 @@ func _build_chillump() -> void:
 	_derp_eye(e, Vector3(0.115, -0.006, 0.212), Vector3(0.056, 0.062, 0.038), Vector2(0.85, -0.2), 0.32)
 	_eyes_part(e, Vector3(0, 0.27, 0), head)
 
-# Poison: a soot-black fox on four legs. Its socks, ear tips and the brush of its tail burn with green wispfire,
-# crescents glow on its brow and flanks, and three wisps trail after it wherever it goes.
+# Poison: a prowling soot-black wolf-cat: a big round head with a short muzzle and a long white grin, two tall ears
+# banded in gold, a ragged ridge of fur down the back, open gold crescents glowing on brow, shoulder, haunch and
+# foreleg, violet wisps burning off the runes, and a huge ragged tail.
 func _build_wispaw() -> void:
-	# Poison: a low, prowling soot-black wolf-cat with a ragged ridge of fur, two tall banded ears, crescent runes glowing
-	# gold on shoulder and haunch, wide red eyes over a long white grin and a bushy tail that burns away in violet wisps.
-	var coat := Color(0.13, 0.1, 0.19)
-	var coat_l := Color(0.22, 0.17, 0.29)
+	var coat := Color(0.1, 0.08, 0.15)
+	var coat_l := Color(0.18, 0.14, 0.25)
 	var gold := Color(1.0, 0.8, 0.25)
-	var wisp := Color(0.66, 0.4, 1.0, 0.22)
-	var wisp_c := Color(0.85, 0.65, 1.0, 0.18)
+	var wisp := Color(0.66, 0.42, 1.0, 0.22)
 	var red := Color(0.95, 0.15, 0.17)
 	var bone := Color(0.97, 0.96, 0.92)
-	var sp := [Vector3(0, 0.34, -0.42), Vector3(0, 0.38, -0.34), Vector3(0, 0.46, -0.18), Vector3(0, 0.48, 0.0), Vector3(0, 0.5, 0.16), Vector3(0, 0.5, 0.3), Vector3(0, 0.47, 0.4)]
-	var sw := [0.0, 0.14, 0.24, 0.27, 0.27, 0.23, 0.12]
-	var sd := [0.0, 0.12, 0.2, 0.22, 0.22, 0.2, 0.12]
+	var claw := Color(0.72, 0.64, 0.82)
 	var g := Geo.new()
-	g.loft(sp, sw, sd, coat, coat_l, 0.55, 26)
-	# ragged ridge: a row of leaning fur blades down the spine, longest over the shoulders
-	for k in 8:
-		var z := -0.36 + 0.1 * k
-		var hgt := 0.1 + 0.08 * sin(PI * float(k) / 7.0)
-		g.tube([Vector3(0, 0.66, z), Vector3(0, 0.66 + hgt, z - 0.1)], [0.05, 0.0], [coat_l.lightened(0.05)], 7)
-	# chest ruff and cheek ruff
-	for k in 5:
-		var a := -0.6 + 0.3 * k
-		g.tube([Vector3(sin(a) * 0.1, 0.48, 0.42), Vector3(sin(a) * 0.14, 0.34, 0.5)], [0.04, 0.0], [coat_l], 6)
-	# legs: the far pair stepping, the near pair planted; each ends in a dark paw with three claws
-	var legs := [Vector3(-0.2, 0.4, 0.26), Vector3(0.2, 0.4, 0.26), Vector3(-0.2, 0.4, -0.24), Vector3(0.2, 0.4, -0.24)]
-	for i in 4:
-		var top: Vector3 = legs[i]
-		var fwd := 1.0 if i < 2 else -1.0
-		var step := 0.1 if i == 0 else (-0.05 if i == 3 else 0.0)
-		var knee := top + Vector3(0.0, -0.16, 0.05 * fwd + step * 0.5)
-		var foot := Vector3(top.x * 1.05, 0.03, top.z + 0.08 * fwd + step)
-		g.tube([top, knee, foot], [0.13 if i > 1 else 0.115, 0.085, 0.07], [coat, coat, coat_l], 10)
-		g.blob(foot + Vector3(0, 0.0, 0.045), Vector3(0.08, 0.045, 0.11), coat_l, Basis.IDENTITY, 10, 8)
-		_claws(g, foot + Vector3(0, 0.0, 0.1), Vector3(0, -0.05, 1), 3, 0.035, 0.012, 0.06, Color(0.78, 0.7, 0.85))
-	# runes: open crescents glowing gold on the haunch and the shoulder, and a bar on the far forearm
-	for r in [[Vector3(0.18, 0.55, -0.28), 0.085], [Vector3(0.19, 0.5, 0.28), 0.075], [Vector3(-0.19, 0.5, 0.2), 0.06]]:
+	# body: deep chest, tucked waist, round haunch
+	var sp := [Vector3(0, 0.44, -0.46), Vector3(0, 0.47, -0.4), Vector3(0, 0.52, -0.26), Vector3(0, 0.52, -0.08), Vector3(0, 0.53, 0.1), Vector3(0, 0.55, 0.26), Vector3(0, 0.58, 0.36), Vector3(0, 0.6, 0.42)]
+	var sw := [0.0, 0.13, 0.2, 0.185, 0.2, 0.22, 0.17, 0.1]
+	var sd := [0.0, 0.13, 0.2, 0.18, 0.2, 0.22, 0.18, 0.1]
+	g.loft(sp, sw, sd, coat, coat_l, 0.6, 28)
+	for k in 9: # ridge of fur blades, tallest over the shoulders
+		var z := -0.36 + 0.09 * float(k)
+		var hgt := 0.1 + 0.1 * sin(PI * float(k) / 8.0) + (0.04 if k % 2 == 0 else 0.0)
+		g.tube([Vector3(0, 0.69, z), Vector3(0, 0.72 + hgt, z - 0.11)], [0.06, 0.0], [coat_l], 8)
+	for k in 6: # chest ruff
+		var a := -0.75 + 0.3 * float(k)
+		g.tube([Vector3(sin(a) * 0.13, 0.5, 0.38), Vector3(sin(a) * 0.19, 0.34 + 0.03 * absf(a), 0.44)], [0.055, 0.0], [coat_l], 7)
+	# legs: front-left stepping forward, the rest planted; elbows and hocks bend
+	var legs := [[Vector3(-0.15, 0.5, 0.28), 0.14, 1.0], [Vector3(0.15, 0.5, 0.28), -0.02, 1.0], [Vector3(-0.15, 0.5, -0.28), 0.03, -1.0], [Vector3(0.15, 0.5, -0.28), -0.08, -1.0]]
+	for l in legs:
+		var top: Vector3 = l[0]
+		var step: float = l[1]
+		var back: bool = float(l[2]) < 0.0
+		var sx := signf(top.x)
+		var knee := Vector3(top.x * 1.15, 0.27, top.z + step * 0.5 + (-0.08 if back else 0.03))
+		var foot := Vector3(top.x * 1.2, 0.05, top.z + step + (0.02 if back else 0.04))
+		g.blob(top + Vector3(sx * 0.02, -0.03, 0.0), Vector3(0.105, 0.17, 0.15 if back else 0.12), coat, Basis.IDENTITY, 16, 12)
+		g.tube([top + Vector3(0, -0.08, 0), knee, foot], [0.1, 0.07, 0.058], [coat, coat, coat_l], 12)
+		g.blob(foot + Vector3(0, -0.005, 0.06), Vector3(0.07, 0.045, 0.1), coat_l, Basis.IDENTITY, 12, 8)
+		_claws(g, foot + Vector3(0, -0.015, 0.14), Vector3(0, -0.1, 1), 3, 0.04, 0.014, 0.07, claw)
+		g.tube([knee + Vector3(0, 0.02, -0.06), knee + Vector3(0, -0.02, -0.14)], [0.035, 0.0], [coat_l], 6) # feather of fur
+	# runes: open crescents on the right shoulder, right haunch and right foreleg; wisps rise from them
+	for r in [[Vector3(0.235, 0.55, 0.26), 0.085], [Vector3(0.215, 0.53, -0.26), 0.085], [Vector3(0.195, 0.27, 0.27), 0.05], [Vector3(-0.235, 0.55, 0.26), 0.085], [Vector3(-0.215, 0.53, -0.26), 0.085]]:
 		var c: Vector3 = r[0]
 		var rad: float = r[1]
-		var sx := signf(c.x)
 		var pts: Array = []
 		var rs: Array = []
-		for k in 12:
-			var a := 0.7 + (TAU - 1.4) * float(k) / 11.0
-			pts.append(c + Vector3(sx * 0.02, sin(a) * rad, cos(a) * rad))
-			rs.append(0.016)
+		for k in 15:
+			var a := 0.5 + (TAU - 1.0) * float(k) / 14.0
+			pts.append(c + Vector3(signf(c.x) * 0.02, cos(a) * rad, sin(a) * rad))
+			rs.append(0.026 * sin(PI * float(k) / 14.0) + 0.008)
 		g.tube(pts, rs, [gold], 6)
 	_part("Body", g, Vector3.ZERO)
-	# head: wide wedge with a deep brow, spiky cheeks, a long grin of white teeth
+	# head
 	var h := Geo.new()
-	h.blob(Vector3(0, 0, 0), Vector3(0.21, 0.17, 0.2), coat, Basis.IDENTITY, 24, 16)
-	h.blob(Vector3(0, -0.04, 0.15), Vector3(0.14, 0.1, 0.16), coat_l, Basis.IDENTITY, 18, 12)
-	for sx in [-1.0, 1.0]:
-		for k in 3:
-			h.tube([Vector3(sx * 0.17, -0.02 - 0.04 * k, 0.0 + 0.03 * k), Vector3(sx * (0.3 - 0.02 * k), -0.04 - 0.06 * k, -0.05 + 0.04 * k)], [0.04, 0.0], [coat_l], 6)
-		h.tube([Vector3(sx * 0.12, 0.1, 0.0), Vector3(sx * 0.14, 0.2, -0.04), Vector3(sx * 0.1, 0.27, -0.08)], [0.03, 0.02, 0.0], [coat_l], 6)
-	h.blob(Vector3(0, -0.015, 0.34), Vector3(0.022, 0.016, 0.016), Color(0.12, 0.08, 0.14), Basis.IDENTITY, 8, 6)
-	h.tube([Vector3(-0.15, -0.085, 0.2), Vector3(-0.08, -0.12, 0.3), Vector3(0.0, -0.125, 0.33), Vector3(0.08, -0.12, 0.3), Vector3(0.15, -0.085, 0.2)], [0.012, 0.014, 0.014, 0.014, 0.012], [Color(0.08, 0.05, 0.1)], 6)
-	for k in 7:
-		var u := float(k) - 3.0
-		h.blob(Vector3(u * 0.03, -0.108 + 0.004 * u * u * 0.3 - 0.012 * (3.0 - absf(u)) * 0.0, 0.318 - 0.0022 * u * u - 0.008 * absf(u)), Vector3(0.0125, 0.02, 0.01), bone, Basis.IDENTITY, 6, 5)
-	var fr: Array = []
-	for k in 12: # forehead rune: an oval ring in gold
-		var a := TAU * float(k) / 11.0
-		fr.append(Vector3(sin(a) * 0.026, 0.085 + cos(a) * 0.052, 0.185 - 0.01 * absf(sin(a))))
-	var frr: Array = []
-	for k in fr.size():
-		frr.append(0.011)
-	h.tube(fr, frr, [gold], 5)
-	_tongue(h, [Vector3(0.05, -0.11, 0.3), Vector3(0.07, -0.13, 0.335), Vector3(0.08, -0.185, 0.345), Vector3(0.08, -0.23, 0.335)], 0.03)
-	var head := _part("Head", h, Vector3(0, 0.55, 0.46))
-	head.rotation.x = 0.12
-	head.scale = Vector3.ONE * 1.3
-	_wobble(head, Vector3(0.04, 0.12, 0.03), 1.0)
-	for sx in [-1.0, 1.0]: # ears: tall and tapering, with a wide gold band near the tip
-		var e := Geo.new()
-		var ep := [Vector3(0, 0, 0), Vector3(0, 0.12, 0.0), Vector3(0, 0.26, 0.0), Vector3(0, 0.4, 0.0), Vector3(0, 0.5, 0.0), Vector3(0, 0.56, 0.0)]
-		e.loft(ep, [0.0, 0.12, 0.115, 0.09, 0.05, 0.0], [0.0, 0.04, 0.045, 0.04, 0.025, 0.0], coat, coat_l, 0.3, 16)
-		e.loft([Vector3(0, 0.27, 0.0), Vector3(0, 0.3, 0.0), Vector3(0, 0.37, 0.0), Vector3(0, 0.4, 0.0)], [0.12, 0.122, 0.1, 0.092], [0.047, 0.05, 0.045, 0.042], gold, gold, 0.3, 14)
-		var ear := _part("EarL" if sx < 0.0 else "EarR", e, Vector3(sx * 0.12, 0.14, -0.03), head)
-		ear.rotation = Vector3(-0.15, 0.0, -sx * (0.25 if sx < 0.0 else 0.8))
-		_wobble(ear, Vector3(0.0, 0.0, 0.07), 1.5, sx)
-	var ey := Geo.new() # fierce red eyes, still wandering a little
-	_derp_eye(ey, Vector3(-0.085, 0.04, 0.17), Vector3(0.058, 0.05, 0.035), Vector2(-0.6, 0.4), 0.34, red)
-	_derp_eye(ey, Vector3(0.085, 0.035, 0.172), Vector3(0.052, 0.046, 0.034), Vector2(0.55, -0.5), 0.34, red)
-	_eyes_part(ey, Vector3(0, 0.04, 0), head)
-	# tail: a big ragged plume of fur blades with violet wisps streaming up from it
-	var tl := Geo.new()
-	tl.tube([Vector3(0, 0, 0), Vector3(0.0, 0.1, -0.15), Vector3(0.0, 0.25, -0.26)], [0.07, 0.1, 0.13], [coat, coat, coat_l], 12)
+	var hc := Vector3.ZERO
+	var hr := Vector3(0.25, 0.21, 0.22)
+	h.blob(hc, hr, coat, Basis.IDENTITY, 28, 18)
+	var mc := Vector3(0, -0.075, 0.11)
+	var mr := Vector3(0.2, 0.13, 0.16)
+	h.blob(mc, mr, coat, Basis.IDENTITY, 22, 14) # short muzzle
+	# the grin: a dark slot with a row of white teeth
+	var grin: Array = []
 	for k in 9:
-		var a := -0.9 + 0.225 * float(k)
-		var tipv := Vector3(sin(a) * 0.3, 0.55 + 0.25 * cos(a * 1.3) + (0.12 if k % 2 == 0 else 0.0), -0.3 - 0.03 * k)
-		tl.tube([Vector3(0, 0.25, -0.26), Vector3(tipv.x * 0.4, 0.4, -0.3), tipv], [0.11, 0.08, 0.0], [coat, coat_l, coat_l], 8)
-	var tail := _part("Tail", tl, Vector3(0, 0.4, -0.42))
-	tail.scale = Vector3.ONE * 1.3
-	tail.rotation = Vector3(0.0, 0.0, -0.45)
-	_wobble(tail, Vector3(0.0, 0.1, 0.08), 1.3)
+		var x := -0.15 + 0.0375 * float(k)
+		grin.append(Vector2(x, 0.0 - 0.035 * (1.0 - (x / 0.15) * (x / 0.15)) + 0.03 * absf(x / 0.15)))
+	_line_on_blob(h, mc, mr, grin, 0.032, Color(0.06, 0.04, 0.08), -0.014)
+	for k in 7:
+		var x := -0.105 + 0.035 * float(k)
+		var y := 0.0 - 0.035 * (1.0 - (x / 0.15) * (x / 0.15)) + 0.03 * absf(x / 0.15)
+		h.blob(_on_blob(mc, mr, x, y, 0.012), Vector3(0.0165, 0.026, 0.01), bone, Basis.IDENTITY, 8, 6)
+	h.blob(_on_blob(mc, mr, 0.0, 0.075, 0.004), Vector3(0.024, 0.016, 0.012), Color(0.05, 0.03, 0.07), Basis.IDENTITY, 8, 6) # nose
+	for sx in [-1.0, 1.0]:
+		for k in 3: # cheek spikes
+			h.tube([Vector3(sx * 0.2, -0.03 - 0.05 * k, 0.02), Vector3(sx * (0.37 - 0.03 * k), -0.03 - 0.11 * k, -0.04)], [0.06, 0.0], [coat_l], 7)
+		h.tube([Vector3(sx * 0.025, 0.1, 0.19), Vector3(sx * 0.1, 0.125, 0.165), Vector3(sx * 0.19, 0.11, 0.1)], [0.01, 0.026, 0.012], [coat], 6) # scowling brow
+	for k in 3: # crown tufts
+		h.tube([Vector3((float(k) - 1.0) * 0.07, 0.18, -0.02), Vector3((float(k) - 1.0) * 0.1, 0.3, -0.1)], [0.05, 0.0], [coat_l], 7)
+	var fr: Array = []
+	for k in 17: # brow rune: a gold oval ring
+		var a := TAU * float(k) / 16.0
+		fr.append(Vector2(sin(a) * 0.032, 0.115 + cos(a) * 0.05))
+	_line_on_blob(h, hc, hr, fr, 0.011, gold, 0.004)
+	_tongue(h, [_on_blob(mc, mr, 0.06, -0.03, -0.01), _on_blob(mc, mr, 0.07, -0.05, 0.02), _on_blob(mc, mr, 0.075, -0.06, 0.03) + Vector3(0, -0.06, 0), _on_blob(mc, mr, 0.075, -0.06, 0.02) + Vector3(0, -0.12, 0)], 0.03)
+	var head := _part("Head", h, Vector3(0, 0.72, 0.5))
+	head.scale = Vector3.ONE * 1.12
+	head.rotation.x = 0.1
+	_wobble(head, Vector3(0.04, 0.1, 0.03), 1.0)
+	for sx in [-1.0, 1.0]: # ears
+		var e := Geo.new()
+		var ep := [Vector3(0, -0.02, 0), Vector3(0, 0.08, 0.0), Vector3(0, 0.2, 0.0), Vector3(0, 0.32, 0.0), Vector3(0, 0.42, 0.0), Vector3(0, 0.5, 0.0)]
+		var ew := [0.0, 0.1, 0.115, 0.1, 0.065, 0.0]
+		var ed := [0.0, 0.04, 0.045, 0.04, 0.028, 0.0]
+		e.loft(ep, ew, ed, coat, coat_l, 0.3, 18)
+		e.loft([Vector3(0, 0.25, 0.0), Vector3(0, 0.275, 0.0), Vector3(0, 0.33, 0.0), Vector3(0, 0.355, 0.0)], [0.108, 0.112, 0.102, 0.094], [0.045, 0.05, 0.046, 0.042], gold, gold, 0.3, 18)
+		var ear := _part("EarL" if sx < 0.0 else "EarR", e, Vector3(sx * 0.13, 0.16, -0.03), head)
+		ear.rotation = Vector3(-0.12, 0.0, -sx * (0.2 if sx < 0.0 else 0.75))
+		_wobble(ear, Vector3(0.0, 0.0, 0.07), 1.5, sx)
+	var ey := Geo.new()
+	_derp_eye(ey, _on_blob(hc, hr, -0.105, 0.045, -0.022), Vector3(0.066, 0.052, 0.032), Vector2(-0.6, 0.4), 0.34, red)
+	_derp_eye(ey, _on_blob(hc, hr, 0.105, 0.04, -0.022), Vector3(0.06, 0.048, 0.03), Vector2(0.55, -0.5), 0.34, red)
+	_eyes_part(ey, Vector3(0, 0.045, 0), head)
+	# tail: a thick plume built of overlapping fur blades, flicked up and back
+	var tl := Geo.new()
+	var spine := [Vector3(0, 0, 0), Vector3(0, 0.14, -0.14), Vector3(0, 0.34, -0.22), Vector3(0, 0.56, -0.24), Vector3(0, 0.76, -0.2)]
+	tl.tube(spine, [0.08, 0.12, 0.14, 0.12, 0.0], [coat, coat, coat, coat_l, coat_l], 14)
+	for k in 12:
+		var u := 0.25 + 0.06 * float(k)
+		var seg := mini(int(u * 4.0), 3)
+		var b: Vector3 = (spine[seg] as Vector3).lerp(spine[seg + 1], u * 4.0 - float(seg))
+		var a := float(k) * 2.4
+		var out := Vector3(sin(a), 0.75, cos(a) * 0.6 - 0.5).normalized()
+		tl.tube([b + out * 0.04, b + out * (0.34 + 0.07 * float(k % 3))], [0.1, 0.0], [coat if k % 2 == 0 else coat_l], 8)
+	var tail := _part("Tail", tl, Vector3(0, 0.5, -0.42))
+	_wobble(tail, Vector3(0.1, 0.0, 0.1), 1.3)
+	# wisps
 	var w := Geo.new()
-	for s in [[Vector3(0.48, 0.5, -0.4), 1.0], [Vector3(-0.1, 0.7, -0.55), -1.0], [Vector3(0.22, 0.62, 0.34), 1.0], [Vector3(-0.2, 0.28, 0.45), -1.0], [Vector3(0.2, 0.3, -0.3), 1.0], [Vector3(-0.22, 0.58, 0.1), 1.0]]:
-		var b: Vector3 = s[0]
-		var sg: float = s[1]
-		_flame(w, b, Vector3(0.1 * sg, 1.0, 0.0), 0.34, 0.05, wisp, 0.35 * sg)
-	var wisps := _part("Wisps", w, Vector3.ZERO)
-	_wobble(wisps, Vector3(0.0, 0.5, 0.0), 0.5)
+	for s in [[Vector3(0.26, 0.6, 0.26), 1.0, 0.24], [Vector3(0.25, 0.58, -0.26), -1.0, 0.24], [Vector3(-0.26, 0.6, 0.26), -1.0, 0.24], [Vector3(-0.25, 0.58, -0.26), 1.0, 0.24], [Vector3(0.24, 0.1, 0.36), 1.0, 0.16], [Vector3(-0.22, 0.1, 0.5), -1.0, 0.16], [Vector3(0.0, 1.2, -0.66), 1.0, 0.26], [Vector3(-0.2, 1.42, 0.5), -1.0, 0.18], [Vector3(0.36, 1.25, 0.5), 1.0, 0.18]]:
+		_flame(w, s[0], Vector3(0.15 * float(s[1]), 1.0, -0.15), float(s[2]), float(s[2]) * 0.2, wisp, 0.5 * float(s[1]))
+	_part("Wisps", w, Vector3.ZERO)
 
 func _process(delta: float) -> void:
 	t += delta
