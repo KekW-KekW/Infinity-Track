@@ -17,6 +17,12 @@ static var specialty_damage_per_level: float = 0.15
 
 ## Creatures given to the idol this run.
 static var sacrifices: int = 0
+## Blood worn by Space Nomad for the rest of the run (0 = clean .. 1 = drenched). ritual_blood_stain.gd shows it in
+## every later car; it is washed off when the run ends.
+static var blood_on_player: float = 0.0
+## Switch for the worn blood, and how much of it one sacrifice leaves on the player (0..1).
+static var blood_stays_on_player: bool = true
+static var blood_kept_per_sacrifice: float = 1.0
 ## Specialty id -> levels bought with blood this run.
 static var specialty_levels: Dictionary = {}
 ## Wildgrass Car visits this run (RunManager counts them as cars are entered). Each one lets the next Mystery node of
@@ -41,6 +47,7 @@ const SPECIALTIES: Array[Dictionary] = [
 
 static func reset() -> void:
 	sacrifices = 0
+	blood_on_player = 0.0
 	specialty_levels.clear()
 	rooms_served = 0
 	wildgrass_visits = 0
@@ -53,6 +60,8 @@ static func note_car_entered(scene_path: String) -> void:
 ## Records one sacrifice and the specialty the player put the level into.
 static func add_sacrifice(specialty_id: String) -> void:
 	sacrifices += 1
+	if blood_stays_on_player:
+		blood_on_player = clampf(blood_on_player + blood_kept_per_sacrifice, 0.0, 1.0)
 	if specialty_id != "":
 		specialty_levels[specialty_id] = level(specialty_id) + 1
 

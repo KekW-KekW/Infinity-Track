@@ -20,6 +20,7 @@ const Rite := preload("res://scripts/ritual_rite.gd")
 const Gore := preload("res://scripts/ritual_gore.gd")
 const RitualAudio := preload("res://scripts/ritual_audio.gd")
 const Blessing := preload("res://scripts/ritual_blessing.gd")
+const BloodStain := preload("res://scripts/ritual_blood_stain.gd")
 const CharacterRoster := preload("res://scripts/character_roster.gd")
 
 @export_group("Offering")
@@ -598,6 +599,7 @@ func _choose_specialty(kind: String, specialty_id: String) -> void:
 	_close_panel()
 	var before := Blessing.stat_multiplier()
 	Blessing.add_sacrifice(specialty_id)
+	BloodStain.ensure(get_tree()) # the blood stays on Space Nomad until the run ends
 	var gain := Blessing.stat_multiplier() / maxf(before, 0.01) - 1.0
 	# the pools grow at once and the new part comes filled
 	var hp := PlayerHealth.max_health * gain

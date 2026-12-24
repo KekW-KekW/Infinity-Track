@@ -9,6 +9,8 @@ uniform float amount = 0.0;
 // 1 = pattern laid out in UV space, 0 = in object space.
 uniform float uv_space = 1.0;
 uniform float pattern_scale = 1.0;
+// Lifts the overlay off the surface along the normal (m); for small rigid gear pieces whose own shader moves them a little.
+uniform float push = 0.0;
 uniform vec3 blood_col : source_color = vec3(0.4, 0.012, 0.02);
 uniform vec3 blood_dark : source_color = vec3(0.13, 0.0, 0.008);
 // Keeps the red readable in the dark hall.
@@ -31,6 +33,7 @@ float vnoise(vec3 x) {
 
 void vertex() {
 	op = VERTEX;
+	VERTEX += NORMAL * push;
 }
 
 void fragment() {
