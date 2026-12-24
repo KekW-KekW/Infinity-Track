@@ -908,14 +908,14 @@ static func _ascension_section(font: Font, on_changed: Callable) -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	var t := Label.new()
-	t.text = "CLASS ASCENSION STARS"
+	t.text = "CLASS GALAXY STARS"
 	t.add_theme_font_size_override("font_size", 18)
 	t.add_theme_color_override("font_color", Color(0.24, 0.94, 1.0))
 	if font != null:
 		t.add_theme_font_override("font", font)
 	box.add_child(t)
 	var s := Label.new()
-	s.text = "SETS A CLASS TO ANY STAR LEVEL (0-%d). ITS NEXT RUN USES EVERY RULE UP TO THAT LEVEL." % Ascension.MAX_LEVEL
+	s.text = "SETS A CLASS TO ANY GALAXY (0-%d). ITS NEXT RUN USES EVERY RULE UP TO THAT GALAXY." % Ascension.MAX_LEVEL
 	s.add_theme_font_size_override("font_size", 12)
 	s.add_theme_color_override("font_color", Color(0.72, 0.82, 0.95))
 	box.add_child(s)

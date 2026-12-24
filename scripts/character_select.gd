@@ -267,7 +267,7 @@ func _build_ui() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(spacer)
 
-	_asc_btn = _make_button("ASCENSION", false, Vector2(260, 58))
+	_asc_btn = _make_button("GALAXY", false, Vector2(260, 58))
 	_asc_btn.disabled = true
 	_asc_btn.tooltip_text = "Select a character first"
 	_asc_btn.pressed.connect(_open_ascension_menu)
@@ -440,7 +440,7 @@ func _add_star_badge(card: Button, cid: String, unlocked: bool) -> void:
 	n.add_theme_font_size_override("font_size", 14)
 	n.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
 	row.add_child(n)
-	badge.tooltip_text = "ASCENSION %d / %d\nHighest rule unlocked: %s" % [stars, Ascension.MAX_LEVEL, Ascension.level_text(stars)]
+	badge.tooltip_text = "GALAXY %d / %d\nHighest rule unlocked: %s" % [stars, Ascension.MAX_LEVEL, Ascension.level_text(stars)]
 	card.add_child(badge)
 
 func _build_profile_panel() -> PanelContainer:
@@ -765,13 +765,13 @@ func _refresh_asc_button() -> void:
 		return
 	if selected_profile.is_empty():
 		_asc_btn.disabled = true
-		_asc_btn.text = "ASCENSION"
+		_asc_btn.text = "GALAXY"
 		return
 	var cid := str(selected_profile.get("id", ""))
 	_asc_btn.disabled = false
 	_asc_btn.tooltip_text = ""
 	var sel := Ascension.selected_of(cid)
-	_asc_btn.text = "ASCENSION  %d" % sel if sel > 0 else "ASCENSION"
+	_asc_btn.text = "GALAXY  %d" % sel if sel > 0 else "GALAXY"
 
 func _asc_panel_style() -> StyleBoxFlat:
 	var psb := StyleBoxFlat.new()
@@ -823,7 +823,7 @@ func _open_ascension_menu() -> void:
 	head_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(head_l)
 	var kicker := Label.new()
-	kicker.text = "ASCENSION"
+	kicker.text = "GALAXY"
 	kicker.add_theme_font_size_override("font_size", 13)
 	kicker.add_theme_color_override("font_color", MAGENTA)
 	head_l.add_child(kicker)
@@ -856,7 +856,7 @@ func _open_ascension_menu() -> void:
 	left.add_theme_constant_override("separation", 10)
 	body.add_child(left)
 	var lh := Label.new()
-	lh.text = "CHOOSE A LEVEL"
+	lh.text = "CHOOSE A GALAXY"
 	lh.add_theme_font_size_override("font_size", 17)
 	lh.add_theme_color_override("font_color", CYAN)
 	left.add_child(lh)
@@ -870,7 +870,7 @@ func _open_ascension_menu() -> void:
 		t.custom_minimum_size = Vector2(66, 66)
 		t.focus_mode = Control.FOCUS_NONE
 		t.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		t.tooltip_text = "ASCENSION %d\n%s" % [n, Ascension.level_text(n)]
+		t.tooltip_text = "GALAXY %d\n%s" % [n, Ascension.level_text(n)]
 		var star := AscStar.new(30.0)
 		star.name = "Star"
 		star.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -894,7 +894,7 @@ func _open_ascension_menu() -> void:
 		t.mouse_exited.connect(_on_asc_tile_hover.bind(-1))
 		grid.add_child(t)
 		_asc_tiles[n] = t
-	var std_btn := _make_button("STANDARD RUN  (NO ASCENSION)", false, Vector2(0, 40))
+	var std_btn := _make_button("STANDARD RUN  (NO GALAXY)", false, Vector2(0, 40))
 	std_btn.add_theme_font_size_override("font_size", 14)
 	std_btn.pressed.connect(_on_asc_tile_pressed.bind(0))
 	left.add_child(std_btn)
@@ -933,7 +933,7 @@ func _open_ascension_menu() -> void:
 	var foot := HBoxContainer.new()
 	root.add_child(foot)
 	var hint := Label.new()
-	hint.text = "Win the game at your highest level to earn the next star."
+	hint.text = "Win the game in your highest galaxy to earn the next star."
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hint.add_theme_font_size_override("font_size", 14)
@@ -964,10 +964,10 @@ func _refresh_asc_detail() -> void:
 	var shown := _asc_hover if _asc_hover > 0 else sel
 	if shown <= 0:
 		_asc_detail_title.text = "STANDARD RUN"
-		_asc_detail_text.text = "No ascension rules. Beat the game to earn your first star."
+		_asc_detail_text.text = "No galaxy rules. Beat the game to earn your first star."
 		return
 	var locked := shown > Ascension.stars_of(cid)
-	_asc_detail_title.text = "ASCENSION %d%s" % [shown, "   LOCKED" if locked else ""]
+	_asc_detail_title.text = "GALAXY %d%s" % [shown, "   LOCKED" if locked else ""]
 	_asc_detail_title.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3) if locked else Color(1.0, 0.9, 0.5))
 	_asc_detail_text.text = Ascension.level_text(shown)
 

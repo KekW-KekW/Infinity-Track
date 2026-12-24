@@ -38,6 +38,7 @@ const StimPacks := preload("res://scripts/stim_packs.gd")
 	"res://scenes/asylum_return_car_1.tscn",
 	"res://scenes/mario_car_1.tscn",
 	"res://scenes/kart_car_1.tscn",
+	"res://scenes/horse_car_1.tscn",
 	"res://scenes/frost_car_1.tscn",
 	"res://scenes/conductor_car_1.tscn",
 	"res://scenes/knight_car_1.tscn",
@@ -1060,7 +1061,7 @@ func _open_win_popup(gained: bool, stars_now: int, _stars_before: int) -> void:
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 20)
 	sub.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3) if gained else Color(0.58, 0.70, 0.82))
-	sub.text = ("ASCENSION %d UNLOCKED" % stars_now) if gained else "CLEAR YOUR HIGHEST ASCENSION LEVEL TO EARN THE NEXT STAR"
+	sub.text = ("GALAXY %d UNLOCKED" % stars_now) if gained else "WIN IN YOUR HIGHEST GALAXY TO EARN THE NEXT STAR"
 	if font != null:
 		sub.add_theme_font_override("font", font)
 	box.add_child(sub)
