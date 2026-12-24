@@ -6,11 +6,13 @@ extends Control
 ## (RunManager.enter_route_car). Enemy / Elite / Mystery nodes draw from the existing car pool, Treasure loads
 ## scenes/treasure_car_1.tscn, Shop loads scenes/shop_car_1.tscn, and every route ends at the Boss at THE INFINITY CORE.
 ##
-## Dec 24 layout: four clean routes (top, left, bottom, right arm of the map) that converge on the Boss in the centre, laid out by
-## _build_layout() below (no scattered stations). Every route is 13 encounters long (STAGES) and three of its stages (PAIR_STAGES) split into
-## two side-by-side stations that rejoin, so each route has branches. Each run (and each new floor after a boss) rolls the encounter mix of every
-## route from the run seed so that EVERY path through a route starts on an Enemy car and holds 3-4 Enemy, 1-2 Mini Boss (Elite), 1-2 Treasure,
-## 1-2 Shop and 3-4 Mystery cars (quota_* exports). Mystery nodes: see _scene_for (20% turn into an Enemy car, no repeats).
+## Dec 24 layout: four routes (top, left, bottom, right arm of the map) that converge on the Boss in the centre, laid out by
+## _build_layout() below. Every route is 13 stations long (STAGES); 3-4 of its stages (rolled per route) split into two wide side-by-side
+## stations that rejoin, and up to two other stations can be skipped by a shortcut link (a route is never shorter than min_encounters).
+## Each run (and each new floor after a boss) rolls the mix of every route from the run seed so that every path through a route starts on an
+## Enemy car and holds 3-4 Enemy, 1-2 Mini Boss (Elite), 1-2 Treasure, 1-2 Shop and 3-4 Mystery cars (quota_* exports) while skip links
+## never push it under those minimums. Mystery nodes: see _scene_for (20% turn into an Enemy car, no repeats).
+## A big ROUTE 1 / ROUTE 2 / FINAL STOP banner shows whenever a new map is generated (Route Banner exports).
 
 const SCENE := "res://scenes/route_map.tscn"
 const RitualBlessing := preload("res://scripts/ritual_blessing.gd") # Ritual Room (ritual_car_1)
@@ -45,60 +47,62 @@ const KIND_COLOR := {
 	Kind.MYSTERY: Color(0.92, 0.95, 1.0), Kind.TREASURE: Color(1.0, 0.8, 0.15), Kind.SHOP: Color(0.35, 1.0, 0.55),
 }
 
-## Slots: route r owns slots r*16 .. r*16+15 (route 0 top, 1 left, 2 bottom, 3 right arm), 64 = the Boss in the centre, 65 = the start.
+## Slots: route r owns slots r*18 .. r*18+17 (route 0 top, 1 left, 2 bottom, 3 right arm), 72 = the Boss in the centre, 73 = the start.
 const ROUTES := 4
 const STAGES := 13
-const PAIR_STAGES: Array = [1, 5, 9] # stages that split into two side-by-side stations (never stage 0 or the last)
-const SLOTS_PER_ROUTE := 16
-const BOSS_SLOT := 64
-const START_SLOT := 65
+const MAX_BRANCH_STAGE := 9 # split stages are picked from 1..this (never next to the Boss, never the first station)
+const SLOTS_PER_ROUTE := 18
+const BOSS_SLOT := 72
+const START_SLOT := 73
 const CENTER := Vector2(1360.0, 765.0)
-## Per arm: [outward direction, radius of the last station, radius of the first station, zig-zag width, branch half-width] (map pixels).
+## Per arm: [outward direction, radius of the last station, radius of the first station, zig-zag width, (min, max) half-width of a split stage] (map pixels).
 const ARMS: Array = [
-	[Vector2(0, -1), 160.0, 650.0, 52.0, 80.0],
-	[Vector2(-1, 0), 160.0, 1190.0, 60.0, 80.0],
-	[Vector2(0, 1), 160.0, 650.0, 52.0, 80.0],
-	[Vector2(1, 0), 160.0, 1190.0, 60.0, 80.0],
+	[Vector2(0, -1), 160.0, 650.0, 52.0, Vector2(125.0, 175.0)],
+	[Vector2(-1, 0), 160.0, 1190.0, 60.0, Vector2(140.0, 220.0)],
+	[Vector2(0, 1), 160.0, 650.0, 52.0, Vector2(125.0, 175.0)],
+	[Vector2(1, 0), 160.0, 1190.0, 60.0, Vector2(140.0, 220.0)],
 ]
 const START_POS := Vector2(70.0, 60.0)
 ## Waypoints of the track from the start to the first station of each route (ends are added); they run round the outside of the map.
 const START_WAYPOINTS: Array = [[], [Vector2(70, 765)], [Vector2(70, 1480), Vector2(1360, 1480)], [Vector2(2650, 45), Vector2(2650, 765)]]
 
-static var _lay_pos: Array = []      # slot -> map position
+static var _lay_pos: Array = []       # slot -> map position
 static var _lay_poly: Dictionary = {} # a*100+b -> start link waypoints
+static var _pairs: Array = [[], [], [], []] # per route: stages that split into two stations
+static var _skips: Array = [[], [], [], []] # per route: stages a shortcut link can jump over
 
-## Slots of route r at stage s (stage 0 = outermost station, STAGES-1 = next to the Boss); two slots on a PAIR_STAGES stage.
+## Slots of route r at stage s (stage 0 = outermost station, STAGES-1 = next to the Boss); two slots on a split stage.
 static func slots_at(r: int, s: int) -> Array:
 	var base := r * SLOTS_PER_ROUTE + s
-	for p in PAIR_STAGES:
+	for p in (_pairs[r] as Array):
 		if int(p) < s:
 			base += 1
-	return [base, base + 1] if PAIR_STAGES.has(s) else [base]
+	return [base, base + 1] if (_pairs[r] as Array).has(s) else [base]
 
-static func _build_layout() -> void:
-	if not _lay_pos.is_empty():
-		return
+func _build_layout(rng: RandomNumberGenerator) -> void:
+	_lay_pos.clear()
 	_lay_pos.resize(START_SLOT + 1)
+	_lay_poly.clear()
 	for r in ROUTES:
 		var arm: Array = ARMS[r]
 		var d: Vector2 = arm[0]
 		var perp := Vector2(-d.y, d.x)
+		var width: Vector2 = arm[4]
 		for s in STAGES:
 			var rad: float = float(arm[1]) + (float(arm[2]) - float(arm[1])) * float(STAGES - 1 - s) / float(STAGES - 1)
 			var ids := slots_at(r, s)
 			var lats: Array = []
 			if ids.size() == 2:
-				lats = [-float(arm[4]), float(arm[4])]
-			elif PAIR_STAGES.has(s - 1) or PAIR_STAGES.has(s + 1):
-				lats = [0.0]
+				var w := rng.randf_range(width.x, width.y) * branch_width_scale
+				lats = [-w * rng.randf_range(0.9, 1.2), w * rng.randf_range(0.9, 1.2)]
 			else:
-				lats = [float(arm[3]) if s % 2 == 0 else -float(arm[3])]
+				lats = [(float(arm[3]) if s % 2 == 0 else -float(arm[3])) + rng.randf_range(-6.0, 6.0)]
 			for i in ids.size():
 				_lay_pos[ids[i]] = CENTER + d * rad + perp * float(lats[i])
 		var first: int = slots_at(r, 0)[0]
 		var line := PackedVector2Array([START_POS])
-		for w in START_WAYPOINTS[r]:
-			line.append(w)
+		for w2 in START_WAYPOINTS[r]:
+			line.append(w2)
 		line.append(_lay_pos[first])
 		_lay_poly[START_SLOT * 100 + first] = line
 	_lay_pos[BOSS_SLOT] = CENTER
@@ -111,8 +115,24 @@ static func _build_layout() -> void:
 @export var quota_treasure: Vector2i = Vector2i(1, 2)
 @export var quota_shop: Vector2i = Vector2i(1, 2)
 @export var quota_mystery: Vector2i = Vector2i(3, 4)
-## Elite (Mini Boss) stations only from this stage on (0 = the outermost station).
 @export var elite_min_layer: int = 3
+## How many stages of each route split into two side-by-side stations (min, max), and how wide the split is (1 = default width).
+@export var branch_count: Vector2i = Vector2i(3, 4)
+@export var branch_width_scale: float = 1.0
+## Shortcut links: up to max_skips stations per route can be jumped over by a link, each with skip_chance, as long as every path still
+## has min_encounters stations and meets the quotas.
+@export var max_skips: int = 2
+@export_range(0.0, 1.0, 0.01) var skip_chance: float = 0.6
+@export var min_encounters: int = 11
+@export_group("Route Banner")
+@export var banner_enabled: bool = true
+@export var banner_font_size: int = 170
+@export var banner_fill: Color = Color(1.0, 0.08, 0.14)
+@export var banner_outline: Color = Color(0.62, 0.12, 1.0)
+@export var banner_hold: float = 1.8
+@export var banner_fade: float = 0.6
+@export var banner_final_text: String = "FINAL STOP"
+@export_group("Route rules")
 ## Chance (0-1) that a Mystery (? icon) node turns out to be a normal Enemy car when the train arrives. Mystery cars never repeat either:
 ## once every Mystery car of the current route has been used, further Mystery nodes are Enemy cars.
 @export_range(0.0, 1.0, 0.01) var mystery_enemy_roll_chance: float = 0.2
@@ -253,7 +273,7 @@ func _ready() -> void:
 	var rm := get_node_or_null("/root/RunManager")
 	if rm != null and not bool(rm.get("run_active")):
 		rm.call("start_new_run") # opened on its own (test): start a run so the cars it loads have one
-	_build_layout()
+	var fresh_map := false
 	if graph.is_empty() or current == BOSS_SLOT:
 		if current == BOSS_SLOT:
 			floor_no += 1 # the boss fell: a fresh map for the next floor
@@ -262,8 +282,11 @@ func _ready() -> void:
 			walked.clear()
 			_marked.clear() # boss fell: marks end with the old map
 		_generate()
+		fresh_map = true
 	_build_view()
 	_refresh()
+	if fresh_map:
+		_show_route_banner()
 	resized.connect(_fit)
 	_fit.call_deferred()
 
@@ -297,6 +320,8 @@ func _try_generate(_force: bool) -> bool:
 	var kinds: Dictionary = {}
 	var picked: Array = []
 	var picked_keys: Dictionary = {}
+	_pairs = [[], [], [], []]
+	_skips = [[], [], [], []]
 	for r in ROUTES:
 		if not _assign_route(r, rng, kinds):
 			return false
@@ -305,9 +330,14 @@ func _try_generate(_force: bool) -> bool:
 			for u in slots_at(r, st):
 				for v in slots_at(r, st + 1):
 					_add_link(picked, picked_keys, u, v)
+		for st in (_skips[r] as Array): # shortcut: the stations before and after a skippable station link directly
+			for u in slots_at(r, int(st) - 1):
+				for v in slots_at(r, int(st) + 1):
+					_add_link(picked, picked_keys, u, v)
 		for u in slots_at(r, STAGES - 1):
 			_add_link(picked, picked_keys, u, BOSS_SLOT)
 	kinds[BOSS_SLOT] = Kind.BOSS
+	_build_layout(rng)
 	graph = kinds
 	links = picked
 	walked = []
@@ -322,7 +352,21 @@ func _shuffled(a: Array, rng: RandomNumberGenerator) -> Array:
 		out[j] = t
 	return out
 
-## Rolls the encounter mix of route r and writes it into kinds. Every one of the route's paths must meet the quotas.
+## 3-4 (branch_count) stages of 1..MAX_BRANCH_STAGE that split into two stations, never two next to each other.
+func _roll_pairs(rng: RandomNumberGenerator) -> Array:
+	for _g in 100:
+		var all: Array = _shuffled(range(1, MAX_BRANCH_STAGE + 1), rng)
+		var c: Array = all.slice(0, rng.randi_range(branch_count.x, branch_count.y))
+		c.sort()
+		var ok := true
+		for i in range(1, c.size()):
+			if int(c[i]) - int(c[i - 1]) < 2:
+				ok = false
+		if ok:
+			return c
+	return [1, 4, 7]
+
+## Rolls the branches, encounter mix and shortcuts of route r and writes the mix into kinds. Every path of the route must meet the quotas.
 func _assign_route(r: int, rng: RandomNumberGenerator, kinds: Dictionary) -> bool:
 	var t_hi := Ascension.treasure_cap(quota_treasure.y) # ascension 5: one treasure room per route
 	var mixes: Array = [] # [enemy, elite, treasure, shop, mystery] adding up to STAGES
@@ -336,6 +380,7 @@ func _assign_route(r: int, rng: RandomNumberGenerator, kinds: Dictionary) -> boo
 	if mixes.is_empty():
 		return false
 	for _try in 600:
+		var pairs: Array = _roll_pairs(rng)
 		var mix: Array = mixes[rng.randi() % mixes.size()]
 		var pool: Array = []
 		var kind_of: Array = [Kind.ENEMY, Kind.ELITE, Kind.TREASURE, Kind.SHOP, Kind.MYSTERY]
@@ -347,7 +392,7 @@ func _assign_route(r: int, rng: RandomNumberGenerator, kinds: Dictionary) -> boo
 		var ok := true
 		for st in STAGES:
 			var k: int = seq[st]
-			if PAIR_STAGES.has(st) and k != Kind.ENEMY and k != Kind.MYSTERY:
+			if pairs.has(st) and k != Kind.ENEMY and k != Kind.MYSTERY:
 				ok = false # a split stage only swaps Enemy / Mystery cars so every path keeps the mix
 			if k == Kind.ELITE and st < elite_min_layer:
 				ok = false
@@ -356,10 +401,20 @@ func _assign_route(r: int, rng: RandomNumberGenerator, kinds: Dictionary) -> boo
 		if not ok:
 			continue
 		var alt: Dictionary = {}
-		for st in PAIR_STAGES:
+		for st in pairs:
 			alt[st] = Kind.ENEMY if rng.randf() < 0.5 else Kind.MYSTERY
-		if not _paths_ok(seq, alt):
+		if not _paths_ok(seq, alt, pairs, []):
 			continue
+		var cands: Array = []
+		for st in range(1, STAGES - 1):
+			if not pairs.has(st):
+				cands.append(st)
+		var skips: Array = []
+		for c in _shuffled(cands, rng):
+			if skips.size() < max_skips and rng.randf() < skip_chance and _paths_ok(seq, alt, pairs, skips + [c]):
+				skips.append(c)
+		_pairs[r] = pairs
+		_skips[r] = skips
 		for st in STAGES:
 			var ids := slots_at(r, st)
 			kinds[ids[0]] = seq[st]
@@ -368,24 +423,62 @@ func _assign_route(r: int, rng: RandomNumberGenerator, kinds: Dictionary) -> boo
 		return true
 	return false
 
-## True when every path (each split stage taken either way) meets the quotas.
-func _paths_ok(seq: Array, alt: Dictionary) -> bool:
+## True when every path (each split stage taken either way, each skippable station jumped or not) meets min_encounters and the quotas.
+func _paths_ok(seq: Array, alt: Dictionary, pairs: Array, skips: Array) -> bool:
 	var t_hi := Ascension.treasure_cap(quota_treasure.y)
-	for mask in 1 << PAIR_STAGES.size():
-		var n: Dictionary = {}
-		for st in STAGES:
-			var k: int = seq[st]
-			var bit := PAIR_STAGES.find(st)
-			if bit >= 0 and ((mask >> bit) & 1) == 1:
-				k = alt[st]
-			n[k] = int(n.get(k, 0)) + 1
-		if int(n.get(Kind.ENEMY, 0)) < quota_enemy.x or int(n.get(Kind.ENEMY, 0)) > quota_enemy.y:
-			return false
-		if int(n.get(Kind.MYSTERY, 0)) < quota_mystery.x or int(n.get(Kind.MYSTERY, 0)) > quota_mystery.y:
-			return false
-		if int(n.get(Kind.TREASURE, 0)) > t_hi:
-			return false
+	for mask in 1 << pairs.size():
+		for sm in 1 << skips.size():
+			var n: Dictionary = {}
+			var total := 0
+			for st in STAGES:
+				var si := skips.find(st)
+				if si >= 0 and ((sm >> si) & 1) == 1:
+					continue
+				var k: int = seq[st]
+				var bit := pairs.find(st)
+				if bit >= 0 and ((mask >> bit) & 1) == 1:
+					k = alt[st]
+				n[k] = int(n.get(k, 0)) + 1
+				total += 1
+			if total < min_encounters:
+				return false
+			var e := int(n.get(Kind.ENEMY, 0))
+			var m := int(n.get(Kind.MYSTERY, 0))
+			var el := int(n.get(Kind.ELITE, 0))
+			var t := int(n.get(Kind.TREASURE, 0))
+			var sh := int(n.get(Kind.SHOP, 0))
+			if e < quota_enemy.x or e > quota_enemy.y or m < quota_mystery.x or m > quota_mystery.y:
+				return false
+			if el < quota_elite.x or el > quota_elite.y or t < quota_treasure.x or t > t_hi or sh < quota_shop.x or sh > quota_shop.y:
+				return false
 	return true
+
+## Big red-and-purple ROUTE 1 / ROUTE 2 / FINAL STOP title over the map when a new map appears (not in endless mode).
+func _show_route_banner() -> void:
+	if not banner_enabled or Ascension.endless:
+		return
+	var st := clampi(int(_rm_get("boss_cars_cleared", 0)), 0, 2)
+	var lab := _make_label(banner_final_text if st >= 2 else "ROUTE %d" % (st + 1), banner_font_size)
+	lab.add_theme_color_override("font_color", banner_fill)
+	lab.add_theme_color_override("font_outline_color", banner_outline)
+	lab.add_theme_constant_override("outline_size", int(banner_font_size * 0.16))
+	lab.add_theme_color_override("font_shadow_color", Color(banner_outline, 0.65))
+	lab.add_theme_constant_override("shadow_offset_y", int(banner_font_size * 0.06))
+	lab.add_theme_constant_override("shadow_outline_size", int(banner_font_size * 0.2))
+	lab.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lab.modulate.a = 0.0
+	add_child(lab)
+	await get_tree().process_frame
+	lab.pivot_offset = lab.size * 0.5
+	lab.scale = Vector2(1.3, 1.3)
+	var tw := create_tween()
+	tw.tween_property(lab, "modulate:a", 1.0, banner_fade * 0.6)
+	tw.parallel().tween_property(lab, "scale", Vector2.ONE, banner_fade).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(banner_hold)
+	tw.tween_property(lab, "modulate:a", 0.0, banner_fade)
+	tw.tween_callback(lab.queue_free)
 
 func _add_link(picked: Array, keys: Dictionary, a: int, b: int) -> void:
 	var key := a * 100 + b
