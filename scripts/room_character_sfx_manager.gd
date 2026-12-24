@@ -215,8 +215,6 @@ const ROOM_PROFILES := {
 		"reverb": Vector3(0.6, 0.5, 0.04)},
 	"kart_car_1": {"name": "Kart Car", "beds": [["crowd_murmur", -31.0], ["wind", -28.0]], "accents": [],
 		"surface": "stone", "rail_db": -6.0, "reverb": Vector3(0.6, 0.5, 0.04)},
-	"zombie_car_1": {"name": "Zombie Car", "beds": [["fluoro_buzz", -24.0], ["train_hum", -22.0]],
-		"accents": ["groan", "flicker_buzz", "drip"], "accent_every": Vector2(6.0, 12.0), "surface": "metal", "reverb": Vector3(0.4, 0.6, 0.12)},
 	"doom_car_1": {"name": "Doom Car", "beds": [["fire_crackle", -22.0], ["reactor_drone", -24.0]],
 		"accents": ["steam_burst", "distant_clank", "groan"], "accent_every": Vector2(5.0, 10.0), "surface": "metal", "reverb": Vector3(0.6, 0.4, 0.16)},
 	"lava_car_1": {"name": "Lava Car", "beds": [["lava_bubble", -18.0], ["fire_crackle", -26.0]],

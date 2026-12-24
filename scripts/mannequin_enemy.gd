@@ -49,6 +49,13 @@ var model_scale: float = 1.0
 var nav: IkeaNav = null
 ## Loudness of the joint-clack footsteps (dB).
 var clack_volume_db: float = -2.0
+## Joint-clack / running sound. Off: mannequins now blink forward silently.
+var clack_enabled: bool = false
+## While unseen and awake it does not run: it teleports this far toward Space Nomad (metres; 3.048 = 10 ft) ...
+var teleport_distance: float = 3.048
+## ... once every this many seconds.
+var teleport_interval: float = 0.6
+var _tp_t: float = 0.0
 
 var state: int = State.STALK
 ## `aggroed` (true once the player came into range or struck it; never resets) is inherited from car_enemy_base.gd.
@@ -356,7 +363,7 @@ func _walk_cycle() -> void:
 	var sg := signf(w)
 	if sg != 0.0 and sg != _last_step_sign:
 		_last_step_sign = sg
-		if _clack != null and _clack.is_inside_tree():
+		if clack_enabled and _clack != null and _clack.is_inside_tree():
 			_clack.pitch_scale = randf_range(0.82, 1.22)
 			_clack.play()
 
@@ -475,10 +482,11 @@ func _update_enemy(delta: float) -> void:
 			if _head != null:
 				_head.rotation.x = lerpf(_head.rotation.x, 0.0, clampf(10.0 * delta, 0.0, 1.0))
 				_head.rotation.y = lerp_angle(_head.rotation.y, 0.0, clampf(10.0 * delta, 0.0, 1.0))
-			var speed := base_speed * unseen_speed_multiplier
-			_chase(speed * delta, delta)
-			_stride += 3.4 * speed * delta
-			_walk_cycle()
+			# Blinks forward in fixed hops instead of running (no stride animation, no footstep sound).
+			_tp_t -= delta
+			if _tp_t <= 0.0:
+				_tp_t = teleport_interval
+				_chase(teleport_distance, delta)
 			_set_visor(0.6 + 0.5 * sin(_time * 6.0))
 			if _flat_to_player().length() <= 1.9:
 				state = State.TELEGRAPH
