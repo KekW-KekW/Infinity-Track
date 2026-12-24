@@ -201,7 +201,7 @@ const EDGES: Array = [
 @export var route2_mystery: Array[String] = ["res://scenes/mirror_car_1.tscn", "res://scenes/doom_car_1.tscn", "res://scenes/horse_car_1.tscn"]
 @export var route2_boss: Array[String] = ["res://scenes/frost_car_1.tscn", "res://scenes/conductor_car_1.tscn", "res://scenes/knight_car_1.tscn", "res://scenes/kaiju_car_1.tscn"]
 @export var route3_enemy: Array[String] = ["res://scenes/gravity_car_1.tscn", "res://scenes/blocky_car_1.tscn", "res://scenes/lava_car_1.tscn", "res://scenes/jungle_car_1.tscn"]
-@export var route3_elite: Array[String] = ["res://scenes/hivemind_car_1.tscn"]
+@export var route3_elite: Array[String] = ["res://scenes/hivemind_car_1.tscn", "res://scenes/kaiju_car_1.tscn"]
 @export var route3_mystery: Array[String] = ["res://scenes/red_light_car_1.tscn", "res://scenes/mario_car_1.tscn"]
 @export var route3_boss: Array[String] = ["res://scenes/you_boss_car_1.tscn"]
 @export var use_route_pools: bool = true
@@ -269,6 +269,9 @@ static var current: int = START_SLOT
 static var visited: Dictionary = {}
 static var used_scenes: Array[String] = []
 static var last_scene: String = ""
+## Dec 24: the car just picked for a mini boss (Elite) node, "" for any other node. A boss car picked this way (Kaiju on route 3) is only a
+## mini boss: RunManager does not count its defeat as a cleared Boss Car and Ascension 25 does not queue a second boss fight for it.
+static var mini_boss_scene: String = ""
 static var floor_no: int = 1
 static var _marked: Dictionary = {}   # right-click marked slots, kept for the whole run
 
@@ -279,6 +282,7 @@ static func reset() -> void:
 	visited.clear()
 	_marked.clear()
 	used_scenes.clear()
+	mini_boss_scene = ""
 	current = START_SLOT
 	last_scene = ""
 	floor_no = 1
@@ -699,6 +703,7 @@ func _ritual_room_due() -> bool:
 	return false
 
 func _scene_for(kind: int) -> String:
+	mini_boss_scene = ""
 	match kind:
 		Kind.SHOP:
 			return SHOP_SCENE
@@ -707,7 +712,9 @@ func _scene_for(kind: int) -> String:
 		Kind.BOSS:
 			return _pick_from(_boss_pool())
 		Kind.ELITE:
-			return _pick_from(_group_pool(_route_list("elite", elite_scenes)))
+			var elite := _pick_from(_group_pool(_route_list("elite", elite_scenes)))
+			mini_boss_scene = elite
+			return elite
 		Kind.MYSTERY:
 			if _ritual_room_due(): # the first Mystery node after a Wildgrass Car visit is the Ritual Room
 				RitualBlessing.rooms_served += 1

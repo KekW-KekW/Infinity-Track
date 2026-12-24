@@ -312,7 +312,7 @@ func _is_boss_car_path(p: String) -> bool:
 
 func _b2b_hook(scene: Node) -> bool:
 	var sp := scene.scene_file_path
-	if not _is_boss_car_path(sp):
+	if not _is_boss_car_path(sp) or (RouteMap.mini_boss_scene != "" and sp == RouteMap.mini_boss_scene): # Dec 24: a boss car met as a mini boss stays one fight
 		_b2b_in_second = false
 		_b2b_second_path = ""
 		return false
@@ -943,6 +943,9 @@ func _base_hp_multiplier(node: Node, hp: float) -> float:
 func _on_boss_car_cleared(_boss: Node = null) -> void:
 	if not run_active or PlayerHealth.is_dead or _b2b_in_second: # Ascension 25: the second fight of a pair does not count again
 		return
+	var cur := get_tree().current_scene
+	if cur != null and RouteMap.mini_boss_scene != "" and cur.scene_file_path == RouteMap.mini_boss_scene:
+		return # Dec 24: a boss car picked from a mini boss (Elite) node, e.g. Kaiju on route 3, does not count as a cleared Boss Car
 	boss_cars_cleared += 1
 	_apply_progression()
 	if debug_log:
