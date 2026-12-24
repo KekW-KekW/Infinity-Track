@@ -124,6 +124,12 @@ var _play_pulse_tween: Tween = null
 var _locked: bool = false
 ## Dec 22: dark overlay drawn over locked class cards.
 @export var locked_shade_color: Color = Color(0.0, 0.0, 0.0, 0.62)
+## Dec 24: lock picture on locked cards (drop the art at this path; a missing file shows no picture and does not crash).
+const LOCK_PICTURE_PATH := "res://assets/ui/class_lock.png"
+@export var lock_darken: float = 0.7              # modulate of the lock picture (1 = as drawn)
+@export var lock_picture_size: Vector2 = Vector2(64, 64) # fits inside the card
+@export var lock_fade_time: float = 0.2           # picture / unlock text cross-fade on hover
+@export var lock_text_font_size: int = 12
 var _key_material: ShaderMaterial
 
 var _profile_placeholder: Label
@@ -392,18 +398,49 @@ func _make_character_card(c: Dictionary) -> Button:
 		shade.color = locked_shade_color
 		shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(shade)
+		# Dec 24: lock picture centred on the card; hovering fades it out and fades the unlock hint in
+		var lock_tex: Texture2D = CharacterRoster.load_texture(LOCK_PICTURE_PATH) # null when the file is missing
+		var lock_pic := TextureRect.new()
+		lock_pic.texture = lock_tex # null (file not dropped in yet) just shows nothing
+		lock_pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		lock_pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		lock_pic.set_anchors_preset(Control.PRESET_CENTER)
+		lock_pic.offset_left = -lock_picture_size.x * 0.5
+		lock_pic.offset_right = lock_picture_size.x * 0.5
+		lock_pic.offset_top = -lock_picture_size.y * 0.5
+		lock_pic.offset_bottom = lock_picture_size.y * 0.5
+		lock_pic.modulate = Color(lock_darken, lock_darken, lock_darken, 1.0)
+		lock_pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(lock_pic)
 		var lock_lbl := Label.new()
-		lock_lbl.text = str(c.get("lock_reason", "LOCKED")) # Dec 22: a class can give its own lock reason (Marine)
+		lock_lbl.text = str(c.get("lock_reason", "LOCKED"))
 		lock_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lock_lbl.clip_text = true
 		lock_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		lock_lbl.offset_left = card_frame_inset + 2
+		lock_lbl.offset_right = -(card_frame_inset + 2)
+		lock_lbl.offset_top = card_frame_inset
+		lock_lbl.offset_bottom = -(card_frame_inset + 24) # keeps the name strip clear
 		lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lock_lbl.add_theme_font_size_override("font_size", 15)
+		lock_lbl.add_theme_font_size_override("font_size", lock_text_font_size)
 		lock_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
+		lock_lbl.modulate.a = 0.0
 		card.add_child(lock_lbl)
+		var lock_tw: Array = [null]
+		card.mouse_entered.connect(_fade_lock.bind(lock_pic, lock_lbl, true, lock_tw))
+		card.mouse_exited.connect(_fade_lock.bind(lock_pic, lock_lbl, false, lock_tw))
 	_add_star_badge(card, cid, CharacterRoster.is_unlocked(c))
 	return card
+
+func _fade_lock(pic: Control, lbl: Control, hovered: bool, holder: Array) -> void:
+	if holder[0] != null and (holder[0] as Tween).is_valid():
+		(holder[0] as Tween).kill()
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(pic, "modulate:a", 0.0 if hovered else 1.0, lock_fade_time)
+	tw.tween_property(lbl, "modulate:a", 1.0 if hovered else 0.0, lock_fade_time)
+	holder[0] = tw
 
 ## Dec 22: top-right star + number = how many ascension stars this class has (hover for the highest rule it unlocked).
 func _add_star_badge(card: Button, cid: String, unlocked: bool) -> void:

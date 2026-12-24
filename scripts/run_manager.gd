@@ -812,6 +812,8 @@ func _on_node_added(node: Node) -> void:
 	if scr != null and scr.resource_path.get_file() == "you_boss.gd" and node.has_signal("defeated") \
 			and not node.is_connected("defeated", _on_you_defeated):
 		node.connect("defeated", _on_you_defeated, CONNECT_ONE_SHOT)
+	if scr != null and scr.resource_path.get_file() == "you_boss.gd":
+		CharacterRoster.mark_unlock("reached_you") # Dec 24: the You boss car was entered, opens JarHead
 	if node.is_in_group("blade_target") and _is_boss_or_mini(node):
 		_track_boss.call_deferred(node)
 	if not node.is_node_ready() and not node.ready.is_connected(_scale_enemy):
@@ -930,6 +932,13 @@ func _on_boss_or_mini_luck(_b: Node = null) -> void:
 	if not run_active or PlayerHealth.is_dead or _b2b_in_second: # ascension 25: a boss pair counts as one fight
 		return
 	bosses_defeated += 1
+	var mscr: Script = null
+	if _b != null:
+		mscr = _b.get_script() as Script
+	var cur_scene := get_tree().current_scene
+	if mscr != null and (post_boss_miniboss_scripts.has(mscr.resource_path.get_file()) \
+			or (cur_scene != null and RouteMap.mini_boss_scene != "" and cur_scene.scene_file_path == RouteMap.mini_boss_scene)):
+		CharacterRoster.note_miniboss_defeated() # Dec 24: persistent per-slot count, opens Merlin at 2
 	_apply_progression()
 
 ## enemy_hp_multiplier for a real enemy; 1.0 for the non-enemy scripts in enemy_hp_multiplier_skip_scripts and for unlimited
@@ -947,6 +956,10 @@ func _on_boss_car_cleared(_boss: Node = null) -> void:
 	if cur != null and RouteMap.mini_boss_scene != "" and cur.scene_file_path == RouteMap.mini_boss_scene:
 		return # Dec 24: a boss car picked from a mini boss (Elite) node, e.g. Kaiju on route 3, does not count as a cleared Boss Car
 	boss_cars_cleared += 1
+	if boss_cars_cleared >= 1:
+		CharacterRoster.mark_unlock("boss_route1") # Dec 24: a Route 1 Boss Car cleared opens Zweigeif
+	if boss_cars_cleared >= 2:
+		CharacterRoster.mark_unlock("final_route") # Dec 24: route 3 (final route) reached, opens Train Runner
 	_apply_progression()
 	if debug_log:
 		print("[RunManager] boss cars cleared=%d enemy multiplier=x%.1f" % [boss_cars_cleared, enemy_stat_multiplier])
@@ -1009,7 +1022,7 @@ func _on_you_defeated(_boss: Node = null) -> void:
 	if Ascension.active(25) and not _b2b_in_second:
 		return # level 25: the first of the two You fights
 	_won_this_run = true
-	CharacterRoster.mark_game_beaten() # Dec 22: opens the "unlock_on_win" classes (Marine) on the active save profile
+	CharacterRoster.mark_game_beaten() # run completed: opens Arrow Head (unlock flag "run_completed") on the active save profile
 	var cid := str(CharacterRoster.get_selected_character().get("id", ""))
 	var stars_before := Ascension.stars_of(cid)
 	var gained := Ascension.award_win(cid)

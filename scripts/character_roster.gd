@@ -45,6 +45,8 @@ const CHARACTERS: Array[Dictionary] = [
 		# Dec 18: Bow class. Half black, half neon dark green. Spawns with a Common Bow and 30 arrows.
 		"id": "bow_class",
 		"unlocked": false, # Dec 22: starts locked on Character Select (cheat UNLOCK ALL CLASSES opens it)
+		"unlock_flag": "run_completed", # Dec 24: opens when a run is completed (the You fight is won)
+		"lock_reason": "Complete a Run",
 		"name": "Arrow Head",
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
@@ -76,7 +78,9 @@ const CHARACTERS: Array[Dictionary] = [
 		# Dec 18: Zweihander class. Silver and black neon look. Spawns with a non-elemental Common Zweihander.
 		"id": "zweihander_class",
 		"unlocked": false, # Dec 22: starts locked on Character Select (cheat UNLOCK ALL CLASSES opens it)
-		"name": "Train Runner",
+		"unlock_flag": "boss_route1", # Dec 24: opens when a Route 1 Boss Car is cleared
+		"lock_reason": "Defeat a Route 1 BOSS",
+		"name": "Zweigeif",
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
 		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.
@@ -105,6 +109,8 @@ const CHARACTERS: Array[Dictionary] = [
 		# Dec 18: Wizard class. Fire Staff in hand plus a full offhand stack of Fire scrolls (fireball spells). Dec 18: blue palette + pointed hat.
 		"id": "wizard_class",
 		"unlocked": false, # Dec 22: starts locked on Character Select (cheat UNLOCK ALL CLASSES opens it)
+		"unlock_flag": "minibosses", # Dec 24: opens after miniboss_unlock_count minibosses are defeated (counted per save profile)
+		"lock_reason": "Defeat 2 Minibosses",
 		"name": "Merlin",
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
@@ -135,10 +141,12 @@ const CHARACTERS: Array[Dictionary] = [
 		"starting_items": [{"archetype": "cleaver", "rarity": 0, "element": ""}],
 	},
 	{
-		# Dec 22: Parkour class "Speedy". Melee throwables only (no grenades, explosives or Caltrops), one full stack of each.
+		# Dec 22: Parkour class (shown as "Train Runner" since Dec 24). Melee throwables only (no grenades, explosives or Caltrops), one full stack of each.
 		"id": "parkour_class",
 		"unlocked": false, # starts locked on Character Select like the other extra classes (cheat UNLOCK ALL CLASSES opens it)
-		"name": "Speedy",
+		"unlock_flag": "final_route", # Dec 24: opens when the final route (route 3) is reached
+		"lock_reason": "Get to the FINAL ROUTE",
+		"name": "Train Runner",
 		"age": 20,
 		"hp": 75.0,
 		"overcharge": 140.0,
@@ -177,9 +185,9 @@ const CHARACTERS: Array[Dictionary] = [
 		# Dec 22: Marine class. Woodland-camo trooper; opens after the game has been beaten once on the active save profile.
 		"id": "marine_class",
 		"unlocked": false,
-		"unlock_on_win": true,
-		"lock_reason": "Locked Class (Unlocked after beating the game once)",
-		"name": "Marine",
+		"unlock_flag": "reached_you", # Dec 24: opens when the final boss "You" car is entered (the win is no longer needed)
+		"lock_reason": "Approach HIM.",
+		"name": "JarHead",
 		"age": 20,
 		"hp": 110.0,
 		"overcharge": 90.0,
@@ -216,11 +224,46 @@ static func get_selected_specialization() -> Dictionary:
 static var unlock_all_classes: bool = false
 
 static func is_unlocked(c: Dictionary) -> bool:
-	return unlock_all_classes or bool(c.get("unlocked", true)) or (bool(c.get("unlock_on_win", false)) and is_game_beaten())
+	if unlock_all_classes or bool(c.get("unlocked", true)):
+		return true
+	var flag := str(c.get("unlock_flag", ""))
+	return flag != "" and has_unlock(flag)
 
 ## Dec 22: "beaten the game once" flag, kept per save profile (Save 1 / 2 / 3) in its own small file.
 const WIN_SAVE_PATH := "user://class_unlocks.cfg"
 const DataChips := preload("res://scripts/data_chips.gd") # active_slot = the save profile in use
+
+## Dec 24: per-save-profile unlock flags (same cfg file, section slot_<n>). Old "game_beaten" saves still count for the flags a win implies.
+static var miniboss_unlock_count: int = 2 # minibosses to defeat for the Merlin unlock
+const WIN_IMPLIES: PackedStringArray = ["run_completed", "reached_you", "boss_route1", "final_route"]
+
+static func has_unlock(flag: String) -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(WIN_SAVE_PATH) != OK:
+		return false
+	var sec := "slot_%d" % DataChips.active_slot
+	if bool(cfg.get_value(sec, "unlock_" + flag, false)):
+		return true
+	return WIN_IMPLIES.has(flag) and bool(cfg.get_value(sec, "game_beaten", false))
+
+static func mark_unlock(flag: String) -> void:
+	if has_unlock(flag):
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(WIN_SAVE_PATH)
+	cfg.set_value("slot_%d" % DataChips.active_slot, "unlock_" + flag, true)
+	cfg.save(WIN_SAVE_PATH)
+
+## Persistent per-slot miniboss counter; opens the "minibosses" unlock (Merlin) at miniboss_unlock_count.
+static func note_miniboss_defeated() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(WIN_SAVE_PATH)
+	var sec := "slot_%d" % DataChips.active_slot
+	var n := int(cfg.get_value(sec, "minibosses_defeated", 0)) + 1
+	cfg.set_value(sec, "minibosses_defeated", n)
+	if n >= miniboss_unlock_count:
+		cfg.set_value(sec, "unlock_minibosses", true)
+	cfg.save(WIN_SAVE_PATH)
 
 static func is_game_beaten() -> bool:
 	var cfg := ConfigFile.new()
@@ -228,11 +271,12 @@ static func is_game_beaten() -> bool:
 		return false
 	return bool(cfg.get_value("slot_%d" % DataChips.active_slot, "game_beaten", false))
 
-## Called when a run is won (RunManager, the You fight): classes with "unlock_on_win" open on the active save profile.
+## Called when a run is won (RunManager, the You fight): opens Arrow Head ("run_completed") on the active save profile.
 static func mark_game_beaten() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(WIN_SAVE_PATH)
 	cfg.set_value("slot_%d" % DataChips.active_slot, "game_beaten", true)
+	cfg.set_value("slot_%d" % DataChips.active_slot, "unlock_run_completed", true)
 	cfg.save(WIN_SAVE_PATH)
 
 static func get_characters() -> Array[Dictionary]:
