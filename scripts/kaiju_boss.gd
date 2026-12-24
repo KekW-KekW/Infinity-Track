@@ -3,7 +3,8 @@ extends Node3D
 ## Every step is a small earthquake (dust, a crater, flattened cars, towers shuddering); whatever it walks or swings
 ## its tail through crumbles. Moves: the walk itself (do not be under a foot), a tracked Stomp with a shock ring
 ## to jump, a Tail Sweep that scythes the street and the towers along it, and the Hyper Beam, charged up the dorsal
-## plates from the tail to the head and swept along the ground (kaiju_car_1.gd starts it on its three-minute clock).
+## plates from the tail to the head for twenty seconds while a ball of blue light grows in its open jaws, then drawn
+## through one of the city's eight sections, which it levels (kaiju_car_1.gd starts it every three to five minutes).
 ## Telegraphs are diegetic only (boss_effect_telegraphs + the body itself): no floor markers.
 ##
 ## The player hurts it by cutting what they can reach: a planted foot, a shin, the tail where it lies low.
@@ -83,8 +84,19 @@ enum St { DORMANT, ENTER, ROAR, ROAM, STOMP, TAIL, BEAM, DYING, DEAD }
 @export var attack_cooldown: float = 3.2
 
 @export_group("Hyper Beam")
-@export var beam_charge_seconds: float = 5.0
-@export var beam_fire_seconds: float = 5.5
+## The hyper beam is loosed at one of the city's eight sections, picked at random, and levels it.
+## It stands still this long gathering the light: jaws open, a blue ball of light growing between them.
+@export var beam_charge_seconds: float = 20.0
+@export var beam_fire_seconds: float = 6.5
+## The ball of light: how big it is when full (metres), how far in front of the teeth it hangs, and how long before
+## the beam it is pressed small and white.
+@export var beam_orb_radius: float = 2.7
+@export var beam_orb_forward: float = 0.6
+## How far below the snout the middle of the open jaws is (metres): the ball hangs there and the beam leaves from there.
+@export var beam_jaw_drop: float = 2.9
+@export var beam_orb_squeeze_seconds: float = 1.1
+## How far the beam reaches when nothing stops it.
+@export var beam_reach: float = 230.0
 @export var beam_cool_seconds: float = 2.6
 ## How fast the point where the beam lands runs along the street, and how sharply it can turn after the player.
 @export var beam_sweep_speed: float = 8.6
@@ -95,7 +107,7 @@ enum St { DORMANT, ENTER, ROAR, ROAM, STOMP, TAIL, BEAM, DYING, DEAD }
 ## Seconds between two hits while the player stays in the beam.
 @export var beam_hit_interval: float = 0.5
 @export var beam_knockback: float = 9.0
-@export var beam_width: float = 1.7
+@export var beam_width: float = 2.3
 @export var beam_scorch_spacing: float = 3.2
 
 @export_group("Telegraphs")
@@ -168,6 +180,12 @@ var _aim_dir := Vector3.FORWARD
 var _beam_tick: float = 0.0
 var _beam_ray_tick: float = 0.0
 var _scorch_from := Vector3.ZERO
+## The section the beam is charging for (-1 = none).
+var beam_section: int = -1
+var _sweep := PackedVector3Array()
+var _sweep_len: float = 0.0
+var _beam_end := Vector3.ZERO
+var _whine: int = 0
 var _flash: float = 0.0
 var _fx: Node3D
 var _roar_snd: AudioStreamPlayer
@@ -328,7 +346,7 @@ func begin_entrance(to: Vector3) -> void:
 	_goal = to
 	_has_goal = true
 
-## The car's three-minute clock: fire as soon as the move in hand is finished.
+## The car's beam clock: fire as soon as the move in hand is finished.
 func start_hyper_beam() -> void:
 	if alive and state != St.BEAM:
 		_beam_pending = true
@@ -718,96 +736,140 @@ func _begin_beam() -> void:
 	_phase = 0
 	_t = 0.0
 	_vel = Vector3.ZERO
+	_whine = 0
+	beam_section = int(city.call("pick_section")) if city != null else -1
+	if beam_section >= 0:
+		city.call("prepare_section", beam_section)
+		_aim = city.call("section_centre", beam_section)
+	else:
+		_aim = global_position + _fwd() * 60.0 + Vector3(0, 8.0, 0)
 	attack_started.emit("HYPER BEAM")
 	var charge := beam_charge_seconds * _tele_k("beam")
-	_fx.call("charge", model, Vector3(0, kaiju_height * 0.92, kaiju_height * 0.3), charge, "plasma_cyan", 4.0)
 	_fx.call("air_pressure", global_position, 22.0, charge, "plasma_cyan")
-	_sfx("whine_rise", 0.5, 0.0)
+	_sfx("whine_rise", 0.4, 0.0)
 	_sfx("sub_rumble", 0.7, 0.0)
 	if city != null:
 		city.call("lightning", 1.0)
+
+## Where the ball of light hangs: just in front of the teeth, on the line the snout points along.
+func _orb_at(radius: float) -> Vector3:
+	var mouth: Vector3 = model.call("mouth_world")
+	var dir: Vector3 = model.call("mouth_dir_world")
+	var up := dir.cross(Vector3.UP.cross(dir)).normalized()
+	return mouth + dir * (beam_orb_forward + radius * 0.3) - up * beam_jaw_drop * clampf(_p_jaw, 0.0, 1.0)
+
+## Turns the head toward a spot in the city (yaw and pitch on top of the body's own turn).
+func _head_to(at: Vector3, delta: float, rate: float) -> void:
+	var local := global_transform.affine_inverse() * at
+	_p_head_yaw = lerpf(_p_head_yaw, clampf(atan2(local.x, local.z), -0.9, 0.9), minf(delta * rate, 1.0))
+	var drop := kaiju_height * 0.9 - local.y
+	_p_head_pitch = lerpf(_p_head_pitch, clampf(-atan2(drop, Vector2(local.x, local.z).length()) * 0.75, -0.9, 0.3), minf(delta * rate, 1.0))
 
 func _beam(delta: float) -> void:
 	_t += delta
 	var charge := beam_charge_seconds * _tele_k("beam")
 	var pp := player.global_position if _player_ok() else global_position + _fwd() * 30.0
 	match _phase:
-		0: # the plates light from the tail tip to the nape, the head comes up
+		0: # it turns on the section it means to burn; the plates light from the tail tip to the nape; the jaws open
+			# and the light gathers between them, a ball that grows the whole time
 			var f := clampf(_t / charge, 0.0, 1.0)
-			_walk(delta, 0.0, pp)
-			model.call("set_charge", smoothstep(0.0, 0.35, f), f * 1.15)
+			_walk(delta, 0.0, _aim)
+			model.call("set_charge", smoothstep(0.0, 0.5, f), f * 1.15)
 			_p_arc = lerpf(_p_arc, 0.35 + 0.65 * f, minf(delta * 3.0, 1.0))
-			_p_mouth = lerpf(0.22, 1.9, f * f)
-			_p_jaw = lerpf(_p_jaw, 0.25 + 0.75 * smoothstep(0.65, 1.0, f), minf(delta * 4.0, 1.0))
-			_p_head_pitch = lerpf(_p_head_pitch, lerpf(0.42, 0.05, smoothstep(0.7, 1.0, f)), minf(delta * 2.5, 1.0))
-			_p_spine_pitch = lerpf(_p_spine_pitch, 0.12 * (1.0 - f), minf(delta * 2.0, 1.0))
+			_p_mouth = lerpf(0.5, 1.9, f)
+			_p_jaw = lerpf(_p_jaw, 0.55 + 0.45 * smoothstep(0.0, 0.6, f), minf(delta * 2.0, 1.0))
+			_head_to(_aim, delta, 1.6)
+			_p_spine_pitch = lerpf(_p_spine_pitch, 0.1 * (1.0 - f), minf(delta * 2.0, 1.0))
 			_p_lift = lerpf(_p_lift, 0.7, minf(delta * 1.5, 1.0))
 			_p_drop = lerpf(_p_drop, 0.0, minf(delta * 1.5, 1.0))
 			_p_arm = lerpf(_p_arm, 0.5, minf(delta * 2.0, 1.0))
-			if fx != null and randf() < delta * 14.0 * f:
-				var a := randf() * TAU
-				fx.call("sparks", global_position + Vector3(cos(a), 0.0, sin(a)) * randf_range(4.0, 12.0) + Vector3(0, 0.5, 0), 2, Color(0.4, 0.75, 1.0), 4.0, 0.5, -6.0)
-			if city != null and randf() < delta * 0.5:
-				city.call("lightning", 0.7)
-			impact.emit(0.05 + 0.1 * f, 0.2)
+			var squeeze := smoothstep(charge - beam_orb_squeeze_seconds, charge, _t)
+			var grow := 0.06 + 0.94 * pow(f, 1.35)
+			if fx != null:
+				var orb_r := beam_orb_radius * grow
+				fx.call("orb", _orb_at(orb_r), f, orb_r, squeeze)
+				if randf() < delta * 14.0 * f:
+					var a := randf() * TAU
+					fx.call("sparks", global_position + Vector3(cos(a), 0.0, sin(a)) * randf_range(4.0, 12.0) + Vector3(0, 0.5, 0), 2, Color(0.4, 0.75, 1.0), 4.0, 0.5, -6.0)
+			# the whine climbs a step each quarter
+			var step := int(f * 4.0)
+			if step > _whine and step < 4:
+				_whine = step
+				_sfx("whine_rise", 0.4 + 0.18 * float(step), -2.0)
+				_sfx("sub_rumble", 0.7 + 0.1 * float(step), 0.0)
+			if city != null and randf() < delta * (0.25 + 0.5 * f):
+				city.call("lightning", 0.4 + 0.4 * f)
+			impact.emit(0.03 + 0.12 * f * f, 0.2)
 			if _t >= charge:
 				_phase = 1
 				_t = 0.0
-				var to := _flat(pp - global_position)
-				var d := to.length()
-				_aim_dir = to / d if d > 0.1 else _fwd()
-				_aim = global_position + _aim_dir * minf(beam_start_distance, maxf(d - 8.0, 11.0))
-				_aim.y = 0.0
+				_sweep = PackedVector3Array()
+				if city != null and beam_section >= 0:
+					_sweep = city.call("section_sweep", beam_section, global_position)
+				if _sweep.size() < 2:
+					var fw := _fwd()
+					_sweep = PackedVector3Array([global_position + (fw - _left() * 0.5) * 50.0 + Vector3(0, 6, 0), global_position + (fw + _left() * 0.5) * 50.0 + Vector3(0, 6, 0)])
+				_sweep_len = 0.0
+				for k in _sweep.size() - 1:
+					_sweep_len += _sweep[k].distance_to(_sweep[k + 1])
+				_aim = _sweep[0]
+				_beam_end = _aim
 				_scorch_from = _aim
 				_beam_tick = 0.0
 				_beam_ray_tick = 0.0
+				if fx != null:
+					fx.call("orb_off")
+					fx.call("flash", _orb_at(0.0), 9.0, Color(0.6, 0.85, 1.0), 0.3, 7.0)
 				_beam_snd.play()
 				_roar(0.6)
 				if city != null:
 					city.call("lightning", 1.0)
-		1: # fire: the landing point runs after the player
+		1: # fire: the beam is drawn through the section from one side to the other
+			var u := clampf(_t / maxf(beam_fire_seconds - 0.6, 0.5), 0.0, 1.0)
+			var want_d := _sweep_len * u
+			var run := 0.0
+			for k in _sweep.size() - 1:
+				var seg := _sweep[k].distance_to(_sweep[k + 1])
+				if want_d <= run + seg or k == _sweep.size() - 2:
+					_aim = _sweep[k].lerp(_sweep[k + 1], clampf((want_d - run) / maxf(seg, 0.01), 0.0, 1.0))
+					break
+				run += seg
 			_walk(delta, 0.0, _aim)
-			var want := _flat(pp - _aim)
-			if want.length() > 0.5:
-				var cur := atan2(_aim_dir.x, _aim_dir.z)
-				var tgt := atan2(want.x, want.z)
-				cur += clampf(wrapf(tgt - cur, -PI, PI), -beam_turn_rate * delta, beam_turn_rate * delta)
-				_aim_dir = Vector3(sin(cur), 0.0, cos(cur))
-			_aim += _aim_dir * beam_sweep_speed * delta
-			# never onto its own feet
-			var from_self := _flat(_aim - global_position)
-			if from_self.length() < 10.0:
-				_aim = global_position + from_self.normalized() * 10.0
-			_aim.y = 0.0
-			var mouth: Vector3 = model.call("mouth_world")
+			var mouth := _orb_at(0.0)
+			# it goes on through whatever it hits, down into the street behind
+			var bd := (_aim - mouth).normalized()
+			var reach := beam_reach
+			if bd.y < -0.02:
+				reach = minf(reach, mouth.y / -bd.y)
+			_beam_end = mouth + bd * reach
 			var k := smoothstep(0.0, 0.25, _t) * (1.0 - smoothstep(beam_fire_seconds - 0.35, beam_fire_seconds, _t))
 			if fx != null:
-				fx.call("beam", mouth, _aim, beam_width * (0.6 + 0.4 * k), k)
-				fx.call("sparks", _aim + Vector3(0, 0.4, 0), 3, Color(0.5, 0.8, 1.0), 13.0, 0.8)
+				fx.call("beam", mouth, _beam_end, beam_width * (0.6 + 0.4 * k), k)
+				fx.call("sparks", _beam_end + Vector3(0, 0.4, 0), 3, Color(0.5, 0.8, 1.0), 13.0, 0.8)
 				if randf() < delta * 26.0:
-					fx.call("flash", _aim + Vector3(0, 1.2, 0), randf_range(3.0, 5.5), Color(0.45, 0.75, 1.0), 0.16)
+					fx.call("flash", _beam_end + Vector3(0, 1.2, 0), randf_range(3.0, 5.5), Color(0.45, 0.75, 1.0), 0.16)
 				if randf() < delta * 9.0:
-					fx.call("dust", _aim, 3.0, 1, 2.2, Color(0.2, 0.22, 0.26, 0.4), 2.0)
-					fx.call("debris", _aim + Vector3(0, 0.5, 0), Vector3(2, 0.5, 2), 2, 9.0, 10.0, Color(0.14, 0.14, 0.15), 0.6)
-				if _aim.distance_to(_scorch_from) >= beam_scorch_spacing:
-					_scorch_from = _aim
-					fx.call("scar", _aim, beam_hit_radius * 1.15, 1, 1.0)
+					fx.call("dust", _beam_end, 3.0, 1, 2.2, Color(0.2, 0.22, 0.26, 0.4), 2.0)
+					fx.call("debris", _beam_end + Vector3(0, 0.5, 0), Vector3(2, 0.5, 2), 2, 9.0, 10.0, Color(0.14, 0.14, 0.15), 0.6)
+				if _beam_end.y < 1.0 and _beam_end.distance_to(_scorch_from) >= beam_scorch_spacing:
+					_scorch_from = _beam_end
+					fx.call("scar", _beam_end, beam_hit_radius * 1.15, 1, 1.0)
 					if randf() < 0.3:
-						fx.call("smoke_source", _aim, 7.0, 1.6, true)
+						fx.call("smoke_source", _beam_end, 7.0, 1.6, true)
 			_beam_ray_tick -= delta
-			if _beam_ray_tick <= 0.0 and city != null:
-				_beam_ray_tick = 0.12
-				city.call("damage_ray", mouth, _aim)
+			if _beam_ray_tick <= 0.0 and city != null and k > 0.5:
+				_beam_ray_tick = 0.1
+				city.call("beam_ray", mouth, _beam_end, beam_section)
 			_beam_tick -= delta
-			if _player_ok() and _beam_tick <= 0.0 and _flat(pp - _aim).length() < beam_hit_radius and pp.y < 5.0:
-				_beam_tick = beam_hit_interval
-				last_hit_knockback = beam_knockback
-				hit_player.emit(self, beam_damage)
-			# the head follows the beam
-			var local := global_transform.affine_inverse() * _aim
-			_p_head_yaw = lerpf(_p_head_yaw, clampf(atan2(local.x, local.z), -0.9, 0.9), minf(delta * 5.0, 1.0))
-			var head_h := kaiju_height * 0.9
-			_p_head_pitch = lerpf(_p_head_pitch, clampf(-atan2(head_h, Vector2(local.x, local.z).length()) * 0.75, -0.9, 0.2), minf(delta * 5.0, 1.0))
+			if _player_ok() and _beam_tick <= 0.0 and k > 0.5:
+				# anyone standing in the beam, anywhere along it
+				var chest := pp + Vector3(0, 1.0, 0)
+				var along := clampf((chest - mouth).dot(bd), 0.0, reach)
+				if chest.distance_to(mouth + bd * along) < beam_hit_radius:
+					_beam_tick = beam_hit_interval
+					last_hit_knockback = beam_knockback
+					hit_player.emit(self, beam_damage)
+			_head_to(_aim, delta, 5.0)
 			_p_jaw = lerpf(_p_jaw, 1.0, minf(delta * 8.0, 1.0))
 			_p_mouth = 2.4
 			_p_arc = 1.0
@@ -819,6 +881,9 @@ func _beam(delta: float) -> void:
 				_t = 0.0
 				if fx != null:
 					fx.call("beam_off")
+				if city != null and beam_section >= 0:
+					city.call("raze_section", beam_section, mouth)
+				beam_section = -1
 				_beam_snd.stop()
 				_sfx("hydraulic_hiss", 0.6, 0.0)
 		2: # spent: the glow drains back down the spine, steam pours from the jaws
@@ -869,6 +934,7 @@ func _die() -> void:
 	_ring_r = -1.0
 	if fx != null:
 		fx.call("beam_off")
+		fx.call("orb_off")
 	_beam_snd.stop()
 	_fx.call("stop_all")
 	_roar_snd.pitch_scale = 0.72

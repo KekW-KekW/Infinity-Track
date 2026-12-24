@@ -21,9 +21,10 @@ enum Phase { ARRIVE, APPROACH, CUTSCENE, FIGHT, WON }
 @export var boss_hp: float = 80.0
 @export var boss_chip_reward_min: int = 50
 @export var boss_chip_reward_max: int = 65
-## Seconds of fighting before the Hyper Beam.
-@export var hyper_beam_time: float = 180.0
-## Fires again every hyper_beam_time seconds while the fight lasts.
+## The Hyper Beam comes after a random wait between these two times (seconds of fighting): every 3 to 5 minutes.
+@export var hyper_beam_min_time: float = 180.0
+@export var hyper_beam_max_time: float = 300.0
+## Fires again and again while the fight lasts, each time after a new random wait between the two times above.
 @export var hyper_beam_repeats: bool = true
 ## The monster walks out when the player passes this z, or after entrance_max_wait seconds.
 @export var entrance_trigger_z: float = -6.0
@@ -73,8 +74,14 @@ enum Phase { ARRIVE, APPROACH, CUTSCENE, FIGHT, WON }
 @export var tail_knockback: float = 16.0
 
 @export_group("Kaiju: Hyper Beam")
-@export var beam_charge_seconds: float = 5.0
-@export var beam_fire_seconds: float = 5.5
+## It stands still this long gathering the light (jaws open, the blue ball growing), then burns one random section.
+@export var beam_charge_seconds: float = 20.0
+@export var beam_fire_seconds: float = 6.5
+## The ball of light in its jaws: radius when full (metres) and how far in front of the teeth it hangs.
+@export var beam_orb_radius: float = 2.7
+@export var beam_orb_forward: float = 0.6
+## How far below the snout the middle of the open jaws is (metres).
+@export var beam_jaw_drop: float = 2.9
 @export var beam_sweep_speed: float = 8.6
 @export var beam_turn_rate: float = 1.35
 @export var beam_hit_radius: float = 3.4
@@ -105,14 +112,26 @@ enum Phase { ARRIVE, APPROACH, CUTSCENE, FIGHT, WON }
 @export var tower_crumble_stress: float = 2.0
 ## How much each tremor counts toward that.
 @export var tremor_stress: float = 1.0
-@export var max_debris_chunks: int = 520
+## The city is cut into eight sections, west and east of the avenue in four bands. These are the three lines (z)
+## between the bands, from the south end to the north. The hyper beam levels one whole section each time.
+@export var section_lines: PackedFloat32Array = [-28.0, -80.0, -125.0]
+## How much rubble a fallen tower leaves (1 = a low heap).
+@export var rubble_amount: float = 1.5
+## A tower hit by the beam bursts into wall panels about this wide (metres), thrown about this fast, and this share
+## of them stays lying where it lands (the rest shatter into lumps).
+@export var break_panel_width: float = 7.0
+@export var break_throw_speed: float = 15.0
+@export var break_keep_share: float = 0.65
+@export var max_debris_chunks: int = 1100
+## Lumps of concrete that stay on the street for good.
+@export var max_rubble_lumps: int = 1800
 @export var max_dust_puffs: int = 380
 
 const BOSS_VARS: PackedStringArray = ["kaiju_height", "enrage_hp_threshold", "enrage_speed_multiplier", "walk_speed",
 	"step_seconds", "turn_rate", "hold_distance", "step_crush_radius", "step_damage", "step_quake_radius", "attack_cooldown",
 	"stomp_range", "stomp_windup", "stomp_lock_lead", "stomp_crush_radius", "stomp_damage", "stomp_ring_radius",
 	"stomp_ring_damage", "stomp_crumble_radius", "tail_range", "tail_windup", "tail_strike_seconds", "tail_damage",
-	"tail_knockback", "beam_charge_seconds", "beam_fire_seconds", "beam_sweep_speed", "beam_turn_rate", "beam_hit_radius",
+	"tail_knockback", "beam_charge_seconds", "beam_fire_seconds", "beam_orb_radius", "beam_orb_forward", "beam_jaw_drop", "beam_sweep_speed", "beam_turn_rate", "beam_hit_radius",
 	"beam_damage", "beam_hit_interval", "telegraph_effects_enabled", "show_exact_target_markers",
 	"telegraph_effect_intensity", "windup_charge_duration_multiplier"]
 const CITY_VARS := {"seed_value": "city_seed", "rain_enabled": "rain_enabled", "rain_amount": "rain_amount",
@@ -120,7 +139,9 @@ const CITY_VARS := {"seed_value": "city_seed", "rain_enabled": "rain_enabled", "
 	"helicopter_count": "helicopter_count", "lightning_min_gap": "lightning_min_gap",
 	"lightning_max_gap": "lightning_max_gap", "street_lamp_energy": "street_lamp_energy",
 	"sound_volume_db": "city_sound_volume_db", "building_slam_damage": "building_slam_damage",
-	"tower_stress_limit": "tower_crumble_stress", "tremor_stress": "tremor_stress"}
+	"tower_stress_limit": "tower_crumble_stress", "tremor_stress": "tremor_stress", "section_lines": "section_lines",
+	"rubble_amount": "rubble_amount", "break_panel_width": "break_panel_width", "break_throw_speed": "break_throw_speed",
+	"break_keep_share": "break_keep_share"}
 const EXIT_AT_Z := -171.0
 const BLUE := Color(0.45, 0.8, 1.0)
 
@@ -131,6 +152,8 @@ var boss_bar: Control
 var phase: Phase = Phase.ARRIVE
 ## Seconds of the fight since the last Hyper Beam.
 var beam_clock: float = 0.0
+## The wait rolled for the next beam (seconds).
+var beam_wait: float = 180.0
 
 var _wait: float = 0.0
 var _cut_t: float = 0.0
@@ -183,6 +206,7 @@ func _build_world() -> void:
 	fx = Fx.new()
 	fx.name = "KaijuFx"
 	fx.set("max_chunks", max_debris_chunks)
+	fx.set("max_rubble", max_rubble_lumps)
 	fx.set("max_puffs", max_dust_puffs)
 	world_root.add_child(fx)
 	city = City.new()
@@ -376,12 +400,16 @@ func _beam_clock_tick(delta: float) -> void:
 	if beam_clock < 0.0: # fired once and not set to repeat
 		return
 	beam_clock += delta
-	var total := maxf(hyper_beam_time, 1.0)
+	var total := maxf(beam_wait, 1.0)
 	# the plates only start to burn brighter in the last minute
 	boss.set("beam_progress", clampf((beam_clock - (total - 60.0)) / 60.0, 0.0, 1.0))
 	if beam_clock >= total:
 		boss.call("start_hyper_beam")
 		beam_clock = 0.0 if hyper_beam_repeats else -1.0
+		_roll_beam_wait()
+
+func _roll_beam_wait() -> void:
+	beam_wait = randf_range(minf(hyper_beam_min_time, hyper_beam_max_time), maxf(hyper_beam_min_time, hyper_beam_max_time))
 
 func _start_cutscene() -> void:
 	phase = Phase.CUTSCENE
@@ -427,6 +455,7 @@ func _cutscene_tick(delta: float) -> void:
 func _end_cutscene() -> void:
 	phase = Phase.FIGHT
 	beam_clock = 0.0
+	_roll_beam_wait()
 	_letterbox(false, 0.5)
 	if _cut_cam != null:
 		_cut_cam.queue_free()

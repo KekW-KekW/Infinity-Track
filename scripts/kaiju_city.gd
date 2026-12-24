@@ -50,6 +50,14 @@ var building_slam_damage: float = 14.0
 var tremor_stress: float = 1.0
 ## Tremors add up in a tower; at this much its top floors break off.
 var tower_stress_limit: float = 2.0
+## The city is cut into eight sections: west and east of the avenue, in four bands from the south end to the north.
+## These are the three lines (z) between the bands: the viaduct, the cross street, and a block north of it.
+var section_lines: PackedFloat32Array = [-28.0, -80.0, -125.0]
+## How much rubble a fallen tower leaves, and how a tower hit by the hyper beam breaks up (see kaiju_building.gd).
+var rubble_amount: float = 1.5
+var break_panel_width: float = 7.0
+var break_throw_speed: float = 15.0
+var break_keep_share: float = 0.65
 ## Font families tried for the Japanese lettering (the first one installed is used).
 var sign_fonts: PackedStringArray = ["Yu Gothic UI", "Yu Gothic", "Meiryo", "MS Gothic", "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans"]
 
@@ -289,7 +297,12 @@ func _build_blocks() -> void:
 				b.set("slam_damage", building_slam_damage)
 				b.set("stress_limit", tower_stress_limit)
 				b.set("signs_enabled", signs_enabled)
+				b.set("rubble_amount", rubble_amount)
+				b.set("break_panel_width", break_panel_width)
+				b.set("break_throw_speed", break_throw_speed)
+				b.set("break_keep_share", break_keep_share)
 				b.position = Vector3(side * (x0 + x1) * 0.5, 0.0, (z0 + z1) * 0.5)
+				b.set("section", section_of(b.position))
 				add_child(b)
 				b.connect("crumbled", _on_building_crumbled)
 				b.connect("slammed", _on_building_slammed)
@@ -1011,6 +1024,118 @@ func damage_ray(a: Vector3, b: Vector3) -> void:
 		if y >= 0.0:
 			bd.call("hit", y, dir, 1.0)
 	damage_ball(b, 5.0, dir, 1.0, true)
+
+# ---------------------------------------------------------------- the eight sections
+
+const SECTION_COUNT := 8
+
+## Which section a spot is in: 0..7 = band (south to north) * 2 + (0 west of the avenue, 1 east).
+func section_of(at: Vector3) -> int:
+	var band := 0
+	for line in section_lines:
+		if at.z < line:
+			band += 1
+	return mini(band, 3) * 2 + (1 if at.x >= 0.0 else 0)
+
+## The ground a section covers (x, z).
+func section_rect(id: int) -> Rect2:
+	var band := clampi(id / 2, 0, 3)
+	var z_hi := Z_SOUTH if band == 0 else section_lines[band - 1]
+	var z_lo := Z_NORTH if band == 3 else section_lines[band]
+	var x0 := 0.0 if id % 2 == 1 else -X_MAX
+	return Rect2(x0, z_lo, X_MAX, z_hi - z_lo)
+
+func section_towers(id: int, standing_only: bool = true) -> Array:
+	var out: Array = []
+	for b in buildings:
+		if int(b.get("section")) == id and (not standing_only or int(b.get("state")) != 2):
+			out.append(b)
+	return out
+
+## The middle of what still stands in a section (of all its towers once none do).
+func section_centre(id: int) -> Vector3:
+	var list := section_towers(id)
+	if list.is_empty():
+		list = section_towers(id, false)
+	var c := Vector3.ZERO
+	for b: Node3D in list:
+		c += b.global_position + Vector3(0, float(b.call("current_height")) * 0.5, 0)
+	return c / float(maxi(list.size(), 1))
+
+## A section for the hyper beam, picked at random from those with towers still standing (-1 = the city is gone).
+func pick_section() -> int:
+	var open: Array = []
+	for id in SECTION_COUNT:
+		if not section_towers(id).is_empty():
+			open.append(id)
+	if open.is_empty():
+		return -1
+	return int(open[randi() % open.size()])
+
+## The beam is charging for this section: its towers get their break lines ready.
+func prepare_section(id: int) -> void:
+	for b: Node3D in section_towers(id):
+		b.call("prepare_break")
+
+## Points the beam is swept through, as seen from `from`: one side of the section to the other, through every
+## tower still standing, at about a third of its height.
+func section_sweep(id: int, from: Vector3) -> PackedVector3Array:
+	var list := section_towers(id)
+	if list.is_empty():
+		list = section_towers(id, false)
+	var mid := section_centre(id)
+	var base := atan2(mid.x - from.x, mid.z - from.z)
+	var keyed: Array = []
+	for b: Node3D in list:
+		var o := b.global_position
+		var ang := wrapf(atan2(o.x - from.x, o.z - from.z) - base, -PI, PI)
+		keyed.append([ang, Vector3(o.x, clampf(float(b.call("current_height")) * 0.35, 4.0, 18.0), o.z), b.get("size")])
+	keyed.sort_custom(func(a: Array, b2: Array) -> bool: return float(a[0]) < float(b2[0]))
+	var pts := PackedVector3Array()
+	for k in keyed.size():
+		var c: Vector3 = keyed[k][1]
+		var sz: Vector3 = keyed[k][2]
+		var side := Vector3(from.z - c.z, 0.0, c.x - from.x).normalized() # to the right as seen from `from`
+		var half := maxf(sz.x, sz.z) * 0.5
+		if k == 0:
+			pts.append(c + side * (half + 6.0))
+		pts.append(c + side * half * 0.5)
+		pts.append(c - side * half * 0.5)
+		if k == keyed.size() - 1:
+			pts.append(c - side * (half + 6.0))
+	return pts
+
+## The hyper beam from a to b, loosed at one section: its towers burst apart where the beam goes through them;
+## towers of other sections that stand in the way are cut at that height.
+func beam_ray(a: Vector3, b: Vector3, id: int) -> void:
+	var dir := b - a
+	for bd in buildings:
+		if int(bd.get("state")) == 2:
+			continue
+		var y: float = bd.call("crossed_by", a, b)
+		if y < 0.0:
+			continue
+		if int(bd.get("section")) == id:
+			var o: Vector3 = bd.global_position
+			bd.call("blast", Vector3(o.x, y, o.z) - dir.normalized() * 6.0, dir)
+		else:
+			bd.call("hit", y, dir, 1.0)
+	for p: Dictionary in props:
+		if not bool(p["done"]) and _prop_touch(p, b, 5.0):
+			_smash(p, b, dir)
+
+## The beam has passed: nothing of the section is left standing, and nothing in its streets is whole.
+func raze_section(id: int, from: Vector3) -> void:
+	for b: Node3D in section_towers(id):
+		var o := b.global_position
+		b.call("blast", Vector3(o.x, float(b.call("current_height")) * 0.4, o.z), o - from)
+	var rect := section_rect(id)
+	for p: Dictionary in props:
+		if bool(p["done"]) or String(p["kind"]) == "span" or String(p["kind"]) == "train" or String(p["kind"]) == "bridge":
+			continue
+		var at: Vector3 = (p["node"] as Node3D).global_position
+		if rect.has_point(Vector2(at.x, at.z)) and absf(at.x) > WALK_HALF - 4.0:
+			_smash(p, from, at - from)
 
 ## The ground jumps at `at`: towers within `radius` shudder.
 func quake_at(at: Vector3, radius: float, amount: float) -> void:

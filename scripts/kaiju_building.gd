@@ -36,6 +36,19 @@ var slam_damage: float = 14.0
 ## Tremors add up. At this much the top floors break off; it starts again for the floors below (0 = never).
 var stress_limit: float = 2.0
 var signs_enabled: bool = true
+## Which of the city's eight sections this tower stands in (set by the city).
+var section: int = 0
+## How much rubble a fallen tower leaves: scales the height of the heap and the slabs lying on it.
+var rubble_amount: float = 1.5
+## A tower hit by the hyper beam bursts into wall panels about this wide (metres) with their floors still hanging on.
+var break_panel_width: float = 7.0
+## How fast the break runs through the tower from where the beam went in (metres a second).
+var break_spread_speed: float = 55.0
+## How hard the pieces are thrown, and how many of them stay lying where they land (the rest shatter into lumps).
+var break_throw_speed: float = 15.0
+## Brightness of the firelight over a tower the beam has levelled.
+var ruin_fire_light: float = 3.0
+var break_keep_share: float = 0.65
 
 # ---------------------------------------------------------------- state
 ## 0 = whole, 1 = top sheared off, 2 = rubble.
@@ -59,6 +72,12 @@ var _shake_amp: float = 0.0
 var _power: float = 1.0
 var _power_to: float = 1.0
 var _tick: float = 0.0
+var _piece_root: Node3D
+var _specs: Array = [] # pieces still to be cut: {seg, kind, ...}
+var _pieces: Array = [] # cut and waiting, hidden: {node, seg, flat, out, r}
+var _prep: bool = false
+var _flying: Array = []
+var _blast: Dictionary = {}
 
 func _ready() -> void:
 	_rng.seed = seed_value
@@ -398,7 +417,7 @@ func _crown_mesh(y: float) -> ArrayMesh:
 	return geo.merged(mats)
 
 func _mound_height() -> float:
-	return clampf(size.y * 0.075, 2.4, 4.6)
+	return clampf(size.y * 0.075, 2.4, 4.6) * clampf(rubble_amount, 0.5, 3.0)
 
 ## What is left when the whole stack comes down: a heap of broken floors with wall panels lying on it.
 func _mound_mesh() -> ArrayMesh:
@@ -438,7 +457,7 @@ func _mound_mesh() -> ArrayMesh:
 			geo.tri("wall", a, c, e, Vector3.UP, Vector3.UP, Vector3.UP, Color(conc.r * shade, conc.g * shade, conc.b * shade, conc.a), Vector2(a.x, a.z), Vector2(c.x, c.z), Vector2(e.x, e.z), p2)
 	_flat_normals(geo, "wall")
 	# floors and wall panels thrown on the heap
-	var count := 16 + int(w * d / 40.0)
+	var count := int(float(16 + int(w * d / 40.0)) * maxf(rubble_amount, 0.5))
 	for k in count:
 		var u := _rng.randf_range(0.1, 0.9)
 		var v := _rng.randf_range(0.1, 0.9)
@@ -596,6 +615,12 @@ func _collapse(dir: Vector3) -> void:
 	_sink = {"t": 0.0, "v": 1.5, "sunk": 0.0, "total": total, "axis": Vector3.UP.cross(dir).normalized(), "slam": false}
 	state = 2
 	_dark()
+	_raise_mound()
+	crumbled.emit(self, true)
+	set_process(true)
+
+## The heap a fallen tower leaves, flat at first, and the low shape the player can climb in place of the wall.
+func _raise_mound() -> void:
 	_mound = MeshInstance3D.new()
 	_mound.name = "Rubble"
 	_mound.mesh = _mound_mesh()
@@ -614,8 +639,6 @@ func _collapse(dir: Vector3) -> void:
 		Vector3(-tx, mh * 0.62, -tz), Vector3(tx, mh * 0.62, -tz), Vector3(tx, mh * 0.62, tz), Vector3(-tx, mh * 0.62, tz)])
 	_shape.set_deferred("shape", cv)
 	_shape.set_deferred("position", Vector3.ZERO)
-	crumbled.emit(self, true)
-	set_process(true)
 
 func _process(delta: float) -> void:
 	var busy := false
@@ -627,11 +650,11 @@ func _process(delta: float) -> void:
 		busy = true
 		_shake_t -= delta
 		var a := _shake_amp * clampf(_shake_t / 0.7, 0.0, 1.0)
-		if _sink.is_empty():
+		if _sink.is_empty() and is_instance_valid(_stack):
 			_stack.position = Vector3(sin(_shake_t * 71.0), 0.0, cos(_shake_t * 57.0)) * 0.16 * a
 		if _shake_t <= 0.0:
 			_shake_amp = 0.0
-			if _sink.is_empty():
+			if _sink.is_empty() and is_instance_valid(_stack):
 				_stack.position = Vector3.ZERO
 	if state == 0 and _power < _power_to:
 		busy = true
@@ -644,6 +667,12 @@ func _process(delta: float) -> void:
 	if not _sink.is_empty():
 		busy = true
 		_step_sink(delta, tick)
+	if _prep:
+		busy = true
+		_step_prep(3)
+	if not _blast.is_empty():
+		busy = true
+		_step_blast(delta, tick)
 	if not busy:
 		set_process(false)
 
@@ -711,3 +740,288 @@ func _step_sink(delta: float, tick: bool) -> void:
 			fx.call("dust", global_position, maxf(size.x, size.z) * 0.6, 22, 1.2)
 			fx.call("smoke_source", global_position + Vector3(_rng.randf_range(-0.25, 0.25) * size.x, _mound_height() * 0.6, _rng.randf_range(-0.25, 0.25) * size.z), 60.0, 3.2, true)
 			fx.call("smoke_source", global_position + Vector3(_rng.randf_range(-0.25, 0.25) * size.x, _mound_height() * 0.6, _rng.randf_range(-0.25, 0.25) * size.z), 45.0, 2.6, false)
+
+# ---------------------------------------------------------------- blown apart by the hyper beam
+
+## A jagged outline for a broken panel w wide and h high, its corner at the origin.
+func _ragged(w: float, h: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var bite := minf(minf(w, h) * 0.16, 0.9)
+	var corners := [Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h)]
+	for c in 4:
+		var a: Vector2 = corners[c]
+		var b: Vector2 = corners[(c + 1) % 4]
+		var inward := Vector2(-(b - a).y, (b - a).x).normalized()
+		var to_mid := (Vector2(w, h) * 0.5 - a).normalized()
+		pts.append(a + to_mid * _rng.randf_range(0.0, bite))
+		var cuts := 2 + _rng.randi() % 2
+		for k in cuts:
+			var t := (float(k) + _rng.randf_range(0.6, 1.4)) / float(cuts + 1)
+			pts.append(a.lerp(b, clampf(t, 0.08, 0.92)) + inward * _rng.randf_range(0.04, bite))
+	return pts
+
+## Lists the pieces the standing segments break into. Cheap: the meshes are cut later, a few a frame.
+func _list_pieces() -> void:
+	_specs.clear()
+	for i in remaining:
+		var top := i == n_seg - 1
+		var inset := 2.6 if (crown and top and n_seg > 1) else 0.0
+		var y0 := float(i) * SEG_H
+		for f in 4:
+			var fc := _face(f, inset)
+			var hl: float = fc[2]
+			var cnt := maxi(int(round(hl * 2.0 / maxf(break_panel_width, 3.0))), 1)
+			for k in cnt:
+				for half in 2:
+					_specs.append({"seg": i, "kind": 0, "face": f, "inset": inset, "k": k, "cnt": cnt, "y": y0 + SEG_H * 0.5 * float(half)})
+		var w := size.x - inset * 2.0 - 1.2
+		var d := size.z - inset * 2.0 - 1.2
+		var nx := maxi(int(round(w / 10.0)), 1)
+		var nz := maxi(int(round(d / 10.0)), 1)
+		for ix in nx:
+			for iz in nz:
+				_specs.append({"seg": i, "kind": 1, "x": -w * 0.5 + w * float(ix) / float(nx), "z": -d * 0.5 + d * float(iz) / float(nz),
+					"w": w / float(nx), "d": d / float(nz), "y": y0 + (SEG_H - 0.5 if top else SEG_H * 0.5)})
+
+## Cuts one piece: a ragged panel of the street wall with the stub of its floor and bent steel hanging on it,
+## or a ragged slab of floor.
+func _cut_piece(sp: Dictionary) -> void:
+	var geo := Tools.Geo.new()
+	var p2 := Vector2(_seed01, 1.0)
+	var rust := Color(0.16, 0.07, 0.04, 0.8)
+	var at := Vector3.ZERO
+	var flat := Basis.IDENTITY
+	var out := Vector3.UP
+	var radius := 1.0
+	if int(sp["kind"]) == 0:
+		var fc := _face(int(sp["face"]), float(sp["inset"]))
+		var n: Vector3 = fc[0]
+		var t: Vector3 = fc[1]
+		var hl: float = fc[2]
+		var bay := hl * 2.0 / float(sp["cnt"])
+		var ph := SEG_H * 0.5
+		var thick := 0.42
+		at = n * (float(fc[3]) - thick * 0.5) + t * (-hl + bay * (float(sp["k"]) + 0.5)) + Vector3(0, float(sp["y"]) + ph * 0.5, 0)
+		var bas := Basis(t, Vector3.UP, n)
+		var pts := _ragged(bay, ph)
+		geo.prism("wall", pts, Transform3D(bas, bas * Vector3(-bay * 0.5, -ph * 0.5, -thick * 0.5)), thick, _wall_col(), Vector2(_seed01, 0.0), _plain(0.5))
+		# the inside of the wall is bare concrete
+		geo.prism("wall", pts, Transform3D(bas, bas * Vector3(-bay * 0.5, -ph * 0.5, -thick * 0.5 - 0.05)), 0.05, _plain(0.5), p2)
+		# the frame it hung on: a length of column and the edge beam, broken off with it
+		var rib_x := bay * _rng.randf_range(-0.38, 0.38)
+		geo.box("wall", Transform3D(bas, bas * Vector3(rib_x, _rng.randf_range(-0.4, 0.4), -thick * 0.5 - 0.3)), Vector3(0.7, ph * _rng.randf_range(0.55, 0.9), 0.6), _plain(0.72), 63, p2)
+		geo.box("wall", Transform3D(bas, bas * Vector3(_rng.randf_range(-0.1, 0.1) * bay, ph * 0.5 - 0.9, -thick * 0.5 - 0.25)), Vector3(bay * _rng.randf_range(0.5, 0.85), 0.55, 0.5), _plain(0.66), 63, p2)
+		# what is left of the floor that was cast into it
+		var reach := _rng.randf_range(1.2, 3.8)
+		var sw := bay * _rng.randf_range(0.45, 0.8)
+		var sx := _rng.randf_range(-0.5, 0.5) * (bay - sw)
+		var slab := _ragged(sw, reach)
+		var sb := Basis(t, -n, Vector3.UP)
+		geo.prism("wall", slab, Transform3D(sb, bas * Vector3(sx - sw * 0.5, _rng.randf_range(-0.6, 0.6), -thick * 0.5)), 0.3, _plain(0.62), p2)
+		for k in 3:
+			var a := bas * Vector3(sx + _rng.randf_range(-0.5, 0.5) * sw, 0.15, -thick * 0.5 - reach * _rng.randf_range(0.6, 1.0))
+			var b := a + bas * Vector3(_rng.randf_range(-0.6, 0.6), _rng.randf_range(-0.9, 0.5), -_rng.randf_range(0.5, 1.6))
+			geo.tube("solid", a, b, 0.05, 0.04, rust, 5, 0, Vector2(0.0, 0.6))
+		flat = Basis(t, n, -Vector3.UP).inverse()
+		out = n
+		radius = maxf(bay, ph) * 0.5
+	else:
+		var w: float = sp["w"]
+		var d: float = sp["d"]
+		at = Vector3(float(sp["x"]) + w * 0.5, float(sp["y"]), float(sp["z"]) + d * 0.5)
+		var sb2 := Basis(Vector3.RIGHT, Vector3.FORWARD, Vector3.UP)
+		geo.prism("wall", _ragged(w, d), Transform3D(sb2, Vector3(-w * 0.5, -0.17, d * 0.5)), 0.34, _plain(_rng.randf_range(0.5, 0.7)), p2)
+		# a column stump and the beam it carried
+		geo.box("wall", Transform3D(Basis.from_euler(Vector3(0, _rng.randf() * 0.4, 0)), Vector3(_rng.randf_range(-0.3, 0.3) * w, -1.2, _rng.randf_range(-0.3, 0.3) * d)), Vector3(0.8, 2.2, 0.8), _plain(0.75), 59, p2)
+		var a2 := Vector3(-w * 0.45, -0.4, _rng.randf_range(-0.3, 0.3) * d)
+		geo.beam("solid", a2, a2 + Vector3(w * 0.9, _rng.randf_range(-0.3, 0.3), _rng.randf_range(-1.0, 1.0)), 0.3, Color(0.09, 0.09, 0.1, 0.5), Vector3.UP, Vector2(0.0, 0.8))
+		for k in 4:
+			var e := Vector3(_rng.randf_range(-0.5, 0.5) * w, 0.0, (0.5 if _rng.randf() < 0.5 else -0.5) * d)
+			geo.tube("solid", e, e + Vector3(_rng.randf_range(-0.5, 0.5), _rng.randf_range(-0.8, 0.6), signf(e.z) * _rng.randf_range(0.5, 1.5)), 0.05, 0.04, rust, 5, 0, Vector2(0.0, 0.6))
+		out = Vector3(at.x, 0.0, at.z).normalized() if Vector2(at.x, at.z).length() > 0.5 else Vector3.UP
+		radius = maxf(w, d) * 0.5
+	var mi := MeshInstance3D.new()
+	mi.mesh = geo.merged(mats)
+	mi.position = at
+	mi.visible = false
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.set_instance_shader_parameter("power", 0.0)
+	mi.set_instance_shader_parameter("damage", 1.0)
+	_piece_root.add_child(mi)
+	_pieces.append({"node": mi, "seg": int(sp["seg"]), "flat": flat, "out": out, "r": radius, "panel": int(sp["kind"]) == 0})
+
+func _step_prep(count: int) -> void:
+	for k in count:
+		if _specs.is_empty():
+			_prep = false
+			return
+		_cut_piece(_specs.pop_back())
+
+## The beam is about to cut through here: get the pieces ready while it charges, a few a frame.
+func prepare_break() -> void:
+	if state == 2 or _prep or _piece_root != null:
+		return
+	_piece_root = Node3D.new()
+	_piece_root.name = "Pieces"
+	add_child(_piece_root)
+	_list_pieces()
+	_prep = true
+	set_process(true)
+
+## The hyper beam went through at `at` (world), travelling along `dir`: the tower bursts into its panels and floors.
+## The break runs out from where the beam went in; the pieces fly, tumble, and land as rubble.
+func blast(at: Vector3, dir: Vector3) -> void:
+	if state == 2 or not _blast.is_empty():
+		return
+	if not _fall.is_empty():
+		# the top was already on its way down: it goes with the rest
+		(_fall["node"] as Node3D).queue_free()
+		for i in range(_segs.size() - 1, remaining - 1, -1):
+			_segs.remove_at(i)
+		_fall = {}
+	if _piece_root == null:
+		prepare_break()
+	_step_prep(100000)
+	dir.y = 0.0
+	dir = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.RIGHT
+	var standing := remaining
+	var top_y := current_height()
+	var hp := to_local(at)
+	hp.x = clampf(hp.x, -size.x * 0.5, size.x * 0.5)
+	hp.z = clampf(hp.z, -size.z * 0.5, size.z * 0.5)
+	hp.y = clampf(hp.y, 2.0, maxf(top_y - 2.0, 2.0))
+	state = 2
+	remaining = 0
+	_stack.queue_free()
+	_segs.clear()
+	_crown_mi = null
+	_raise_mound()
+	# what the beam leaves standing: broken stubs of the street walls round an open floor
+	_crown_mi = MeshInstance3D.new()
+	_crown_mi.name = "Ruin"
+	_crown_mi.mesh = _crown_mesh(0.0)
+	_crown_mi.set_instance_shader_parameter("power", 0.0)
+	_crown_mi.set_instance_shader_parameter("damage", 1.0)
+	add_child(_crown_mi)
+	# the wreck burns: its fires light the rubble
+	var glow := OmniLight3D.new()
+	glow.name = "FireGlow"
+	glow.light_color = Color(1.0, 0.5, 0.18)
+	glow.omni_range = maxf(size.x, size.z) * 1.5
+	glow.light_energy = 0.0
+	glow.shadow_enabled = false
+	glow.position = Vector3(0.0, _mound_height() + 5.0, 0.0)
+	add_child(glow)
+	var tw := create_tween()
+	tw.tween_property(glow, "light_energy", ruin_fire_light, 2.5)
+	tw.tween_interval(60.0)
+	tw.tween_property(glow, "light_energy", ruin_fire_light * 0.3, 25.0)
+	var tc := Color(tint.r, tint.g, tint.b) * 0.8
+	for pc: Dictionary in _pieces:
+		var node: MeshInstance3D = pc["node"]
+		if int(pc["seg"]) >= standing:
+			node.queue_free()
+			continue
+		node.visible = true
+		node.set_instance_shader_parameter("power", 0.8)
+		var from := node.position - hp
+		var dist := from.length()
+		var near := clampf(1.5 - dist / 30.0, 0.35, 1.5)
+		var o: Vector3 = pc["out"]
+		var v := from.normalized() * _rng.randf_range(0.4, 1.0) * break_throw_speed * near
+		v += dir * _rng.randf_range(0.2, 1.0) * break_throw_speed * 0.8 * near
+		v += o * _rng.randf_range(0.2, 0.9) * break_throw_speed * 0.6
+		v.y = v.y * 0.5 + _rng.randf_range(1.0, 9.0) * near
+		pc["vel"] = v
+		pc["wait"] = dist / maxf(break_spread_speed, 1.0) + _rng.randf_range(0.0, 0.18)
+		pc["axis"] = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.4, 0.4), _rng.randf_range(-1, 1)).normalized()
+		pc["spin"] = _rng.randf_range(-2.6, 2.6) * near
+		pc["settle"] = -1.0
+		_flying.append(pc)
+	_pieces.clear()
+	_blast = {"t": 0.0, "slam": false, "top": top_y, "tc": tc}
+	if fx != null:
+		fx.call("flash", at, 12.0, Color(0.55, 0.8, 1.0), 0.3, 6.0)
+		fx.call("sparks", at, 30, Color(0.6, 0.85, 1.0), 22.0, 2.5)
+		fx.call("debris", global_position + Vector3(0, hp.y, 0), Vector3(size.x, 8.0, size.z), 46, 20.0, 14.0, tc, 1.5)
+		fx.call("dust_box", global_position + Vector3(0, 1.0, 0), Vector3(size.x + 2.0, top_y, size.z + 2.0), 26, 1.2)
+	crumbled.emit(self, true)
+	set_process(true)
+
+func _step_blast(delta: float, tick: bool) -> void:
+	var t: float = float(_blast["t"]) + delta
+	_blast["t"] = t
+	var tc: Color = _blast["tc"]
+	var mh := _mound_height()
+	_mound.scale.y = clampf(t / 2.4, 0.04, 1.0)
+	var hx := size.x * 0.5
+	var hz := size.z * 0.5
+	var puffs := 3 if tick else 0
+	for k in range(_flying.size() - 1, -1, -1):
+		var pc: Dictionary = _flying[k]
+		var node: MeshInstance3D = pc["node"]
+		var w: float = pc["wait"]
+		if w > 0.0:
+			pc["wait"] = w - delta
+			if w - delta <= 0.0 and fx != null and _rng.randf() < 0.3:
+				fx.call("sparks", node.global_position, 4, Color(1.0, 0.8, 0.45), 9.0, 1.0)
+			continue
+		var st: float = pc["settle"]
+		if st >= 0.0:
+			# coming to rest: it rolls onto its side and beds into the heap
+			st = minf(st + delta / 0.35, 1.0)
+			pc["settle"] = st
+			var e := 1.0 - (1.0 - st) * (1.0 - st)
+			node.quaternion = (pc["q0"] as Quaternion).slerp(pc["q1"], e)
+			node.position = (pc["p0"] as Vector3).lerp(pc["p1"], e)
+			if st >= 1.0:
+				node.set_instance_shader_parameter("power", 0.0)
+				_flying.remove_at(k)
+			continue
+		var v: Vector3 = pc["vel"]
+		v.y -= 21.0 * delta
+		pc["vel"] = v
+		var p := node.position + v * delta
+		node.position = p
+		node.rotate(pc["axis"], float(pc["spin"]) * delta)
+		if tick:
+			# its lights flicker and die as it falls
+			node.set_instance_shader_parameter("power", maxf(0.8 - t * 0.3, 0.0))
+		if puffs > 0 and fx != null and _rng.randf() < 0.08:
+			puffs -= 1
+			fx.call("dust", node.global_position, 2.0, 1, 0.3)
+		var inside := absf(p.x) < hx and absf(p.z) < hz
+		var floor_y := mh * 0.4 if inside else 0.0
+		var r: float = pc["r"]
+		if p.y - r * 0.35 > floor_y or v.y > 0.0:
+			continue
+		var keep := _rng.randf() < break_keep_share * (1.15 if inside else 0.8)
+		var world := node.global_position
+		if fx != null:
+			fx.call("dust", Vector3(world.x, 0.3, world.z), r * 0.8, 2, 1.0)
+			fx.call("debris", world, Vector3(r, 1.0, r), 3 if keep else 8, 9.0, 6.0, tc, 1.0 if keep else 1.35)
+			fx.call("rubble", Vector3(world.x, floor_y, world.z), r * 1.4, 2 if keep else 6, tc)
+		if not keep:
+			node.queue_free()
+			_flying.remove_at(k)
+			continue
+		var lean := 0.5 if inside else 0.1
+		var rest := Basis.from_euler(Vector3(_rng.randf_range(-lean, lean), _rng.randf() * TAU, _rng.randf_range(-lean, lean))) * (pc["flat"] as Basis)
+		pc["q0"] = node.quaternion
+		pc["q1"] = rest.get_rotation_quaternion()
+		pc["p0"] = p
+		pc["p1"] = Vector3(p.x, floor_y + (_rng.randf_range(0.2, 0.5) * mh if inside else 0.24), p.z)
+		pc["settle"] = 0.0
+	if not bool(_blast["slam"]) and t > 0.8:
+		_blast["slam"] = true
+		slammed.emit(global_position, maxf(size.x, size.z) * 0.5 + 9.0, slam_damage)
+	if tick and fx != null and t < 2.6:
+		fx.call("dust_box", global_position + Vector3(0, 1.0, 0), Vector3(size.x + 4.0, maxf(float(_blast["top"]) * (1.0 - t / 2.6), 4.0), size.z + 4.0), 2, 1.4)
+	if _flying.is_empty() and t > 2.6:
+		_blast = {}
+		if fx != null:
+			fx.call("dust", global_position, maxf(size.x, size.z) * 0.7, 18, 1.2)
+			fx.call("rubble", global_position, maxf(size.x, size.z) * 0.8, 44, tc, 1.4)
+			for k in 2:
+				fx.call("smoke_source", global_position + Vector3(_rng.randf_range(-0.3, 0.3) * size.x, mh * 0.6, _rng.randf_range(-0.3, 0.3) * size.z), 70.0, 3.2, true)
+			fx.call("smoke_source", global_position + Vector3(_rng.randf_range(-0.3, 0.3) * size.x, mh * 0.6, _rng.randf_range(-0.3, 0.3) * size.z), 50.0, 2.8, false)

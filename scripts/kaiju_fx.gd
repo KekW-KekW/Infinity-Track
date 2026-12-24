@@ -10,9 +10,12 @@ const SPARK_SHADER := "res://assets/kaiju_car/shaders/kaiju_spark.gdshader"
 const SCAR_SHADER := "res://assets/kaiju_car/shaders/kaiju_scar.gdshader"
 const SOLID_SHADER := "res://assets/kaiju_car/shaders/kaiju_solid.gdshader"
 const BEAM_SHADER := "res://assets/kaiju_car/shaders/kaiju_beam.gdshader"
+const ORB_SHADER := "res://assets/kaiju_car/shaders/kaiju_orb.gdshader"
 
 ## Pool sizes. Lower them on a weak machine.
-var max_chunks: int = 520
+var max_chunks: int = 1100
+## Lumps and slabs that stay on the street for good where a tower was blown apart (the oldest go first).
+var max_rubble: int = 1800
 var max_puffs: int = 380
 var max_sparks: int = 300
 ## Flame tongues a burning wreck throws up each time it puffs, and how big they are.
@@ -70,6 +73,16 @@ var _beam: MeshInstance3D
 var _beam_mat: ShaderMaterial
 var _beam_light: OmniLight3D
 var _beam_on: bool = false
+var _rubble_mm: MultiMesh
+var _r_next: int = 0
+# the ball of light that builds in the jaws before the beam
+var _orb: Node3D
+var _orb_core: MeshInstance3D
+var _orb_shell: MeshInstance3D
+var _orb_core_mat: ShaderMaterial
+var _orb_shell_mat: ShaderMaterial
+var _orb_light: OmniLight3D
+var _orb_mote: float = 0.0
 
 func _ready() -> void:
 	_rng.seed = 90210
@@ -78,6 +91,8 @@ func _ready() -> void:
 	_build_sparks()
 	_build_scars()
 	_build_beam()
+	_build_rubble()
+	_build_orb()
 
 # ---------------------------------------------------------------- build
 
@@ -266,7 +281,116 @@ func _build_beam() -> void:
 	_beam_light.visible = false
 	add_child(_beam_light)
 
+func _build_rubble() -> void:
+	_rubble_mm = MultiMesh.new()
+	_rubble_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_rubble_mm.use_colors = true
+	_rubble_mm.mesh = _chunk_mm.mesh
+	_rubble_mm.instance_count = max_rubble
+	_rubble_mm.visible_instance_count = max_rubble
+	var hide := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0, -100, 0))
+	for i in max_rubble:
+		_rubble_mm.set_instance_transform(i, hide)
+	var mat := ShaderMaterial.new()
+	mat.shader = load(SOLID_SHADER)
+	var mi := MultiMeshInstance3D.new()
+	mi.name = "Rubble"
+	mi.multimesh = _rubble_mm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-400, -20, -400), Vector3(800, 300, 800))
+	add_child(mi)
+
+func _build_orb() -> void:
+	_orb = Node3D.new()
+	_orb.name = "ChargeOrb"
+	_orb.visible = false
+	add_child(_orb)
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 48
+	sm.rings = 24
+	_orb_core_mat = ShaderMaterial.new()
+	_orb_core_mat.shader = load(ORB_SHADER)
+	_orb_core_mat.set_shader_parameter("shell", 0.0)
+	_orb_core_mat.render_priority = 4
+	_orb_shell_mat = ShaderMaterial.new()
+	_orb_shell_mat.shader = load(ORB_SHADER)
+	_orb_shell_mat.set_shader_parameter("shell", 1.0)
+	_orb_shell_mat.render_priority = 3
+	_orb_core = MeshInstance3D.new()
+	_orb_core.name = "Core"
+	_orb_core.mesh = sm
+	_orb_core.material_override = _orb_core_mat
+	_orb_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_orb.add_child(_orb_core)
+	_orb_shell = MeshInstance3D.new()
+	_orb_shell.name = "Corona"
+	_orb_shell.mesh = sm
+	_orb_shell.material_override = _orb_shell_mat
+	_orb_shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_orb_shell.scale = Vector3.ONE * 1.9
+	_orb.add_child(_orb_shell)
+	_orb_light = OmniLight3D.new()
+	_orb_light.name = "OrbLight"
+	_orb_light.light_color = Color(0.35, 0.68, 1.0)
+	_orb_light.shadow_enabled = false
+	_orb_light.light_energy = 0.0
+	_orb_light.light_volumetric_fog_energy = 0.15 # it lights the monster and the street, not the whole of the rain
+	_orb.add_child(_orb_light)
+
 # ---------------------------------------------------------------- emitters
+
+## Broken concrete that stays where it is put: `count` lumps and slabs lying within `radius` of `pos`.
+func rubble(pos: Vector3, radius: float, count: int, tint: Color = Color(0.3, 0.3, 0.32), big: float = 1.0) -> void:
+	for k in count:
+		var i := _r_next
+		_r_next = (_r_next + 1) % max_rubble
+		var a := _rng.randf() * TAU
+		var r := radius * sqrt(_rng.randf())
+		var s := _rng.randf_range(0.4, 1.5) * big
+		var sz := Vector3(s * 2.4, s * 0.3, s * 1.6) if _rng.randf() < 0.35 else Vector3(s, s * _rng.randf_range(0.5, 0.9), s * _rng.randf_range(0.7, 1.3))
+		var bas := Basis.from_euler(Vector3(_rng.randf_range(-0.4, 0.4), _rng.randf() * TAU, _rng.randf_range(-0.4, 0.4)))
+		_rubble_mm.set_instance_transform(i, Transform3D(bas.scaled_local(sz), pos + Vector3(cos(a) * r, sz.y * 0.36, sin(a) * r)))
+		var shade := _rng.randf_range(0.55, 1.1)
+		_rubble_mm.set_instance_color(i, Color(tint.r * shade, tint.g * shade, tint.b * shade, 1.0))
+
+## The ball of light in the jaws. level 0..1 = how far it has built, radius in metres, squeeze 0..1 = the last
+## moment before the beam, when it is pressed small and white. Call every frame while it burns; orb_off() ends it.
+func orb(pos: Vector3, level: float, radius: float, squeeze: float = 0.0) -> void:
+	_orb.visible = true
+	_orb.global_position = pos
+	var r := maxf(radius * (1.0 - 0.35 * squeeze), 0.05)
+	_orb_core.scale = Vector3.ONE * r
+	_orb_shell.scale = Vector3.ONE * r * (1.9 + 0.5 * squeeze)
+	_orb_core_mat.set_shader_parameter("charge", level)
+	_orb_core_mat.set_shader_parameter("squeeze", squeeze)
+	_orb_shell_mat.set_shader_parameter("charge", level)
+	_orb_shell_mat.set_shader_parameter("squeeze", squeeze)
+	_orb_light.light_energy = (1.5 + 9.0 * level + 3.0 * squeeze) * (0.92 + 0.08 * sin(float(Time.get_ticks_msec()) * 0.03))
+	_orb_light.omni_range = 10.0 + 46.0 * level
+	# light drawn in out of the rain: motes fall into it from all round, more of them the fuller it is
+	_orb_mote += get_process_delta_time() * (5.0 + 34.0 * level)
+	while _orb_mote >= 1.0:
+		_orb_mote -= 1.0
+		var d := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)).normalized()
+		var far := r * _rng.randf_range(2.6, 5.0) + 1.5
+		var life := _rng.randf_range(0.45, 0.9)
+		var i := _s_next
+		_s_next = (_s_next + 1) % max_sparks
+		_s_pos[i] = pos + d * far
+		_s_vel[i] = -d * (far - r * 0.5) / life
+		_s_age[i] = 0.0
+		_s_life[i] = life
+		_s_size[i] = _rng.randf_range(0.08, 0.2) * (0.6 + 0.8 * level)
+		_s_col[i] = Color(0.55, 0.82, 1.0)
+		_s_misc[i] = Vector3(_rng.randf(), 0.0, 0.0)
+		_spark_mm.set_instance_color(i, _s_col[i])
+
+func orb_off() -> void:
+	_orb.visible = false
+	_orb_light.light_energy = 0.0
 
 ## Concrete flung from `pos`. extent = the box they start in, speed = how hard they fly out, up = extra lift.
 func debris(pos: Vector3, extent: Vector3, count: int, speed: float, up: float, tint: Color = Color(0.3, 0.3, 0.32), big: float = 1.0) -> void:
