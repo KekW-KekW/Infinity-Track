@@ -565,7 +565,10 @@ func _place_boss_slots(cell: float, cols: int, pad: float, head: float) -> void:
 
 ## Biggest cell (<= boss_box_max_slot) at which every possible boss totem fits the area; places the slots and returns the cell.
 func _fit_boss_slots(area: Vector2, pad: float, head: float) -> float:
-	var n := maxi(_boss_slots.size(), 1)
+	var n := 24 # room for this many at full size; more owned totems shrink the slots to fit
+	for sl in _boss_slots:
+		if (sl as RelicSlot).relic_id != "":
+			n = maxi(n, (sl as RelicSlot).index + 1)
 	var gap := boss_slot_gap
 	var cell := boss_box_max_slot
 	var cols := 1
@@ -625,6 +628,8 @@ func _refresh() -> void:
 		bs.queue_redraw()
 	if _dock == null:
 		_layout_rack_hud(true)
+	else:
+		_layout_dock()
 	_boss_count.text = "%02d / %02d" % [boss.size(), _boss_slots.size()]
 	for id in _manifest_entries:
 		(_manifest_entries[id] as Control).modulate = Color(1, 1, 1, 1) if (owned.has(id) or boss.has(id)) else Color(0.45, 0.5, 0.56, 0.4)
