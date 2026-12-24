@@ -47,19 +47,29 @@ const EYE := [0.1, 0.2, 0.17, 0.27, 0.25, 0.22, 0.24, 0.12, 0.15, 0.1]
 const NOSE := [0.04, -0.46, 0.06, -0.58]
 
 @export_group("Robotic Cowboys")
-@export var cowboy_count: int = 10
+## Cowboys standing out in the open street. Most of the car's enemies are the townsfolk below.
+@export var cowboy_count: int = 2
 @export var cowboy_hp: float = 3.0
 ## Damage of one cowboy round.
 @export var cowboy_shot_damage: float = 8.0
+## Every gun in the car is a Six-Shooter: this many rounds, then a reload that takes this many seconds.
+@export var cowboy_cylinder_rounds: int = 6
+@export var cowboy_reload_time: float = 20.0
 ## Half width of the strip of street the cowboys fight in (street props stand outside it).
 @export var cowboy_street_half_width: float = 8.6
 @export_group("Saloon Patrons")
-## Off-duty robots sitting and drinking in front of the saloon. Scenery only: they never fight and are not counted for the EXIT.
+## Robots sitting and drinking in front of the saloon. When the player comes close (or hits one) they drop the drink,
+## get up, draw a Six-Shooter and fight; they count for the EXIT.
 @export var patrons_enabled: bool = true
 ## How many of the eight seats are taken.
 @export_range(0, 8, 1) var patron_count: int = 8
 ## Standing height of a patron in metres (each one varies a little around it; the cowboys are 2.0).
 @export var patron_height: float = 1.9
+## A seated patron gets up and fights when the player comes this close.
+@export var patron_wake_range: float = 13.0
+## Workers (barkeep, shopkeeper, gunsmith, deputy) and customers standing inside the buildings; they fight too.
+@export var townsfolk_enabled: bool = true
+@export var townsfolk_wake_range: float = 11.0
 @export_group("Tumbleweed Hazard")
 ## Seconds between tumbleweeds.
 @export var tumbleweed_interval: float = 3.0
@@ -414,13 +424,16 @@ func _post_build() -> void:
 		world_root.add_child(mi)
 	_tumble_t = tumbleweed_interval
 	_spawn_patrons()
+	_spawn_townsfolk()
 	var rect := _enemy_bounds()
 	var n := maxi(cowboy_count, 0)
 	for i in n:
 		var f := (float(i) + 0.5) / float(n)
 		var z := lerpf(-14.0, EXIT_WALL_Z + 14.0, f)
 		var x := (1.0 if i % 2 == 0 else -1.0) * lerpf(2.0, cowboy_street_half_width - 1.2, fposmod(float(i) * 0.37 + 0.2, 1.0))
-		_spawn_enemy(CowboyScript, {"bounds": rect, "hp": cowboy_hp, "shot_damage": cowboy_shot_damage},
+		var cprops := _gun_props()
+		cprops["bounds"] = rect
+		_spawn_enemy(CowboyScript, cprops,
 			Vector3(x, 0.0, z), 0.0, "RoboticCowboy%d" % (i + 1))
 
 func _process_car(delta: float) -> void:
@@ -1807,9 +1820,7 @@ func _patron_furniture() -> void:
 				_barrel(g, _T(p - f * 0.05, yaw + 0.7 * float(i)), 0.27, sh, false)
 			1:
 				_crate(g, _T(p - f * 0.05, yaw), Vector3(0.56, sh, 0.48), false)
-		if i < patron_count:
-			_solid_cyl(p + Vector3.UP * 0.75, 0.4, 1.5)
-		elif int(s["kind"]) != 2:
+		if int(s["kind"]) != 2: # the seat stays solid after its patron has got up
 			_solid_cyl(p + Vector3.UP * (sh * 0.5), 0.3, sh)
 	# crate table between the two on the boardwalk
 	_crate(g, _T(Vector3(-13.85, D, -31.5), 0.12), Vector3(0.66, 0.5, 0.66))
@@ -1853,28 +1864,61 @@ func _patron_furniture() -> void:
 	g.lathe("bottle_c", Vector3(-14.9, D + 1.0, -20.08), Geo.prof([0.0, 0.0, 0.021, 0.0, 0.026, 0.06, 0.023, 0.06, 0.019, 0.008, 0.0, 0.008]), 8)
 	g.commit(_node("PatronFurniture"), _mats, true)
 
+## Props every gunman of the car shares: the Six-Shooter's six rounds and the long reload.
+func _gun_props() -> Dictionary:
+	return {"hp": cowboy_hp, "shot_damage": cowboy_shot_damage, "cylinder_rounds": cowboy_cylinder_rounds, "reload_time": cowboy_reload_time}
+
+func _look_props(s: Dictionary) -> Dictionary:
+	return {"duster_color": s["coat"], "hat_color": s["hat"], "bandana_color": s["scarf"], "eye_color": s["eye"], "bronze_color": s["plate"],
+		"hat_tilt_deg": float(s["tilt"])}
+
 func _spawn_patrons() -> void:
 	if not patrons_enabled:
 		return
 	var seats := _patron_seats()
-	var holder := _node("SaloonPatrons")
+	var rect := _enemy_bounds()
 	for i in mini(patron_count, seats.size()):
 		var s: Dictionary = seats[i]
 		var f: Vector3 = s["f"]
-		var pt := Node3D.new()
-		pt.name = "SaloonPatron%d" % (i + 1)
-		pt.set_script(PatronScript)
-		pt.set("patron_height", patron_height * float(s["h"]))
-		pt.set("drink_kind", int(s["drink"]))
-		pt.set("duster_color", s["coat"])
-		pt.set("hat_color", s["hat"])
-		pt.set("bandana_color", s["scarf"])
-		pt.set("eye_color", s["eye"])
-		pt.set("bronze_color", s["plate"])
-		pt.set("hat_tilt_deg", float(s["tilt"]))
-		pt.position = s["p"]
-		pt.rotation.y = atan2(f.x, f.z)
-		holder.add_child(pt)
+		var props := _gun_props()
+		props.merge(_look_props(s))
+		props.merge({"bounds": rect, "seated": true, "patron_height": patron_height * float(s["h"]), "drink_kind": int(s["drink"]),
+			"wake_range": patron_wake_range})
+		_spawn_enemy(PatronScript, props, s["p"], atan2(f.x, f.z), "SaloonPatron%d" % (i + 1))
+
+## Workers and customers inside the buildings: where each stands, the way they face, and how far they step to either
+## side when the shooting starts (reach along x and z, so a worker stays behind the counter).
+func _townsfolk_spots() -> Array:
+	var copper := Color(0.66, 0.36, 0.2)
+	var steel := Color(0.5, 0.52, 0.55)
+	var brass := Color(0.68, 0.53, 0.24)
+	return [
+		{"n": "Barkeep", "p": Vector3(-19.7, D, -37.0), "f": Vector3(1.0, 0.0, 0.0), "reach": Vector2(0.5, 9.0), "h": 1.02, "tilt": -12.0,
+			"coat": Color(0.82, 0.8, 0.74), "hat": Color(0.12, 0.11, 0.11), "scarf": Color(0.1, 0.1, 0.1), "eye": Color(1.0, 0.75, 0.2), "plate": brass},
+		{"n": "BarCustomer", "p": Vector3(-15.6, D, -38.4), "f": Vector3(-1.0, 0.0, 0.0), "reach": Vector2(0.5, 4.0), "h": 0.98, "tilt": -6.0,
+			"coat": Color(0.3, 0.2, 0.3), "hat": Color(0.3, 0.24, 0.16), "scarf": Color(0.7, 0.62, 0.3), "eye": Color(0.3, 0.9, 1.0), "plate": steel},
+		{"n": "Shopkeeper", "p": Vector3(19.2, D, -13.6), "f": Vector3(-1.0, 0.0, 0.0), "reach": Vector2(0.4, 6.0), "h": 1.0, "tilt": -10.0,
+			"coat": Color(0.2, 0.36, 0.25), "hat": Color(0.55, 0.47, 0.3), "scarf": Color(0.8, 0.78, 0.7), "eye": Color(1.0, 0.75, 0.2), "plate": copper},
+		{"n": "StoreCustomer", "p": Vector3(14.6, D, -14.0), "f": Vector3(1.0, 0.0, 0.0), "reach": Vector2(0.6, 5.0), "h": 0.96, "tilt": -4.0,
+			"coat": Color(0.45, 0.36, 0.2), "hat": Color(0.2, 0.16, 0.12), "scarf": Color(0.15, 0.3, 0.6), "eye": Color(0.45, 1.0, 0.4), "plate": brass},
+		{"n": "Gunsmith", "p": Vector3(19.2, D, -42.0), "f": Vector3(-1.0, 0.0, 0.0), "reach": Vector2(0.4, 6.0), "h": 1.05, "tilt": -14.0,
+			"coat": Color(0.24, 0.17, 0.11), "hat": Color(0.16, 0.15, 0.15), "scarf": Color(0.5, 0.3, 0.1), "eye": Color(1.0, 0.75, 0.2), "plate": steel},
+		{"n": "Deputy", "p": Vector3(18.4, D, -76.2), "f": Vector3(-1.0, 0.0, 0.0), "reach": Vector2(1.0, 1.4), "h": 1.03, "tilt": -8.0,
+			"coat": Color(0.16, 0.2, 0.3), "hat": Color(0.62, 0.56, 0.42), "scarf": Color(0.55, 0.08, 0.06), "eye": Color(1.0, 0.75, 0.2), "plate": brass},
+	]
+
+func _spawn_townsfolk() -> void:
+	if not townsfolk_enabled:
+		return
+	for s: Dictionary in _townsfolk_spots():
+		var p: Vector3 = s["p"]
+		var f: Vector3 = s["f"]
+		var reach: Vector2 = s["reach"]
+		var props := _gun_props()
+		props.merge(_look_props(s))
+		props.merge({"bounds": Rect2(p.x - reach.x, p.z - reach.y, reach.x * 2.0, reach.y * 2.0), "seated": false,
+			"patron_height": patron_height * float(s["h"]), "wake_range": townsfolk_wake_range})
+		_spawn_enemy(PatronScript, props, p, atan2(f.x, f.z), str(s["n"]))
 
 func _build_street() -> void:
 	var g := Geo.new()

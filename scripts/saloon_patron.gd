@@ -1,13 +1,14 @@
 extends "res://scripts/cowboy_enemy.gd"
-## Saloon patron (Western Car): an off-duty robot who sits with a drink in hand. Scenery only, never an enemy: it does
-## not join the "blade_target" group, has no health bar, never shoots and is not counted for the EXIT.
+## Saloon townsfolk (Western Car): Rusted Rangers off duty. Most sit with a drink in hand, some stand at their work
+## (barkeep, shopkeepers, the deputy) or at a counter (customers). They look harmless until the player comes close or
+## hits one: then they drop the drink, get up, draw a Six-Shooter and fight exactly like the Robotic Cowboys (six rounds,
+## then the long reload). They count for the EXIT like every other enemy.
 ##
-## The body is the Robotic Cowboy's rigged build (code-built parts on the spaceman_combat.glb skeleton) without the
-## revolver and without the long coat tails, which would hang through the seat. The clips are Mixamo's "Sitting
-## Drinking", "Sitting Idle", "Sitting Talking" and "Sitting Laughing", baked onto the rig by
+## The body is the Robotic Cowboy's rigged build. The seated clips are Mixamo's "Sitting Drinking", "Sitting Idle",
+## "Sitting Talking", "Sitting Laughing" and "Sit To Stand", baked onto the rig by
 ## scripts/tools/build_saloon_patron_animations.gd into animations/saloon_patron.
 ##
-## Place the node on the floor under the seat, facing where the patron looks; the seat itself should be about
+## A seated one is placed on the floor under its seat, facing where it looks; the seat should be about
 ## seat_height_for(patron_height) tall (western_car_1.gd builds kegs and a bench that size).
 
 const PATRON_CLIP_DIR := "res://animations/saloon_patron/"
@@ -17,6 +18,16 @@ const SEAT_PER_METRE := 0.19
 @export_group("Patron")
 ## Standing height of this patron in metres (the cowboys are 2.0).
 @export var patron_height: float = 1.9
+## Sits with a drink until woken (true) or stands at its post (false).
+@export var seated: bool = true
+## Wakes up and fights when the player comes this close (or when it is hit).
+@export var wake_range: float = 13.0
+## How fast the stand-up clip plays.
+@export var stand_up_speed: float = 1.5
+## Once on its feet it steps down to the street at this speed (metres per second) when it leaves the boardwalk.
+@export var step_down_speed: float = 1.6
+## The boardwalk's inner edge: closer to the middle of the street than this, the floor is at height 0.
+@export var boardwalk_edge_x: float = 12.6
 ## What is in the right hand.
 @export_enum("Whiskey bottle", "Tin mug", "Coolant can") var drink_kind: int = 0
 ## Seconds of sitting about between two drinks (a random time in this range; at most the idle clip's 6.4 s).
@@ -40,6 +51,11 @@ var _p_talk: StringName = &""
 var _p_laugh: StringName = &""
 var _p_left: float = 0.0
 var _p_drinking: bool = false
+var _p_stand: StringName = &""
+var _p_mode: int = P_WAIT
+var _p_rise_left: float = 0.0
+var _p_drink_node: Node3D
+enum { P_WAIT, P_RISING, P_UP }
 var _p_rng := RandomNumberGenerator.new()
 
 static func seat_height_for(height: float) -> float:
@@ -47,12 +63,16 @@ static func seat_height_for(height: float) -> float:
 
 func _ready() -> void:
 	cowboy_height = patron_height
-	_coat_tails = false
-	_rig = Node3D.new()
-	add_child(_rig)
-	_build_placeholder()
-	_rig.position.y = seat_foot_lift * patron_height
+	_coat_tails = not seated # the long tails would hang through the seat
+	sight_range = wake_range
+	super()
 	_p_rng.seed = int(get_instance_id()) * 2654435761 + 97
+	if _gun != null:
+		_gun.visible = false # drawn when the fight starts
+	if not seated:
+		return
+	_rig.position.y = seat_foot_lift * patron_height
+	_hit_offset = Vector3(0.0, patron_height * 0.42, 0.0)
 	# start somewhere inside a drink or a pause, so a row of patrons is not in step
 	if _p_rng.randf() < 0.5:
 		_play_seated(_p_drink, _p_rng.randf() * 0.7, -1.0, 0.0)
@@ -60,8 +80,81 @@ func _ready() -> void:
 	else:
 		_play_seated(_p_idle, _p_rng.randf() * 0.5, -1.0, 0.0)
 
-## Patrons only run their own seated loop (none of the enemy update, damage or death code).
-func _process(delta: float) -> void:
+func _update_enemy(delta: float) -> void:
+	match _p_mode:
+		P_UP:
+			super(delta)
+			if absf(position.x) < boardwalk_edge_x and position.y > 0.0: # off the boardwalk: down to the street
+				position.y = move_toward(position.y, 0.0, step_down_speed * delta)
+		P_RISING:
+			_p_rise_left -= delta
+			_face(_flat_to_player(), 5.0, delta)
+			_rig.position.y = move_toward(_rig.position.y, 0.0, delta * 0.1)
+			if _p_rise_left <= 0.0:
+				_on_feet()
+		_:
+			if _targetable() and (aggroed or _flat_to_player().length() <= wake_range):
+				_wake()
+			elif seated:
+				_update_seated(delta)
+			else:
+				_loop(_c_rest if _c_rest != &"" else _c_idle)
+
+## The fight starts: the drink is dropped, the revolver comes out, a seated one gets up first.
+func _wake() -> void:
+	aggroed = true
+	_drop_drink()
+	if _gun != null:
+		_gun.visible = true
+	if seated and _p_stand != &"" and _anim != null:
+		_p_mode = P_RISING
+		_anim.play(_p_stand, 0.2, stand_up_speed)
+		_p_rise_left = _clip_len(_p_stand) / maxf(stand_up_speed, 0.1)
+	else:
+		_on_feet()
+
+func _on_feet() -> void:
+	_p_mode = P_UP
+	_rig.position.y = 0.0
+	_hit_offset = Vector3(0.0, cowboy_height * 0.58, 0.0)
+	_burst_left = randi_range(burst_min, maxi(burst_max, burst_min))
+	_begin_aim(aim_time + randf() * 0.4)
+
+## The drink leaves the hand and drops to the floor, where it fades out.
+func _drop_drink() -> void:
+	if _p_drink_node == null or not is_instance_valid(_p_drink_node):
+		return
+	var d := _p_drink_node
+	_p_drink_node = null
+	var xf := d.global_transform
+	var par := get_parent()
+	d.get_parent().remove_child(d)
+	if par == null:
+		d.queue_free()
+		return
+	par.add_child(d)
+	d.global_transform = xf
+	var floor_y := global_position.y + 0.05
+	var tw := d.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(d, "global_position:y", floor_y, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(d, "rotation:z", d.rotation.z + 1.5, 0.35)
+	tw.set_parallel(false)
+	tw.tween_interval(2.5)
+	tw.tween_property(d, "scale", d.scale * 0.01, 0.4)
+	tw.tween_callback(d.queue_free)
+
+## Seated or at its post it is not shoved about by other enemies.
+func _body_pinned() -> bool:
+	return _p_mode != P_UP
+
+## A hit on a seated or waiting one only wakes it (take_hit sets aggroed); the stagger is for those on their feet.
+func _on_hit() -> void:
+	if _p_mode == P_UP:
+		super()
+
+## The seated loop: a drink, then a pause spent sitting still, talking or laughing.
+func _update_seated(delta: float) -> void:
 	if _anim == null:
 		return
 	_p_left -= delta
@@ -112,17 +205,19 @@ func _patron_clip(file: String) -> StringName:
 	return StringName("patron/" + file)
 
 func _setup_clips() -> void:
+	super() # the cowboy's fighting clips
+	if not seated:
+		return
 	_p_idle = _patron_clip("sitting_idle")
 	_p_drink = _patron_clip("sitting_drinking")
 	_p_talk = _patron_clip("sitting_talking")
 	_p_laugh = _patron_clip("sitting_laughing")
+	_p_stand = _patron_clip("sit_to_stand")
 	if _p_idle == &"":
 		_p_idle = _first(["crouch_idle", "idle"]) # clean fallback if the baked clips are missing
 		push_warning("saloon_patron: seated clips missing in " + PATRON_CLIP_DIR)
 	if _p_drink == &"":
 		_p_drink = _p_idle
-	_c_rest = _p_idle
-	_c_idle = _p_idle
 
 func _make_materials() -> void:
 	super()
@@ -133,8 +228,12 @@ func _make_materials() -> void:
 	_mats["foam"] = _mat(Color(0.93, 0.9, 0.8), 0.95, 0.0)
 	_mats["coolant"] = _mat(coolant_color, 0.3, 0.0, coolant_color, 2.4)
 
-## Takes the place of the cowboy's revolver: the drink held in the right fist (its top on the thumb side).
+## The revolver is built as for every cowboy (and kept out of sight until the fight starts); a seated one also holds a
+## drink in the right fist (its top on the thumb side).
 func _build_gun() -> void:
+	super()
+	if not seated:
+		return
 	var u := _u
 	var w := _joint("RightHand")
 	var grip := w + Vector3(-0.08 * u, -0.03 * u, 0.0)
@@ -163,4 +262,7 @@ func _build_gun() -> void:
 			g.lathe("glass", o3, Geo.prof([0.0, 0.0, 0.02, 0.0, 0.022, 0.005, 0.022, 0.078, 0.016, 0.096, 0.0085, 0.108, 0.0085, 0.136, 0.0105, 0.138, 0.0105, 0.144, 0.0, 0.144], u), 12, up)
 			g.lathe("label", o3, Geo.prof([0.0226, 0.022, 0.0232, 0.024, 0.0232, 0.062, 0.0226, 0.064], u), 12, up)
 			g.lathe("cork", o3, Geo.prof([0.0, 0.142, 0.0075, 0.142, 0.0085, 0.154, 0.0, 0.156], u), 8, up)
-	g.commit(_socket("RightHand"), _mats)
+	_p_drink_node = Node3D.new()
+	_p_drink_node.name = "Drink"
+	_socket("RightHand").add_child(_p_drink_node)
+	g.commit(_p_drink_node, _mats)

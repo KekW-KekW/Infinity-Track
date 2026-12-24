@@ -81,6 +81,8 @@ var _spurs: Array[Node3D] = []
 var _look_rng := RandomNumberGenerator.new()
 ## The long duster tails hang rigidly from the hips; the seated saloon patrons (saloon_patron.gd) switch them off.
 var _coat_tails: bool = true
+var _reload_t: float = 0.0
+var _reload_round: int = -1
 
 var _c_idle: StringName = &""
 var _c_rest: StringName = &""
@@ -916,10 +918,32 @@ func _begin_move() -> void:
 func _begin_reload() -> void:
 	_enter(ST_RELOAD)
 	_eye(eye_energy)
-	_once(_c_reload, _clip_len(_c_reload) / maxf(reload_time, 0.2))
-	if _gun_cyl != null and is_instance_valid(_gun_cyl): # spin reload
-		var tw := _gun_cyl.create_tween()
-		tw.tween_property(_gun_cyl, "rotation:x", _gun_cyl.rotation.x + TAU * 4.0, maxf(reload_time * 0.85, 0.2)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_reload_round = -1 # _reload_t is kept: a reload that a hit interrupted carries on where it was
+
+## The reload is done one round at a time: for each of the cylinder's rounds the reload clip plays once and the cylinder
+## clicks on one chamber; when the last one is in, the cylinder is spun shut.
+func _update_reload(delta: float) -> void:
+	_reload_t += delta
+	var n := maxi(cylinder_rounds, 1)
+	var per := maxf(reload_time, 0.2) / float(n)
+	var r := mini(int(_reload_t / per), n - 1)
+	if r != _reload_round:
+		_reload_round = r
+		var ln := _clip_len(_c_reload)
+		_once(_c_reload, maxf(ln / per, 1.0))
+		if _gun_cyl != null and is_instance_valid(_gun_cyl):
+			var tw := _gun_cyl.create_tween()
+			tw.tween_interval(minf(ln, per) * 0.55)
+			tw.tween_property(_gun_cyl, "rotation:x", _gun_cyl.rotation.x + TAU / 6.0, 0.14)
+	elif _anim != null and not _anim.is_playing():
+		_loop(_c_idle) # waiting for the next round
+	if _reload_t >= reload_time:
+		_reload_t = 0.0
+		_rounds = cylinder_rounds
+		if _gun_cyl != null and is_instance_valid(_gun_cyl): # spin it shut
+			var tw2 := _gun_cyl.create_tween()
+			tw2.tween_property(_gun_cyl, "rotation:x", _gun_cyl.rotation.x + TAU * 2.0, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_begin_move()
 
 func _update_enemy(delta: float) -> void:
 	for r in _spurs:
@@ -968,14 +992,18 @@ func _update_enemy(delta: float) -> void:
 				else:
 					_begin_move()
 		ST_RELOAD:
-			if _st_t >= reload_time:
-				_rounds = cylinder_rounds
-				_begin_move()
+			_update_reload(delta)
 		ST_STAGGER:
 			if _st_t >= stagger_time:
-				_begin_move()
+				if _rounds <= 0:
+					_begin_reload() # an empty gun stays empty: back to the reload
+				else:
+					_begin_move()
 
 func _fire() -> void:
+	if _rounds <= 0: # six-round check: never a shot from an empty cylinder
+		_begin_reload()
+		return
 	_enter(ST_FIRE)
 	_rounds -= 1
 	_burst_left -= 1

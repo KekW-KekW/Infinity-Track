@@ -31,6 +31,8 @@ const JOBS: Array[Dictionary] = [
 	{"out": "sitting_drinking", "src": MIXAMO + "Sitting Drinking.fbx", "clip": "", "from": 5.75, "to": 12.0, "turn_deg": 172.0, "legs_from": "sitting_idle"},
 	{"out": "sitting_talking", "src": MIXAMO + "Sitting Talking.fbx", "clip": "", "to": 12.0, "hips_y": SEAT_HIPS_Y},
 	{"out": "sitting_laughing", "src": MIXAMO + "Sitting Laughing.fbx", "clip": "", "hips_y": SEAT_HIPS_Y},
+	# Getting up when the fight starts (patrons that turn hostile). Starts on the same seat height as the seated clips.
+	{"out": "sit_to_stand", "src": MIXAMO + "Sit To Stand.fbx", "clip": "", "hips_y": SEAT_HIPS_Y},
 ]
 ## Seated hips height every clip is moved to, in Space Nomad's rig units (Sitting Idle's own height).
 const SEAT_HIPS_Y := 0.276
