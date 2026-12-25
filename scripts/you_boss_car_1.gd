@@ -74,6 +74,8 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 @export var intro_nod_degrees: float = 15.0
 @export var intro_subtitle: String = ""
 @export var cutscene_letterbox_height: float = 86.0
+## The bench intro is ended by force this many seconds after it should have finished (never stuck).
+@export_range(0.5, 10.0, 0.1) var cutscene_failsafe_seconds: float = 3.0
 @export var cutscene_fov: float = 42.0
 
 @export_group("Laser Light Blade")
@@ -261,6 +263,12 @@ func _start_intro() -> void:
 
 func _step_cutscene(delta: float) -> void:
 	_cut_t += delta
+	# Failsafe: the bench intro can never outlast its own script by more than cutscene_failsafe_seconds.
+	if _cut_t > intro_stand_time + intro_look_time + intro_nod_time + intro_draw_time + cutscene_failsafe_seconds:
+		boss.call("skip_intro")
+		if cutscene_active:
+			_on_boss_intro_finished() # the boss was no longer mid-intro: close the cutscene anyway
+		return
 	var phase := int(boss.get("intro_phase"))
 	var b := boss.global_position
 	var to := player.global_position - b

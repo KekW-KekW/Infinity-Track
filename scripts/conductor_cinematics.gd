@@ -51,6 +51,8 @@ var intro_headlamp_time: float = 1.5
 var intro_run_time: float = 1.7
 var intro_run_start_distance: float = 26.0
 var intro_name_hold: float = 3.8
+## A cutscene is ended by force this many seconds after its script should have finished (never stuck).
+var cutscene_failsafe_seconds: float = 3.0
 var boss_intro_title: String = "CINDERMAW"
 var boss_intro_subtitle: String = "ENGINE 13 // THE RUNAWAY"
 var cutscene_letterbox_height: float = 86.0
@@ -239,7 +241,7 @@ func setup(car_node: Node3D, dims: Dictionary) -> void:
 	_build_door_fx()
 	if boss != null:
 		_build_headlamp()
-	if roof_glass_enabled:
+	if roof_glass_enabled and bool(car.get("window_glass_visible")):
 		_build_roof_glass()
 	_build_ember_rain()
 	if turntable_enabled:
@@ -868,6 +870,11 @@ func _process(delta: float) -> void:
 			_finish()
 		else:
 			_t += delta
+			# Failsafe: a cutscene can never outlast its own script by more than cutscene_failsafe_seconds.
+			var limit := (maxf(intro_dark_time, 0.1) + maxf(intro_headlamp_time, 0.3) + maxf(intro_run_time, 0.4) + maxf(intro_name_hold, 1.5)) if _kind == "intro" else maxf(rupture_cutscene_duration, 2.0)
+			if _t > limit + cutscene_failsafe_seconds:
+				_finish()
+				return
 			if _kind == "intro":
 				_intro_step()
 			else:

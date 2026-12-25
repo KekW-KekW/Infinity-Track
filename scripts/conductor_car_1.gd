@@ -149,6 +149,8 @@ const AMBER := Color(2.4, 1.1, 0.25)
 @export_range(0.0, 0.7, 0.01) var roof_hole_fraction: float = 0.34
 ## Changes which sheets are missing and how the rubble fell.
 @export var shed_layout_seed: int = 13
+## False = the shed's wall windows and the ridge skylights have no glass at all (open frames), also after the rupture.
+@export var window_glass_visible: bool = false
 @export var amber_lamp_energy: float = 1.5
 @export var amber_lamp_range: float = 7.0
 ## Overcast daylight falling through the torn roof.
@@ -431,6 +433,7 @@ func _build_world() -> void:
 	s.set("door_h", DOOR_H)
 	s.set("layout_seed", shed_layout_seed)
 	s.set("roof_hole_fraction", roof_hole_fraction)
+	s.set("window_glass_visible", window_glass_visible)
 	s.call("build", root)
 	shed = s
 	_build_lights(root)

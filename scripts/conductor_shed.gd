@@ -23,6 +23,8 @@ var door_w: float = 4.4
 var door_h: float = 4.4
 var layout_seed: int = 13
 var roof_hole_fraction: float = 0.34
+## False = the wall (clerestory) windows are open frames with no glass or glass shards (the RNG stream is unchanged).
+var window_glass_visible: bool = true
 
 ## Outputs.
 var floor_lamps: Array[Vector3] = []
@@ -220,9 +222,9 @@ func _wall_bay(side: float, xw: float, a: float, b: float, breach: bool, index: 
 		var pz := a + pw * (float(p) + 0.5)
 		var gone := _rng.randf() < 0.26 or (breach and p > 0 and p < 4)
 		if not gone:
-			quad(M["glass"], Vector3(xw, girt + 0.1, pz - pw * 0.5), Vector3(xw, girt + 0.1, pz + pw * 0.5), Vector3(xw, glass_top, pz + pw * 0.5), Vector3(xw, glass_top, pz - pw * 0.5), Vector3(-side, 0.0, 0.0))
+			if window_glass_visible: quad(M["glass"], Vector3(xw, girt + 0.1, pz - pw * 0.5), Vector3(xw, girt + 0.1, pz + pw * 0.5), Vector3(xw, glass_top, pz + pw * 0.5), Vector3(xw, glass_top, pz - pw * 0.5), Vector3(-side, 0.0, 0.0))
 		elif _rng.randf() < 0.6: # a jagged shard left in the frame
-			tri(M["glass"], Vector3(xw, girt + 0.1, pz - pw * 0.5), Vector3(xw, girt + 0.1, pz + pw * 0.3), Vector3(xw, girt + 0.9, pz - pw * 0.4), Vector3(-side, 0.0, 0.0))
+			if window_glass_visible: tri(M["glass"], Vector3(xw, girt + 0.1, pz - pw * 0.5), Vector3(xw, girt + 0.1, pz + pw * 0.3), Vector3(xw, girt + 0.9, pz - pw * 0.4), Vector3(-side, 0.0, 0.0))
 		if p > 0:
 			beam(M["frame"], Vector3(xin, girt + 0.05, pz - pw * 0.5), Vector3(xin, glass_top, pz - pw * 0.5), 0.05, 0.06)
 	beam(M["frame"], Vector3(xin, (girt + glass_top) * 0.5, a), Vector3(xin, (girt + glass_top) * 0.5, b), 0.05, 0.05)
