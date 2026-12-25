@@ -57,6 +57,23 @@ const EXIT_Z := -13.6
 ## Name on the machine's header (3D sign and screen).
 @export var grenade_machine_title: String = "GRENADES"
 
+@export_group("Melee Vending Machine")
+## Puts the black melee-throwables vending machine against the left wall (ShopManager group "Melee Vending Machine": knives,
+## axes, spears; no grenades). Same look and screen as the grenade machine.
+@export var melee_machine_enabled: bool = true
+## Floor point under the centre of the machine (left wall gap between the two cabinets).
+@export var melee_machine_position: Vector3 = Vector3(-4.36, 0.0, -0.8)
+## Turn of the machine (degrees). 90 = back against the left wall, glass facing the aisle.
+@export var melee_machine_yaw_deg: float = 90.0
+## Uniform scale of the machine (1.0 = 1.9 m tall).
+@export var melee_machine_scale: float = 1.0
+## How close (metres from its front) Space Nomad must stand for its "PRESS E" prompt.
+@export var melee_machine_interact_range: float = 1.8
+## Highest rarity its throwables can roll (0 Common .. 4 Legendary).
+@export_range(0, 4) var melee_machine_max_rarity: int = 1
+## Name on the machine's header (3D sign and screen).
+@export var melee_machine_title: String = "MELEE"
+
 @export_group("Ammo Crate")
 ## Puts the ammo crate on the shop counter (press E at it to refill ranged weapons, ShopManager group "Ammo Crate").
 @export var ammo_crate_enabled: bool = true
@@ -70,6 +87,7 @@ const EXIT_Z := -13.6
 var player: CharacterBody3D
 var _ammo_crate: Node3D
 var _grenade_machine: Node3D
+var _melee_machine: Node3D
 var _prompt_target: String = ""
 var font: Font
 var is_exiting: bool = false
@@ -93,6 +111,8 @@ func _ready() -> void:
 	_build_shopkeeper()
 	if grenade_machine_enabled:
 		_build_grenade_machine()
+	if melee_machine_enabled:
+		_build_melee_machine()
 	if ammo_crate_enabled:
 		_build_ammo_crate()
 	_build_exit()
@@ -836,13 +856,19 @@ func _dress_keeper(h: float) -> void:
 ## A little all-black snack-style vending machine (after the user's reference photo): lit glass bay with chrome spiral coils
 ## holding throwables, green LED, keypad and bill slot in the right column, black PUSH flap below.
 func _build_grenade_machine() -> void:
+	_grenade_machine = _build_vending_machine("GrenadeVendingMachine", grenade_machine_position, grenade_machine_yaw_deg, grenade_machine_scale, grenade_machine_title, ["frag", "dynamite", "molotov", "pipe"])
+
+## The melee throwables machine: the same black machine body, coils holding knives / axes / spears.
+func _build_melee_machine() -> void:
+	_melee_machine = _build_vending_machine("MeleeVendingMachine", melee_machine_position, melee_machine_yaw_deg, melee_machine_scale, melee_machine_title, ["knife", "axe", "spear", "shuriken"])
+
+func _build_vending_machine(node_name: String, pos: Vector3, yaw_deg: float, scl: float, title: String, props: Array) -> Node3D:
 	var m := Node3D.new()
-	m.name = "GrenadeVendingMachine"
-	m.position = grenade_machine_position
-	m.rotation_degrees.y = grenade_machine_yaw_deg
-	m.scale = Vector3.ONE * grenade_machine_scale
+	m.name = node_name
+	m.position = pos
+	m.rotation_degrees.y = yaw_deg
+	m.scale = Vector3.ONE * scl
 	add_child(m)
-	_grenade_machine = m
 	var w := 0.95
 	var h := 1.9
 	var d := 0.8
@@ -875,7 +901,6 @@ func _build_grenade_machine() -> void:
 	_box(m, Vector3(bcx, by0 - 0.015, fz + 0.075), Vector3(bw + 0.06, 0.03, 0.15), black, false)
 	# shelves with chrome coils and price tags
 	var shelf_y := [by0 + 0.06, by0 + 0.62]
-	var props := ["frag", "dynamite", "molotov", "pipe"]
 	var pi := 0
 	for sy in shelf_y:
 		_box(m, Vector3(bcx, sy, fz + 0.07), Vector3(bw, 0.015, 0.14), _mat(Color(0.2, 0.21, 0.23), 0.4, 0.7), false)
@@ -924,9 +949,10 @@ func _build_grenade_machine() -> void:
 	m.add_child(push)
 	_box(m, Vector3(0.0, 0.2, fz + 0.006), Vector3(w - 0.06, 0.006, 0.012), _mat(Color(0.02, 0.02, 0.022), 0.6, 0.2), false)
 	# header sign
-	var sign := _label3d(grenade_machine_title, Vector3(0.0, 0.06 + h + 0.2, fz - 0.05), 52, Color(0.35, 1.0, 0.5))
-	sign.pixel_size = 0.004
+	var sign := _label3d(title, Vector3(0.0, 0.06 + h + 0.2, fz - 0.05), 52, Color(0.35, 1.0, 0.5))
+	sign.pixel_size = 0.004 if title.length() <= 10 else 0.0026 # a long title shrinks to stay over the machine
 	m.add_child(sign)
+	return m
 
 ## Small throwable props on the coils (decoration; the real stock is on the screen).
 func _grenade_prop(parent: Node3D, kind: String, pos: Vector3) -> void:
@@ -939,6 +965,19 @@ func _grenade_prop(parent: Node3D, kind: String, pos: Vector3) -> void:
 			for k in 3:
 				_cyl(parent, pos + Vector3(-0.022 + k * 0.022, 0.045, 0), 0.011, 0.011, 0.09, _mat(Color(0.75, 0.12, 0.08), 0.6, 0.0), Vector3.ZERO, 8)
 			_cyl(parent, pos + Vector3(0, 0.045, 0), 0.036, 0.036, 0.012, _mat(Color(0.1, 0.1, 0.1), 0.6, 0.0), Vector3.ZERO, 10)
+		"knife":
+			_box(parent, pos + Vector3(0, 0.05, 0), Vector3(0.016, 0.1, 0.004), _mat(Color(0.78, 0.8, 0.84), 0.2, 1.0), false)
+			_box(parent, pos + Vector3(0, 0.0, 0), Vector3(0.012, 0.045, 0.012), _mat(Color(0.12, 0.1, 0.09), 0.7, 0.1), false)
+		"axe":
+			_box(parent, pos + Vector3(0, 0.05, 0), Vector3(0.012, 0.1, 0.012), _wood(Color(0.4, 0.26, 0.14), 3, 0.7), false)
+			_box(parent, pos + Vector3(0.028, 0.085, 0), Vector3(0.05, 0.04, 0.008), _mat(Color(0.7, 0.72, 0.76), 0.25, 1.0), false)
+		"spear":
+			_box(parent, pos + Vector3(0, 0.06, 0), Vector3(0.008, 0.12, 0.008), _wood(Color(0.45, 0.3, 0.16), 3, 0.7), false)
+			_box(parent, pos + Vector3(0, 0.13, 0), Vector3(0.022, 0.04, 0.006), _mat(Color(0.78, 0.8, 0.84), 0.2, 1.0), false)
+		"shuriken":
+			for k in 2:
+				var st := _box(parent, pos + Vector3(0, 0.04, 0), Vector3(0.07, 0.014, 0.005), _mat(Color(0.7, 0.72, 0.76), 0.25, 1.0), false)
+				st.rotation_degrees.z = 45.0 + k * 90.0
 		"molotov":
 			_cyl(parent, pos + Vector3(0, 0.035, 0), 0.026, 0.028, 0.07, _glow(Color(1.0, 0.55, 0.15), 0.6), Vector3.ZERO, 10)
 			_cyl(parent, pos + Vector3(0, 0.085, 0), 0.01, 0.014, 0.035, _mat(Color(0.3, 0.45, 0.3, 1.0), 0.2, 0.0), Vector3.ZERO, 8)
@@ -1013,6 +1052,11 @@ func _grenade_front() -> Vector3:
 		return Vector3(INF, INF, INF)
 	return _grenade_machine.global_transform * Vector3(0.0, 0.0, 0.4 + 0.5)
 
+func _melee_front() -> Vector3:
+	if _melee_machine == null:
+		return Vector3(INF, INF, INF)
+	return _melee_machine.global_transform * Vector3(0.0, 0.0, 0.4 + 0.5)
+
 func _build_exit() -> void:
 	var ex := Node3D.new()
 	ex.name = "ExitPortal"
@@ -1074,12 +1118,13 @@ func _process(delta: float) -> void:
 		return
 	var md := player.global_position.distance_to(booth_position + Vector3(0.0, 0.0, 0.6 * booth_scale))
 	var gd := Vector2(player.global_position.x - _grenade_front().x, player.global_position.z - _grenade_front().z).length() if _grenade_machine != null else INF
+	var mmd := Vector2(player.global_position.x - _melee_front().x, player.global_position.z - _melee_front().z).length() if _melee_machine != null else INF
 	var cs := _ammo_crate_stand()
 	var cd := Vector2(player.global_position.x - cs.x, player.global_position.z - cs.z).length() if _ammo_crate != null else INF
 	# the nearest thing in range wins (the crate measures from the counter edge in front of it, the merchant from the counter centre)
 	_prompt_target = ""
 	var best := INF
-	for t in [["merchant", md, merchant_interact_range], ["grenade", gd, grenade_machine_interact_range], ["ammo", cd, ammo_crate_interact_range]]:
+	for t in [["merchant", md, merchant_interact_range], ["grenade", gd, grenade_machine_interact_range], ["melee", mmd, melee_machine_interact_range], ["ammo", cd, ammo_crate_interact_range]]:
 		if float(t[1]) <= float(t[2]) and float(t[1]) < best:
 			best = float(t[1])
 			_prompt_target = str(t[0])
@@ -1087,6 +1132,7 @@ func _process(delta: float) -> void:
 	prompt_label.visible = _prompt_target != "" and free
 	match _prompt_target:
 		"grenade": prompt_label.text = "%s // PRESS E TO BUY" % grenade_machine_title
+		"melee": prompt_label.text = "%s // PRESS E TO BUY" % melee_machine_title
 		"ammo": prompt_label.text = "AMMO CRATE // PRESS E TO REFILL"
 		_: prompt_label.text = "SHOPKEEPER // PRESS E TO SHOP"
 	if exit_trigger != null and exit_trigger.overlaps_body(player):
@@ -1110,6 +1156,12 @@ func _open_shop() -> void:
 		_shop.set("machine", "grenade")
 		_shop.set("max_rarity", grenade_machine_max_rarity)
 		_shop.set("title_text", grenade_machine_title)
+	elif _prompt_target == "melee":
+		_shop = VendingMenu.new()
+		_shop.name = "MeleeVendingMenu"
+		_shop.set("machine", "melee")
+		_shop.set("max_rarity", melee_machine_max_rarity)
+		_shop.set("title_text", melee_machine_title)
 	else:
 		_shop = ShopMenu.new()
 		_shop.name = "ShopMenu"

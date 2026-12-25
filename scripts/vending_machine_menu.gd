@@ -360,7 +360,7 @@ func _describe(e: Dictionary) -> Dictionary:
 	var stats: Dictionary = item.get("stats", {}) if item.get("stats", {}) is Dictionary else {}
 	for k in stats:
 		parts.append(ItemRarity.describe_stat(str(k), float(stats[k])))
-	var kind_line := "%s // %s" % [ItemRarity.name_of(tier).to_upper(), ("%s ARMOR" % str(item.get("slot", "")).to_upper()) if kind == "armor" else (("THROWABLE // " if kind == "throwable" else "WEAPON // ") + (str(item.get("element", "")).to_upper() if str(item.get("element", "")) != "" else "NO ELEMENT"))]
+	var kind_line := "%s // %s" % [ItemRarity.name_of(tier).to_upper(), ("%s ARMOR" % str(item.get("slot", "")).to_upper()) if kind == "armor" else (("THROWABLE // " if kind.begins_with("throwable") else "WEAPON // ") + (str(item.get("element", "")).to_upper() if str(item.get("element", "")) != "" else "NO ELEMENT"))]
 	return {"name": CheatState.display_name(str(item.get("name", kind))).to_upper(), "kind": kind_line,
 		"body": "%s%s" % [str(item.get("description", "")), ("\n" + "\n".join(parts)) if not parts.is_empty() else ""],
 		"accent": ItemRarity.color_of(tier), "icon": _item_icon(str(item.get("icon_path", "")))}

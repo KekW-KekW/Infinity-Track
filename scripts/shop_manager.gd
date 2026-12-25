@@ -140,6 +140,15 @@ const ARMOR_ICONS := {
 ## Weapons that count as throwables (archetype ids: the explosives and the non-explosive throwables).
 @export var grenade_vending_pool: PackedStringArray = PackedStringArray(["frag_grenade", "pipe_bomb", "dynamite", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "caltrops", "throwing_knife", "dart", "shuriken", "kunai", "tomahawk", "javelin", "throwing_club", "chakram", "bolas", "pilum"])
 
+@export_group("Melee Vending Machine")
+## The melee throwables machine in the Station Shop car (General Store): same screen as the grenade machine, machine id "melee".
+## How many different melee throwables it shows per visit.
+@export var melee_vending_count: int = 4
+## Chips per melee throwable.
+@export var melee_vending_cost: int = 40
+## Archetype ids it may stock: thrown blades/axes/spears/clubs only, no grenades or explosives.
+@export var melee_vending_pool: PackedStringArray = PackedStringArray(["throwing_knife", "shuriken", "kunai", "tomahawk", "javelin", "pilum", "throwing_club", "chakram"])
+
 @export_group("Vending Throwables")
 ## Extra slots at the end of the hub vending machine (existing slots untouched), each a random category 7 throwing weapon.
 @export var vending_throwable_slot_count: int = 3
@@ -542,7 +551,7 @@ func buy_merchant(kind: String, index: int = 0) -> Dictionary:
 
 # ---------------------------------------------------------------- vending machine (hub)
 
-## A vending machine's products for this visit, in slot order. machine "hub": totems, armor, weapons; "grenade": throwables;
+## A vending machine's products for this visit, in slot order. machine "hub": totems, armor, weapons; "grenade": throwables; "melee": melee throwables (General Store);
 ## "armory": the Armory car's guns and grenades.
 ## max_tier caps the rarity of the items (-1 = no cap). Rolled once per scene, so walking away and back shows the same machine.
 func vending_stock(max_tier: int = -1, machine: String = "hub") -> Array:
@@ -552,17 +561,17 @@ func vending_stock(max_tier: int = -1, machine: String = "hub") -> Array:
 		_vending_stock_scene_ids[machine] = sid
 		var stock: Array = []
 		_vending_stocks[machine] = stock
-		if machine == "grenade":
-			var ids: Array = Array(grenade_vending_pool).filter(func(id) -> bool: return not WeaponDrops.make_item(str(id), "").is_empty())
+		if machine == "grenade" or machine == "melee":
+			var ids: Array = Array(melee_vending_pool if machine == "melee" else grenade_vending_pool).filter(func(id) -> bool: return not WeaponDrops.make_item(str(id), "").is_empty())
 			ids.shuffle()
-			for i in maxi(grenade_vending_count, 0):
+			for i in maxi(melee_vending_count if machine == "melee" else grenade_vending_count, 0):
 				if ids.is_empty():
 					break
 				var tid := str(ids[i % ids.size()])
 				var el := archetype_drop_elements[randi() % archetype_drop_elements.size()] if not archetype_drop_elements.is_empty() else ""
 				var t := WeaponDrops.make_item(tid, el)
 				roll_allowed_rarity(t, max_tier) # respects each weapon's allowed rarities (throwables Rare+ etc.)
-				stock.append({"kind": "throwable", "item": t, "sold": false})
+				stock.append({"kind": "throwable_melee" if machine == "melee" else "throwable", "item": t, "sold": false})
 			return stock
 		if machine == "armory": # Armory vendor counter: guns first, then grenades
 			var guns: Array = Array(armory_gun_ids).filter(func(id) -> bool: return not WeaponDrops.make_item(str(id), "").is_empty())
@@ -614,6 +623,7 @@ func vending_price(kind: String) -> int:
 		"armor": return maxi(vending_armor_cost, 0)
 		"weapon": return maxi(vending_weapon_cost, 0)
 		"throwable": return maxi(grenade_vending_cost, 0)
+		"throwable_melee": return maxi(melee_vending_cost, 0)
 		"throwable_roll": return maxi(vending_throwable_cost, 0)
 	return 0
 
