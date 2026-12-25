@@ -595,7 +595,7 @@ func _refresh() -> void:
 		else:
 			pl.text = "FREE" if p <= 0 else str(p)
 			pl.add_theme_color_override("font_color", Color(0.08, 0.08, 0.09) if DataChips.balance >= p else Color(0.8, 0.1, 0.1))
-			if str(e.get("kind", "")) == "throwable_roll" and not _busy: # repeat-buy slot: the product is back on the coil
+			if (str(e.get("kind", "")) == "throwable_roll" or CheatState.unlimited_shop()) and not _busy: # repeat-buy slot (Unlimited Shop cheat: every slot): the product is back on the coil
 				(slot["icon"] as CanvasItem).visible = true
 				(slot["glow"] as CanvasItem).visible = true
 

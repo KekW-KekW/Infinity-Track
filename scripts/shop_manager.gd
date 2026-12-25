@@ -836,7 +836,7 @@ func buy_magic(index: int) -> Dictionary:
 	if not _add_to_inventory(item):
 		return {"ok": false, "msg": "INVENTORY FULL"}
 	DataChips.spend(cost)
-	e["sold"] = true
+	e["sold"] = not CheatState.unlimited_shop() # Unlimited Shop cheat: products never sell out
 	return {"ok": true, "msg": "%s %s" % [ItemRarity.name_of(int(item.get("rarity", 0))).to_upper(), CheatState.display_name(str(item.get("name", "STAFF"))).to_upper()]}
 
 ## Adds one scroll to a matching stack in the inventory grid that still has room. False = no such stack.
