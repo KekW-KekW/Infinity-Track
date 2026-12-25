@@ -27,6 +27,8 @@ const CHARGE_WEAPONS := ["whip", "kusarigama", "boomerang", "bow", "shotgun"] # 
 const NO_SHAKE_CHARGE := ["boomerang", "bow", "shotgun"]
 ## Bullet guns: fire where the crosshair points and kick the aim up (recoil).
 const BULLET_GUNS := ["pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle"]
+## Dec 25: ranged weapons that must NOT play the Laser Light Blade knife-slash sound (bows, guns, launcher use their own sounds).
+const NO_KNIFE_SLASH_SOUND := ["bow", "pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle", "grenade_launcher"]
 
 ## Swing clips used for melee archetypes when the car has none of its own (car_base.blade_anim_names wins).
 @export var fallback_anim_names: PackedStringArray = PackedStringArray(["sword_regular_a", "sword_regular_b"])
@@ -399,7 +401,7 @@ func _attack(id: String, extra: Dictionary) -> bool:
 			player.call("play_action_clip", StringName(anims[_combo % anims.size()]), float(t["anim_speed"]) * thrown_mult)
 	_combo += 1
 	_tick += 1
-	if id != "whip" and (not auto or _tick % 4 == 1):
+	if id != "whip" and not NO_KNIFE_SLASH_SOUND.has(id) and (not auto or _tick % 4 == 1):
 		BladeSfx.play_slash(car)
 	var swing := int(t["swing"])
 	var wind := float(t["windup"])
