@@ -131,6 +131,8 @@ const LOCK_PICTURE_PATH := "res://assets/ui/class_lock.png"
 @export var lock_fade_time: float = 0.2           # picture / unlock text cross-fade on hover
 @export var lock_text_font_size: int = 12      # starting size, shrinks per card until the longest word fits
 @export var lock_text_min_font_size: int = 7
+@export var name_font_size: int = 12            # class name strip: starting size, shrinks to fit the card
+@export var name_min_font_size: int = 7
 var _key_material: ShaderMaterial
 
 var _profile_placeholder: Label
@@ -368,7 +370,13 @@ func _make_character_card(c: Dictionary) -> Button:
 	name_lbl.offset_right = -card_frame_inset
 	name_lbl.offset_bottom = -card_frame_inset
 	name_lbl.offset_top = -card_frame_inset - 22
-	name_lbl.add_theme_font_size_override("font_size", 12)
+	# Dec 24: shrink the name until it fits inside the card (long names like TRAIN RUNNER used to spill out)
+	var name_px := name_font_size
+	var name_font: Font = name_lbl.get_theme_font("font")
+	var name_room: float = _card_w - 2.0 * card_frame_inset - 6.0
+	while name_px > name_min_font_size and name_font.get_string_size(name_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, name_px).x > name_room:
+		name_px -= 1
+	name_lbl.add_theme_font_size_override("font_size", name_px)
 	name_lbl.add_theme_color_override("font_color", TEXT_MAIN)
 	var strip := StyleBoxFlat.new()
 	strip.bg_color = Color(0.0, 0.0, 0.0, 0.72)
