@@ -80,7 +80,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"unlocked": false, # Dec 22: starts locked on Character Select (cheat UNLOCK ALL CLASSES opens it)
 		"unlock_flag": "boss_route1", # Dec 24: opens when a Route 1 Boss Car is cleared
 		"lock_reason": "Defeat a Route 1 BOSS",
-		"name": "Zweigeif",
+		"name": "Zweigief",
 		"age": 20,
 		# Dec 21: class stats shown on Character Select (hp / overcharge / starting_chips) + the starting Weapon Specialization "+1":
 		# stamina_reduction = Over Charge cut per normal AND charged attack, damage_mult = x damage on Rare/Epic/Legend versions.

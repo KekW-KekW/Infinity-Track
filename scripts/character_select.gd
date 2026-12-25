@@ -447,6 +447,7 @@ func _make_character_card(c: Dictionary) -> Button:
 		lock_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
 		lock_lbl.modulate.a = 0.0
 		card.add_child(lock_lbl)
+		card.move_child(name_lbl, card.get_child_count() - 1) # Dec 24: class name stays readable above the shade and the lock
 		var lock_tw: Array = [null]
 		card.mouse_entered.connect(_fade_lock.bind(lock_pic, lock_lbl, true, lock_tw))
 		card.mouse_exited.connect(_fade_lock.bind(lock_pic, lock_lbl, false, lock_tw))
