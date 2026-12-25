@@ -55,7 +55,7 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 @export var self_destruct_enabled: bool = true
 @export_range(0.05, 1.0, 0.05) var self_destruct_hp_fraction: float = 0.5
 @export_range(1.0, 8.0, 0.1) var self_destruct_windup: float = 3.0
-## HP the blast takes from the player anywhere on the map (roll through it to dodge).
+## HP the blast takes from the player anywhere on the map (cannot be dodged, not even by rolling).
 @export var self_destruct_damage: float = 50.0
 @export var self_destruct_interval: float = 14.0
 @export var self_destruct_first_delay: float = 1.5
@@ -267,10 +267,13 @@ func _spawn_boss() -> void:
 	add_child(boss)
 
 func _on_self_destruct_started(windup: float) -> void:
-	_show_banner("SELF-DESTRUCT // ROLL AT THE BLAST")
+	_show_banner("SELF-DESTRUCT // NO DODGING")
 	_set_prompt("-%d HP ANYWHERE IN %d SECONDS" % [int(round(self_destruct_damage)), int(round(windup))])
 
+var _blast_pending: bool = false
+
 func _on_self_destruct_fired() -> void:
+	_blast_pending = true # the hit_player signal that follows is the undodgeable blast
 	if hurt_flash != null:
 		hurt_flash.color = Color(1.0, 0.75, 0.4, 0.55)
 		create_tween().tween_property(hurt_flash, "color:a", 0.0, 0.7)
@@ -432,8 +435,10 @@ func _on_boss_hit_player(src: Node3D, fraction: float) -> void:
 	if is_exiting or player == null or PlayerHealth.is_dead:
 		return
 	var dmg := PlayerHealth.max_health * fraction
-	if not PlayerHealth.damage(dmg):
-		return # rolling i-frames
+	var blast := _blast_pending
+	_blast_pending = false
+	if not PlayerHealth.damage(dmg, blast):
+		return # rolling i-frames (the self-destruct blast ignores them)
 	_show_banner("HIT // -%d HP" % int(round(dmg)))
 	if hurt_flash != null:
 		hurt_flash.color = Color(1.0, 0.2, 0.25, 0.28)

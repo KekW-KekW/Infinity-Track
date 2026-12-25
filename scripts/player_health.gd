@@ -111,13 +111,14 @@ static func refill_overshield() -> void:
 ## apply, 0 cancels the hit. Unset = no change.
 static var damage_filter: Callable = Callable()
 
-static func damage(amount: float) -> bool:
+## ignore_iframes = true: the hit lands even through a roll's i-frames (the You boss's self-destruct blast).
+static func damage(amount: float, ignore_iframes: bool = false) -> bool:
 	if CheatState.cheat_godmode:
 		_health = max_health # Godmode: blocked before armor reduction / overshield, so the shield is not drained either
 		return false
 	if damage_filter.is_valid() and not is_dead and amount > 0.0:
 		amount = float(damage_filter.call(amount))
-	if is_dead or amount <= 0.0 or is_invulnerable():
+	if is_dead or amount <= 0.0 or (is_invulnerable() and not ignore_iframes):
 		return false
 	amount *= enemy_damage_multiplier
 	# Armor bonus: damage reduction (capped), then overshield soaks damage before HP.

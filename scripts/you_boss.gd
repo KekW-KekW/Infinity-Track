@@ -117,7 +117,7 @@ enum Intro { NONE, STAND, LOOK, NOD, DRAW, DONE }
 @export_range(0.05, 1.0, 0.05) var self_destruct_hp_fraction: float = 0.5
 ## Seconds from the first warning to the blast.
 @export_range(1.0, 8.0, 0.1) var self_destruct_windup: float = 3.0
-## HP the blast takes from the player anywhere on the map (a roll's i-frames at the moment of the blast still dodge it).
+## HP the blast takes from the player anywhere on the map (undodgeable: it ignores roll i-frames).
 @export var self_destruct_damage: float = 50.0
 ## Minimum seconds between blasts (the first one comes self_destruct_first_delay after crossing the threshold).
 @export var self_destruct_interval: float = 14.0
