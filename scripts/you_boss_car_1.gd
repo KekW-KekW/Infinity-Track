@@ -25,7 +25,9 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 	"intro_look_up_degrees", "intro_look_down_degrees", "intro_nod_degrees", "damage_fraction_per_point", "attack_pause_min",
 	"attack_pause_max", "post_combo_pause", "dodge_chance", "dodge_trigger_range", "roll_min_interval", "ranged_keep_distance",
 	"ranged_min_distance", "ranged_burst_size", "ranged_reload_pause", "staff_spell_damage", "staff_cast_cooldown",
-	"blade_attack_cooldown", "blade_damage", "blade_reach", "blade_hit_delay", "blade_anim_names"]
+	"blade_attack_cooldown", "blade_damage", "blade_reach", "blade_hit_delay", "blade_anim_names", "element_neutral",
+	"self_destruct_enabled", "self_destruct_hp_fraction", "self_destruct_windup", "self_destruct_damage", "self_destruct_interval",
+	"self_destruct_first_delay", "self_destruct_light_energy"]
 
 @export_group("Station Arena")
 ## Platform length as a multiple of the hub's station_platform_length (2 = twice the spawn station).
@@ -46,6 +48,19 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 @export var you_boss_chip_reward_min: int = 25
 @export var you_boss_chip_reward_max: int = 40
 @export var you_boss_relic_drop_count: int = 1
+@export_group("Room: No Elements")
+## True = no element damages him (no 1.5x triangle, Chill, Freeze, Shatter or Poison).
+@export var element_neutral: bool = true
+@export_group("Fight: Self-Destruct (second half)")
+@export var self_destruct_enabled: bool = true
+@export_range(0.05, 1.0, 0.05) var self_destruct_hp_fraction: float = 0.5
+@export_range(1.0, 8.0, 0.1) var self_destruct_windup: float = 3.0
+## HP the blast takes from the player anywhere on the map (roll through it to dodge).
+@export var self_destruct_damage: float = 50.0
+@export var self_destruct_interval: float = 14.0
+@export var self_destruct_first_delay: float = 1.5
+@export var self_destruct_light_energy: float = 9.0
+@export_group("Station")
 ## Player HP lost per 1.0 of his weapon's damage, as a fraction of max HP.
 @export_range(0.005, 0.5, 0.005) var damage_fraction_per_point: float = 0.06
 @export var hit_knockback: float = 5.0
@@ -135,8 +150,14 @@ func _ready() -> void:
 	arc_shader = _make_arc_shader()
 	# ---- the hub station, built by the hub's own functions, with a platform station_size_multiplier times as long
 	_setup_audio_buses_and_music()
-	_tallify_car_instance(boarding_car, false)
 	_place_boarding_doorway()
+	# The open boarding car is replaced by one more closed car (spawned below, after the endless train).
+	boarding_car.get_parent().remove_child(boarding_car)
+	boarding_car.free()
+	var sign_node := get_node_or_null("BoardingSign3D")
+	if sign_node != null: # the "CAR 999 - BOARDING" sign (and its hangers) is not part of this station
+		remove_child(sign_node)
+		sign_node.free()
 	_compute_station_extents()
 	var length := (platform_south_z - platform_north_z) * maxf(station_size_multiplier, 1.0)
 	platform_north_z = PLATFORM_CORE_NORTH_Z - maxf(bench_end_margin, 0.0) # the bench and shelter sit at one end ...
@@ -144,6 +165,7 @@ func _ready() -> void:
 	_cars_south = int(ceil((platform_south_z - _door_z()) / maxf(hub_car_spacing, 1.0))) + 1
 	_cars_north = maxi(_cars_north, 2)
 	_build_station_train()
+	_spawn_closed_car(_door_z(), false)
 	_build_station_platform()
 	_build_long_platform_lamps()
 	_build_coastal_tracks()
@@ -153,6 +175,9 @@ func _ready() -> void:
 	_enhance_hub_materials()
 	_apply_station_look()
 	_build_station_shelter()
+	var vend_col := get_node_or_null("Platform/VendingPillarCol") as CollisionShape3D
+	if vend_col != null:
+		vend_col.disabled = true
 	hint_label.visible = false
 	status_label.visible = false
 	flash_rect.color.a = 0.0
@@ -171,6 +196,10 @@ func _ready() -> void:
 	_set_prompt("LEFT CLICK TO SLASH // SOMEONE IS ON THE BENCH")
 	entry_flash.color = Color(0.02, 0.04, 0.08, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.8)
+
+## No vending machine in this station (the hub's own builder is skipped).
+func _build_station_vending_machine() -> void:
+	pass
 
 ## The hub's end-of-platform lamp posts, repeated down the long platform so the walk to the bench is lit.
 func _build_long_platform_lamps() -> void:
@@ -233,7 +262,18 @@ func _spawn_boss() -> void:
 	boss.connect("intro_finished", _on_boss_intro_finished)
 	boss.connect("provoked", _start_intro)
 	boss.connect("slash_arc", _spawn_arc_at)
+	boss.connect("self_destruct_started", _on_self_destruct_started)
+	boss.connect("self_destruct_fired", _on_self_destruct_fired)
 	add_child(boss)
+
+func _on_self_destruct_started(windup: float) -> void:
+	_show_banner("SELF-DESTRUCT // ROLL AT THE BLAST")
+	_set_prompt("-%d HP ANYWHERE IN %d SECONDS" % [int(round(self_destruct_damage)), int(round(windup))])
+
+func _on_self_destruct_fired() -> void:
+	if hurt_flash != null:
+		hurt_flash.color = Color(1.0, 0.75, 0.4, 0.55)
+		create_tween().tween_property(hurt_flash, "color:a", 0.0, 0.7)
 
 func _start_intro() -> void:
 	if boss == null or int(boss.get("state")) != 0 or cutscene_active:

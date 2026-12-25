@@ -243,6 +243,11 @@ func get_multiplier(attacker: String, defender: String) -> float:
 	return elemental_disadvantage_multiplier
 
 ## Element of an enemy / target node ("" if untagged).
+## A target with `element_neutral = true` (e.g. the You boss) takes no elemental effect from anything: no 1.5x triangle,
+## no Chill / Freeze / Shatter, no Poison.
+func is_neutral(target: Node) -> bool:
+	return target != null and is_instance_valid(target) and target.get("element_neutral") == true
+
 func get_enemy_element(target: Node) -> String:
 	if target == null:
 		return ""
@@ -269,8 +274,9 @@ signal blade_hit_landed(target: Node, damage: float)
 
 func blade_hit(target: Node, base_damage: float) -> float:
 	var def := get_enemy_element(target)
-	var poison := starting_weapon_element == ELEMENT_POISON # Poison: fixed direct multiplier + stacking damage-over-time
-	var mult := poison_direct_multiplier if poison else get_multiplier(starting_weapon_element, def)
+	var neutral := is_neutral(target)
+	var poison := starting_weapon_element == ELEMENT_POISON and not neutral # Poison: fixed direct multiplier + stacking damage-over-time
+	var mult := 1.0 if neutral else (poison_direct_multiplier if poison else get_multiplier(starting_weapon_element, def))
 	var dmg := base_damage * mult * (1.0 + ItemRarity.total("damage_bonus") / 100.0) # armor/weapon rarity bonus
 	var poison_hit_damage := dmg # the Poison tick base (before Shatter / cheats)
 	var shatter := is_frozen(target) # striking a frozen target = Shatter (bonus damage + ice burst)
@@ -305,7 +311,7 @@ func spell_hit(target: Node, base_damage: float, spell_element: String, chill_st
 	if target == null or not is_instance_valid(target) or not target.has_method("take_hit"):
 		return 0.0
 	var def := get_enemy_element(target)
-	var mult := get_multiplier(spell_element, def)
+	var mult := 1.0 if is_neutral(target) else get_multiplier(spell_element, def)
 	var dmg := base_damage * mult
 	var shatter := is_frozen(target)
 	if shatter:
@@ -553,7 +559,7 @@ func enemy_freeze_threshold() -> int:
 	return freeze_threshold
 
 func is_frozen(target: Node) -> bool:
-	if target == null or not is_instance_valid(target):
+	if target == null or not is_instance_valid(target) or is_neutral(target):
 		return false
 	var st: Dictionary = _status.get(target.get_instance_id(), {})
 	return not st.is_empty() and Time.get_ticks_msec() < int(st["frozen_until"])
@@ -562,7 +568,7 @@ func is_frozen(target: Node) -> bool:
 ## (Ice Dagger: its rarity's hit count, frozen for `ice_freeze_duration`).
 ## Targets with `freeze_immune = true` (e.g. the Lord of Snow) are chilled but never frozen.
 func chill_target(target: Node, stacks: int = 1) -> void:
-	if stacks <= 0 or target == null or not is_instance_valid(target):
+	if stacks <= 0 or target == null or not is_instance_valid(target) or is_neutral(target):
 		return
 	if target.get("alive") == false:
 		return
@@ -868,7 +874,7 @@ func poison_tick_damage(target: Node) -> float:
 ## Poisons an enemy: one fixed tick of `hit_damage` x the rarity scale of `tier` (-1 = the equipped weapon's rarity) every
 ## poison_tick_interval seconds until it dies. Hitting an already poisoned enemy changes nothing (no stacking, no timer reset).
 func poison_target(target: Node, hit_damage: float, tier: int = -1) -> void:
-	if target == null or not is_instance_valid(target) or not target.has_method("take_hit"):
+	if target == null or not is_instance_valid(target) or not target.has_method("take_hit") or is_neutral(target):
 		return
 	if target.get("alive") == false:
 		return

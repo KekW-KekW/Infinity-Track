@@ -107,6 +107,26 @@ enum Intro { NONE, STAND, LOOK, NOD, DRAW, DONE }
 @export var chain_reset_idle: float = 0.5
 @export_range(0.0, 1.0, 0.05) var clip_end_in_recovery: float = 0.35
 
+@export_group("Room: No Elements")
+## True = no element affects him: no 1.5x triangle, no Chill / Freeze / Shatter, no Poison (Elements.is_neutral).
+@export var element_neutral: bool = true
+
+@export_group("Fight: Self-Destruct (second half)")
+@export var self_destruct_enabled: bool = true
+## Starts below this share of his max HP.
+@export_range(0.05, 1.0, 0.05) var self_destruct_hp_fraction: float = 0.5
+## Seconds from the first warning to the blast.
+@export_range(1.0, 8.0, 0.1) var self_destruct_windup: float = 3.0
+## HP the blast takes from the player anywhere on the map (a roll's i-frames at the moment of the blast still dodge it).
+@export var self_destruct_damage: float = 50.0
+## Minimum seconds between blasts (the first one comes self_destruct_first_delay after crossing the threshold).
+@export var self_destruct_interval: float = 14.0
+@export var self_destruct_first_delay: float = 1.5
+@export var self_destruct_light_energy: float = 9.0
+
+signal self_destruct_started(windup: float)
+signal self_destruct_fired
+
 var hp: float = 40.0
 var alive: bool = true
 var state: int = St.SIT
@@ -140,6 +160,9 @@ var _shot: Dictionary = {}
 
 var _t: float = 0.0
 var _busy_until: float = 0.0
+var _sd_t: float = -1.0 # >= 0 while he is charging the self-destruct
+var _sd_next: float = -1.0
+var _sd_ring: MeshInstance3D
 var _atk: Dictionary = {}
 var _chain_i: int = 0
 var _chain_end: float = -10.0
@@ -731,7 +754,9 @@ func _physics_process(delta: float) -> void:
 		_move(Vector3.ZERO, delta)
 		_loop("idle")
 		return
-	if _rolling:
+	if _sd_t >= 0.0:
+		_step_self_destruct(delta)
+	elif _rolling:
 		_step_roll(delta)
 	elif not _atk.is_empty():
 		_step_attack(delta)
@@ -739,12 +764,82 @@ func _physics_process(delta: float) -> void:
 		_step_pending_shots()
 		_move(Vector3.ZERO, delta)
 	else:
-		_think(delta)
+		if not _maybe_start_self_destruct():
+			_think(delta)
 	_keep_apart()
 	_fall(delta)
 	move_and_slide()
 
 const PlayerHealthRef := preload("res://scripts/player_health.gd")
+
+# ---------------------------------------------------------------- self-destruct (below self_destruct_hp_fraction)
+
+func _maybe_start_self_destruct() -> bool:
+	if not self_destruct_enabled or hp > max_hp * self_destruct_hp_fraction:
+		return false
+	if _sd_next < 0.0:
+		_sd_next = _t + self_destruct_first_delay
+	if _t < _sd_next:
+		return false
+	_sd_t = 0.0
+	velocity.x = 0.0
+	velocity.z = 0.0
+	_play(&"idle", 0.2)
+	self_destruct_started.emit(self_destruct_windup)
+	return true
+
+func _step_self_destruct(delta: float) -> void:
+	_sd_t += delta
+	_move(Vector3.ZERO, delta)
+	var to := _to_player()
+	if to.length_squared() > 0.01:
+		_face(to.normalized(), delta)
+	var k := clampf(_sd_t / maxf(self_destruct_windup, 0.1), 0.0, 1.0)
+	# He swells, glows and flickers faster and faster.
+	visual.scale = Vector3.ONE * (1.0 + 0.16 * k + 0.03 * sin(_sd_t * (10.0 + 30.0 * k)))
+	if _hit_light != null:
+		_hit_light.light_color = Color(1.0, 0.25 + 0.5 * k, 0.1)
+		_hit_light.light_energy = self_destruct_light_energy * k * (0.6 + 0.4 * absf(sin(_sd_t * (6.0 + 24.0 * k))))
+	if _sd_t >= self_destruct_windup:
+		_fire_self_destruct()
+
+func _fire_self_destruct() -> void:
+	_sd_t = -1.0
+	_sd_next = _t + self_destruct_interval
+	_busy_until = _t + 0.9
+	visual.scale = Vector3.ONE
+	if _hit_light != null:
+		_hit_light.light_color = Color(1.0, 0.7, 0.35)
+		_hit_light.light_energy = self_destruct_light_energy * 2.5
+		create_tween().tween_property(_hit_light, "light_energy", 0.0, 0.7)
+	_spawn_blast_ring()
+	self_destruct_fired.emit()
+	if player != null and is_instance_valid(player) and not PlayerHealthRef.is_dead:
+		hit_player.emit(self, self_destruct_damage / maxf(PlayerHealthRef.max_health, 1.0)) # anywhere on the map
+
+func _spawn_blast_ring() -> void:
+	if _sd_ring != null and is_instance_valid(_sd_ring):
+		_sd_ring.queue_free()
+	_sd_ring = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	_sd_ring.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = Color(1.0, 0.55, 0.2, 0.55)
+	_sd_ring.material_override = mat
+	_sd_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_sd_ring)
+	_sd_ring.position = Vector3(0.0, 1.0, 0.0)
+	var ring := _sd_ring
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3.ONE * 60.0, 0.7).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.7)
+	tw.chain().tween_callback(ring.queue_free)
 
 func _fall(delta: float) -> void:
 	if not is_on_floor():
@@ -1241,6 +1336,9 @@ func take_hit(damage: float) -> void:
 func _die() -> void:
 	alive = false
 	state = St.DEAD
+	_sd_t = -1.0
+	if visual != null:
+		visual.scale = Vector3.ONE
 	_atk = {}
 	_pending_shots.clear()
 	_rolling = false
