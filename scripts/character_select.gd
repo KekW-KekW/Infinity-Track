@@ -127,7 +127,7 @@ var _locked: bool = false
 ## Dec 24: lock picture on locked cards (drop the art at this path; a missing file shows no picture and does not crash).
 const LOCK_PICTURE_PATH := "res://assets/ui/class_lock.png"
 @export var lock_darken: float = 0.7              # modulate of the lock picture (1 = as drawn)
-@export var lock_picture_size: Vector2 = Vector2(64, 64) # fits inside the card
+@export var lock_picture_size: Vector2 = Vector2(110, 110) # fits inside the card
 @export var lock_fade_time: float = 0.2           # picture / unlock text cross-fade on hover
 @export var lock_text_font_size: int = 12
 var _key_material: ShaderMaterial
