@@ -127,9 +127,10 @@ var _locked: bool = false
 ## Dec 24: lock picture on locked cards (drop the art at this path; a missing file shows no picture and does not crash).
 const LOCK_PICTURE_PATH := "res://assets/ui/class_lock.png"
 @export var lock_darken: float = 0.7              # modulate of the lock picture (1 = as drawn)
-@export var lock_picture_size: Vector2 = Vector2(110, 110) # fits inside the card
+@export var lock_picture_size: Vector2 = Vector2(55, 55) # fits inside the card (Dec 24: halved)
 @export var lock_fade_time: float = 0.2           # picture / unlock text cross-fade on hover
-@export var lock_text_font_size: int = 12
+@export var lock_text_font_size: int = 12      # starting size, shrinks per card until the longest word fits
+@export var lock_text_min_font_size: int = 7
 var _key_material: ShaderMaterial
 
 var _profile_placeholder: Label
@@ -414,7 +415,7 @@ func _make_character_card(c: Dictionary) -> Button:
 		card.add_child(lock_pic)
 		var lock_lbl := Label.new()
 		lock_lbl.text = str(c.get("lock_reason", "LOCKED"))
-		lock_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lock_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD # whole words only, the font shrinks instead of splitting a word
 		lock_lbl.clip_text = true
 		lock_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 		lock_lbl.offset_left = card_frame_inset + 2
@@ -424,7 +425,17 @@ func _make_character_card(c: Dictionary) -> Button:
 		lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lock_lbl.add_theme_font_size_override("font_size", lock_text_font_size)
+		var lock_font_px := lock_text_font_size
+		var lock_font: Font = lock_lbl.get_theme_font("font")
+		var lock_room: float = _card_w - 2.0 * (card_frame_inset + 2) - 2.0
+		while lock_font_px > lock_text_min_font_size:
+			var widest := 0.0
+			for w in lock_lbl.text.split(" "):
+				widest = maxf(widest, lock_font.get_string_size(w, HORIZONTAL_ALIGNMENT_LEFT, -1, lock_font_px).x)
+			if widest <= lock_room:
+				break
+			lock_font_px -= 1
+		lock_lbl.add_theme_font_size_override("font_size", lock_font_px)
 		lock_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
 		lock_lbl.modulate.a = 0.0
 		card.add_child(lock_lbl)
