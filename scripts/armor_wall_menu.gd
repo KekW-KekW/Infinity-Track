@@ -226,18 +226,27 @@ func _show_set() -> void:
 		(t["name"] as Label).add_theme_color_override("font_color", col.lightened(0.35))
 		(t["stat"] as Label).text = "OVERSHIELD +%d" % int((it.get("stats", {}) as Dictionary).get("overshield", 0))
 
+## Free Shop cheat (cheats menu) makes both offers cost 0, like every other shop screen.
+func _set_price() -> int:
+	return 0 if CheatState.free_shop() else set_cost
+
+func _refill_price() -> int:
+	return 0 if CheatState.free_shop() else refill_cost
+
 func _needs_refill() -> bool:
 	return PlayerHealth.current_health() < PlayerHealth.max_health - 0.5 or not StimPacks.is_full()
 
 func _refresh() -> void:
 	_chips_label.text = "CREDITS  %d" % DataChips.balance
-	_set_btn.text = "BUY THE FULL SET  //  %d CREDITS" % set_cost if set_cost > 0 else "TAKE THE FULL SET  //  FREE"
-	_set_btn.add_theme_color_override("font_color", amber_color.lightened(0.3) if DataChips.balance >= set_cost else Color(1.0, 0.45, 0.4))
+	var set_price := _set_price()
+	var refill_price := _refill_price()
+	_set_btn.text = "BUY THE FULL SET  //  %d CREDITS" % set_price if set_price > 0 else "TAKE THE FULL SET  //  FREE"
+	_set_btn.add_theme_color_override("font_color", amber_color.lightened(0.3) if DataChips.balance >= set_price else Color(1.0, 0.45, 0.4))
 	_hp_label.text = "HP  %d / %d\nSTIMS  %d / %d" % [int(round(PlayerHealth.current_health())), int(round(PlayerHealth.max_health)), StimPacks.count(), StimPacks.stim_pack_max]
 	var need := _needs_refill()
 	_refill_btn.disabled = not need
-	_refill_btn.text = "ALREADY FULL" if not need else ("REFILL  //  %d CREDITS" % refill_cost if refill_cost > 0 else "REFILL  //  FREE")
-	_refill_btn.add_theme_color_override("font_color", Color(1.0, 0.62, 0.62) if DataChips.balance >= refill_cost else Color(1.0, 0.45, 0.4))
+	_refill_btn.text = "ALREADY FULL" if not need else ("REFILL  //  %d CREDITS" % refill_price if refill_price > 0 else "REFILL  //  FREE")
+	_refill_btn.add_theme_color_override("font_color", Color(1.0, 0.62, 0.62) if DataChips.balance >= refill_price else Color(1.0, 0.45, 0.4))
 
 func _say(text: String, ok: bool) -> void:
 	_msg_label.text = text
@@ -272,7 +281,8 @@ func _free_cells() -> int:
 func _buy_set() -> void:
 	if manager == null or PlayerHealth.is_dead:
 		return
-	if DataChips.balance < set_cost:
+	var set_price := _set_price()
+	if DataChips.balance < set_price:
 		_say("NOT ENOUGH CREDITS", false)
 		return
 	if _free_cells() < SLOTS.size():
@@ -296,7 +306,8 @@ func _buy_set() -> void:
 		piece["icon_path"] = str(icons.get(slot, ""))
 		ItemRarity.roll_item(piece, -1, tier) # every piece at the set's rarity
 		pieces.append(piece)
-	DataChips.spend(set_cost)
+	if set_price > 0:
+		DataChips.spend(set_price)
 	for piece in pieces:
 		manager.call("_add_to_inventory", piece)
 	_last_set = pieces
@@ -311,10 +322,12 @@ func _buy_set() -> void:
 func _buy_refill() -> void:
 	if PlayerHealth.is_dead or not _needs_refill():
 		return
-	if DataChips.balance < refill_cost:
+	var refill_price := _refill_price()
+	if DataChips.balance < refill_price:
 		_say("NOT ENOUGH CREDITS", false)
 		return
-	DataChips.spend(refill_cost)
+	if refill_price > 0:
+		DataChips.spend(refill_price)
 	PlayerHealth.heal(PlayerHealth.max_health)
 	if refill_overshield:
 		PlayerHealth.refill_overshield()
