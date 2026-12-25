@@ -429,7 +429,7 @@ func _make_character_card(c: Dictionary) -> Button:
 		lock_lbl.offset_left = card_frame_inset + 2
 		lock_lbl.offset_right = -(card_frame_inset + 2)
 		lock_lbl.offset_top = card_frame_inset
-		lock_lbl.offset_bottom = -(card_frame_inset + 24) # keeps the name strip clear
+		lock_lbl.offset_bottom = -card_frame_inset # name fades on hover, so the reason may use the whole card
 		lock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lock_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -449,17 +449,19 @@ func _make_character_card(c: Dictionary) -> Button:
 		card.add_child(lock_lbl)
 		card.move_child(name_lbl, card.get_child_count() - 1) # Dec 24: class name stays readable above the shade and the lock
 		var lock_tw: Array = [null]
-		card.mouse_entered.connect(_fade_lock.bind(lock_pic, lock_lbl, true, lock_tw))
-		card.mouse_exited.connect(_fade_lock.bind(lock_pic, lock_lbl, false, lock_tw))
+		card.mouse_entered.connect(_fade_lock.bind(lock_pic, lock_lbl, true, lock_tw, name_lbl))
+		card.mouse_exited.connect(_fade_lock.bind(lock_pic, lock_lbl, false, lock_tw, name_lbl))
 	_add_star_badge(card, cid, CharacterRoster.is_unlocked(c))
 	return card
 
-func _fade_lock(pic: Control, lbl: Control, hovered: bool, holder: Array) -> void:
+func _fade_lock(pic: Control, lbl: Control, hovered: bool, holder: Array, name_ctrl: Control = null) -> void:
 	if holder[0] != null and (holder[0] as Tween).is_valid():
 		(holder[0] as Tween).kill()
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(pic, "modulate:a", 0.0 if hovered else 1.0, lock_fade_time)
 	tw.tween_property(lbl, "modulate:a", 1.0 if hovered else 0.0, lock_fade_time)
+	if name_ctrl != null: # Dec 24: the class name fades with the lock, only the reason stays
+		tw.tween_property(name_ctrl, "modulate:a", 0.0 if hovered else 1.0, lock_fade_time)
 	holder[0] = tw
 
 ## Dec 22: top-right star + number = how many ascension stars this class has (hover for the highest rule it unlocked).
