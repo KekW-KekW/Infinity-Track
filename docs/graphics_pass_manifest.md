@@ -35,8 +35,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 
 - [ ] **shop_car_1** (pair 11) - Station Shop / General Store | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **armory_car_1** (pair 11) - Armory shop | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **magic_shop_car_1** (pair 12) - Magic Shop | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **ritual_car_1** (pair 12) - Ritual Room (Mystery) | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **magic_shop_car_1** (pair 12) - Magic Shop | [ ]N [x]P [x]F [ ]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X | skipped: N water W (no suitable surface); pass tier 2, Forward+ only for haze/SSAO/SSS
+- [x] **ritual_car_1** (pair 12) - Ritual Room (Mystery) | [ ]N [x]P [x]F [ ]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X | skipped: N water W (no suitable surface); pass tier 2, Forward+ only for haze/SSAO/SSS
 
 ## Boss cars
 
