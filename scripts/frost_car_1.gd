@@ -34,6 +34,7 @@ const ItemRarity := preload("res://scripts/item_rarity.gd")
 const ItemPickup := preload("res://scripts/item_pickup.gd")
 const FrozenLook := preload("res://scripts/frozen_look.gd")
 const FrostCinematics := preload("res://scripts/frost_car_cinematics.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const DAGGER_ICON := "res://assets/items/rime_dagger.png"
 
@@ -264,6 +265,25 @@ const FINALE_VARS: PackedStringArray = ["finale_enabled", "finale_hp_fraction", 
 @export var frost_patch_lifetime: float = 10.0
 @export_range(1, 20) var frost_patch_max: int = 6
 @export_range(0.1, 1.0, 0.05) var frost_patch_slow_multiplier: float = 0.6
+@export_group("Graphics Pass")
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export var enemy_pbr_enabled: bool = true
+@export var enemy_rim_strength: float = 0.4
+@export var enemy_sss_strength: float = 0.3
+@export var enemy_emissive_scale: float = 1.2
+@export var enemy_particle_amount: float = 0.4
+@export var volumetric_fog_scale: float = 1.0
+@export var god_ray_strength: float = 0.6
+@export var color_grade_strength: float = 0.7
+@export var ambient_particle_amount: float = 1.0
+@export var particle_quality: int = 2
+@export var foliage_density: float = 1.0
+@export var emissive_fake_light_strength: float = 0.5
+@export var bloom_cap_on_telegraphs: float = 0.4
+@export var gp_volumetric_fog_density: float = 0.012
+@export var gp_ice_scatter_count: int = 220
 @export_group("Flow")
 @export var hub_scene_path: String = "res://scenes/hub.tscn"
 ## Car entered from the unlocked EXIT (RunManager overrides this). Empty returns to the hub station.
@@ -327,6 +347,7 @@ func _ready() -> void:
 	_spawn_boss()
 	_spawn_guard()
 	_setup_cinematics()
+	_graphics_pass()
 	_set_prompt("LEFT CLICK TO SLASH // " + CheatState.display_name("THE LORD OF SNOW") + " SLEEPS")
 	entry_flash.color = Color(0.02, 0.05, 0.08, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.8)
@@ -1128,3 +1149,69 @@ func _spawn_slash_arc(dir_sign: float) -> void:
 	var tw := create_tween()
 	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("progress", v), 0.0, 1.0, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN) # keeps pace with the blade
 	tw.tween_callback(pivot.queue_free)
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or room == null:
+		return
+	var we := room.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if we == null:
+		for n in room.find_children("*", "WorldEnvironment", false, false):
+			we = n as WorldEnvironment
+			break
+	var env: Environment = we.environment if we != null else null
+	var moon := room.get_node_or_null("Moon") as DirectionalLight3D
+	if env != null:
+		if SDKForward() and gp_volumetric_fog_density > 0.0:
+			env.volumetric_fog_enabled = true
+			env.volumetric_fog_density = gp_volumetric_fog_density
+			env.volumetric_fog_albedo = Color(0.7, 0.84, 1.0)
+			env.volumetric_fog_anisotropy = 0.55
+			env.volumetric_fog_length = 40.0
+			if moon != null:
+				moon.light_volumetric_fog_energy = 1.0
+		# Cold teal frost grade: cyan shadows, pale highlights; bloom capped so the magenta / cyan cues stay crisp.
+		GKit.apply_world(self, c, env, moon, {"brightness": 1.03, "contrast": 1.06, "saturation": 1.05,
+			"shadow": Color(0.86, 0.98, 1.1), "high": Color(1.0, 1.02, 1.05), "god_ray": 1.6, "glow_cap": 6.0})
+		env.fog_density = minf(env.fog_density, 0.011)
+	GKit.cap_shadowed_lights(c, room)
+	# Frost motes drifting in the hall; thin so the boss and every attack cue stay readable.
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPFrostMotes", "amount": 140, "extents": Vector3(9, 3.5, 10), "lifetime": 8.0,
+			"color": Color(0.8, 0.93, 1.0, 0.35), "size": 0.035, "velocity": Vector3(0.0, -0.05, 0.0), "range": 40.0})
+	# Hall glows that actually light the floor and ice: rune circle, throne, gate.
+	var rc: Vector2 = room.get("rune_center")
+	GKit.fake_glow(room, c, Vector3(rc.x, 0.5, rc.y), Color(0.3, 0.9, 1.0), 0.6, 6.0, 0.25)
+	GKit.fake_glow(room, c, (room.get("throne_xf") as Transform3D) * Vector3(0.0, 2.4, 1.0), Color(1.0, 0.35, 0.9), 0.5, 6.0, 0.2)
+	# Ice crystal scatter on the decorative floor (clear of the rune circle, the dais, the pillars and the exit).
+	var mesh := FrozenLook.crystals(0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.7, 0.92, 1.0)
+	mat.roughness = 0.12
+	mat.emission_enabled = true
+	mat.emission = Color(0.2, 0.7, 1.0)
+	mat.emission_energy_multiplier = 0.5
+	var obs := _obstacles()
+	var keep_clear := func(p: Vector3) -> bool:
+		if p.z < EXIT_Z + 2.0 or absf(p.x) > CORRIDOR_HALF_WIDTH - 0.5:
+			return false
+		if Vector2(p.x, p.z).distance_to(rc) < float(room.get("rune_radius")) + 1.0:
+			return false
+		for o in obs:
+			if Vector2(p.x, p.z).distance_to(o[0]) < float(o[1]) + 1.2:
+				return false
+		return absf(p.x) > 5.0 or p.z > 6.0
+	GKit.scatter(room, c, mesh, mat, Rect2(-CORRIDOR_HALF_WIDTH + 0.5, EXIT_Z + 2.0, CORRIDOR_HALF_WIDTH * 2.0 - 1.0, Z_MAX - EXIT_Z - 3.0),
+		gp_ice_scatter_count, 4242, 6.0, 12.0, Vector2(0.08, 0.22), keep_clear, false, 0.12)
+	# Enemies: frozen flesh / armor look with a cyan rim.
+	var rim := Color(0.45, 0.9, 1.0)
+	for m in minions:
+		if is_instance_valid(m):
+			GKit.apply_enemy_look(m, c, "enemy_flesh", rim, {"kind": "steam", "color": Color(0.8, 0.95, 1.0)})
+	if boss != null:
+		GKit.apply_enemy_look(boss, c, "enemy_armor", rim, {"kind": "steam", "color": Color(0.8, 0.95, 1.0)})
+
+func SDKForward() -> bool:
+	return RenderingServer.get_current_rendering_method() == "forward_plus"

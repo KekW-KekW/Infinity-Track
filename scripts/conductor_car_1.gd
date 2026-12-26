@@ -30,6 +30,7 @@ const Shed := preload("res://scripts/conductor_shed.gd")
 const Kit := preload("res://scripts/conductor_kit.gd")
 const Mats := preload("res://scripts/conductor_materials.gd")
 const Cinematics := preload("res://scripts/conductor_cinematics.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 ## "Cindermaw // Engine 13" exports pushed into conductor_boss.gd by name.
 const CINDERMAW_MOVESET_VARS := ["show_attack_destination_indicators", "auto_bind_best_available_animations", "cindermaw_tracking_turn_rate", "track_lock_lead", "cindermaw_enrage_speed_multiplier", "enrage_followup_chance", "rail_charge_align_speed", "claw_stagger_knockback", "leg_shot_cycle_duration", "leg_shot_launch_ratio", "leg_stun_duration_ratio", "leg_projectile_speed", "leg_projectile_range", "leg_projectile_hit_radius", "leg_shot_damage"]
@@ -272,6 +273,25 @@ const AMBER := Color(2.4, 1.1, 0.25)
 @export_range(0.0, 0.5, 0.01) var slash_pitch_variation: float = 0.12
 @export var blade_anim_speed: float = 1.0
 @export var blade_anim_names: PackedStringArray = PackedStringArray(["sword_regular_a", "sword_regular_b"])
+@export_group("Graphics Pass")
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export var enemy_pbr_enabled: bool = true
+@export var enemy_rim_strength: float = 0.4
+@export var enemy_sss_strength: float = 0.2
+@export var enemy_emissive_scale: float = 1.15
+@export var enemy_particle_amount: float = 0.4
+@export var volumetric_fog_scale: float = 1.0
+@export var god_ray_strength: float = 0.6
+@export var color_grade_strength: float = 0.7
+@export var ambient_particle_amount: float = 1.0
+@export var particle_quality: int = 2
+@export var foliage_density: float = 1.0
+@export var emissive_fake_light_strength: float = 0.5
+@export var bloom_cap_on_telegraphs: float = 0.4
+@export var gp_rubble_count: int = 260
+@export var gp_pbr_materials: int = 60
 @export_group("Flow")
 @export var hub_scene_path: String = "res://scenes/hub.tscn"
 ## Car entered from the unlocked EXIT (RunManager overrides this). Empty returns to the hub station.
@@ -361,6 +381,7 @@ func _ready() -> void:
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
 	_spawn_boss()
 	_setup_cinematics()
+	_graphics_pass()
 	create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8).set_delay(0.6)
 	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE CONDUCTOR"))
 	entry_flash.color = Color(0.06, 0.02, 0.01, 1.0)
@@ -1097,3 +1118,45 @@ func _spawn_slash_arc(dir_sign: float) -> void:
 	var tw := create_tween()
 	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("progress", v), 0.0, 1.0, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN) # keeps pace with the blade
 	tw.tween_callback(pivot.queue_free)
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	var env: Environment = null
+	for n in find_children("*", "WorldEnvironment", false, false):
+		env = (n as WorldEnvironment).environment
+	var key := get_node_or_null("Skylight") as DirectionalLight3D
+	var root := get_node_or_null("ConductorCarWorld") as Node3D
+	if env != null:
+		# Warm amber hangar grade: ember shadows, pale smoky highlights; bloom capped so telegraph cues stay crisp.
+		GKit.apply_world(self, c, env, key, {"brightness": 1.02, "contrast": 1.07, "saturation": 1.06,
+			"shadow": Color(1.08, 0.96, 0.86), "high": Color(1.02, 1.0, 0.97), "god_ray": 1.4, "glow_cap": 6.0})
+	if root != null:
+		GKit.dress_meshes(self, c, root, PackedStringArray(["Boss", "Cinematics"]), gp_pbr_materials)
+		GKit.cap_shadowed_lights(c, root)
+		# Rust-coloured rubble and slag lumps on the decorative floor, kept clear of the rails, the boss lanes and the exit.
+		var mesh := GKit.blob_mesh(77, 0.5, 0.45, 0.55)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.2, 0.17, 0.15)
+		mat.roughness = 0.92
+		mat.metallic = 0.2
+		var lanes: Array = Shed.TRACK_X
+		var keep := func(p: Vector3) -> bool:
+			if p.z < Z_MIN + 3.5 or p.z > Z_MAX - 2.0:
+				return false
+			for lx in lanes:
+				if absf(p.x - float(lx)) < 1.5:
+					return false
+			return true
+		GKit.scatter(root, c, mesh, mat, Rect2(-SHED_HALF_WIDTH + 1.0, Z_MIN + 3.0, SHED_HALF_WIDTH * 2.0 - 2.0, Z_MAX - Z_MIN - 5.0),
+			gp_rubble_count, 1313, 4.0, 10.0, Vector2(0.07, 0.2), keep, false, 0.3)
+	# Ash flakes and heat shimmer motes drifting through the shed; low contrast so the boss and its cues read clearly.
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPAshFlakes", "amount": 130, "extents": Vector3(10, 4.5, 11), "lifetime": 9.0,
+			"color": Color(0.85, 0.7, 0.55, 0.28), "size": 0.04, "velocity": Vector3(0.1, 0.12, 0.0), "turbulence": 0.4, "range": 40.0})
+	# Enemy: weathered iron locomotive with an ember rim and a sparse ember accent.
+	if boss != null:
+		GKit.apply_enemy_look(boss, c, "enemy_armor", Color(1.0, 0.55, 0.2), {"kind": "embers", "color": Color(1.0, 0.5, 0.15)})
