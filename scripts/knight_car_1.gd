@@ -28,6 +28,7 @@ const HealthHUDScript := preload("res://scripts/health_hud.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
 const BossScript := preload("res://scripts/knight_boss.gd")
 const HiddenChest := preload("res://scripts/hidden_chest.gd")
+const GPKnight := preload("res://scripts/graphics_kit/gp_knight.gd")
 const Cathedral := preload("res://scripts/knight_cathedral.gd")
 const Peasant := preload("res://scripts/praying_peasant_npc.gd")
 const Cinematics := preload("res://scripts/knight_car_cinematics.gd")
@@ -217,6 +218,29 @@ var boss_bar_box: Control
 var letterbox_top: ColorRect
 var letterbox_bottom: ColorRect
 var cutscene_cam: Camera3D
+@export_group("Graphics Pass")
+## Master switch for the Graphics Pass look (grade, light shafts, puddles, scatter, enemy materials). Visual only.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3, 1) var graphics_quality_tier: int = 2
+## Height of the decorative noise-displaced heaps (scales their few-cm height).
+@export var displace_strength: float = 0.35
+@export_range(1, 6, 1) var displace_octaves: int = 4
+@export var procedural_seed: int = 1337
+@export var procedural_detail_density: float = 1.0
+@export var foliage_density: float = 1.0
+@export var foliage_wind_strength: float = 0.4
+@export var god_ray_strength: float = 0.6
+@export var color_grade_strength: float = 0.7
+@export var emissive_fake_light_strength: float = 0.5
+@export_range(0, 2, 1) var particle_quality: int = 2
+@export var ambient_particle_amount: float = 1.0
+@export var enemy_pbr_enabled: bool = true
+@export var enemy_rim_strength: float = 0.5
+@export var enemy_sss_strength: float = 0.3
+@export var enemy_emissive_scale: float = 1.3
+@export var enemy_particle_amount: float = 0.5
+
 var complete_label: Label
 var hit_tween: Tween
 var banner_tween: Tween
@@ -245,6 +269,7 @@ func _ready() -> void:
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
 	_spawn_boss()
 	_spawn_peasants()
+	GPKnight.apply(self) # Graphics Pass (visual only)
 	_spawn_cinematics()
 	var chest_at := hall.hidden_chest_area.get_center()
 	HiddenChest.spawn(self, Vector3(chest_at.x, 0.0, chest_at.y), 0.6, hall.hidden_chest_area) # one hidden chest, random spot
