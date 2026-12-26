@@ -107,6 +107,9 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 @export_group("Station Dressing")
 ## false = the hub station exactly as the hub scene builds it (its own shelter, bench, terminal). true = my redesigned dressing.
 @export var dressing_enabled: bool = false
+## The starting hub's "CAR 999 - BOARDING" sign and its vending machine, kept so this station matches the hub.
+@export var keep_hub_boarding_sign: bool = true
+@export var keep_hub_vending_machine: bool = true
 @export var station_name_text: String = "INFINITY TRACK"
 @export var station_sub_text: String = "PLATFORM 9  //  LAST DEPARTURE"
 @export var canopy_height: float = 3.95
@@ -192,7 +195,7 @@ func _ready() -> void:
 	boarding_car.get_parent().remove_child(boarding_car)
 	boarding_car.free()
 	var sign_node := get_node_or_null("BoardingSign3D")
-	if sign_node != null: # the "CAR 999 - BOARDING" sign (and its hangers) is not part of this station
+	if sign_node != null and not keep_hub_boarding_sign:
 		remove_child(sign_node)
 		sign_node.free()
 	_compute_station_extents()
@@ -213,7 +216,7 @@ func _ready() -> void:
 	_apply_station_look()
 	_build_station_shelter()
 	var vend_col := get_node_or_null("Platform/VendingPillarCol") as CollisionShape3D
-	if vend_col != null:
+	if vend_col != null and not keep_hub_vending_machine:
 		vend_col.disabled = true
 	hint_label.visible = false
 	status_label.visible = false
@@ -234,9 +237,10 @@ func _ready() -> void:
 	entry_flash.color = Color(0.02, 0.04, 0.08, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.8)
 
-## No vending machine in this station (the hub's own builder is skipped).
+## The hub's own vending machine, unless keep_hub_vending_machine is turned off.
 func _build_station_vending_machine() -> void:
-	pass
+	if keep_hub_vending_machine:
+		super._build_station_vending_machine()
 
 ## The hub's end-of-platform lamp posts, repeated down the long platform so the walk to the bench is lit.
 func _build_long_platform_lamps() -> void:
