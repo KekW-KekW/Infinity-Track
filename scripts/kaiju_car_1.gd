@@ -11,6 +11,7 @@ extends "res://scripts/car_base.gd"
 const City := preload("res://scripts/kaiju_city.gd")
 const Fx := preload("res://scripts/kaiju_fx.gd")
 const BossScript := preload("res://scripts/kaiju_boss.gd")
+const GraphicsPass := preload("res://scripts/kaiju_graphics.gd")
 
 enum Phase { ARRIVE, APPROACH, CUTSCENE, FIGHT, WON }
 
@@ -162,6 +163,17 @@ var _cut_from := Vector3.ZERO
 var _bars: Array[ColorRect] = []
 var _name_card: Control
 var _boss_fill: ColorRect
+@export_group("Graphics Pass")
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export var volumetric_fog_density: float = 0.004
+@export var god_ray_strength: float = 0.6
+@export var color_grade_strength: float = 0.7
+@export var foliage_density: float = 1.0
+@export var ambient_particle_amount: float = 1.0
+@export var enemy_rim_strength: float = 0.5
+
 var _boss_trail: ColorRect
 var _boss_flash: ColorRect
 var _boss_hp_f: float = 1.0
@@ -237,6 +249,7 @@ func _post_build() -> void:
 	_build_boss_bar()
 	_build_cutscene_ui()
 	_spawn_boss()
+	GraphicsPass.apply(self, city, boss)
 
 func _hidden_chest_pos() -> Vector3:
 	return Vector3(49.0, 0.05, 12.0)

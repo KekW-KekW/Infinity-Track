@@ -11,6 +11,7 @@ extends "res://scripts/car_base.gd"
 const Hangar := preload("res://scripts/fishing_hangar_builder.gd")
 const DockMood := preload("res://scripts/flooded_hangar_dock_mood.gd")
 const WaterFx := preload("res://scripts/fishing_water_fx.gd")
+const GraphicsPass := preload("res://scripts/fishing_graphics.gd")
 const BossScript := preload("res://scripts/techno_angler_boss.gd")
 const MeshKit := preload("res://scripts/biodome_mesh.gd")
 const CYAN := Color(0.3, 0.95, 1.0)
@@ -95,6 +96,17 @@ const BOSS_VARS: PackedStringArray = ["boss_scale", "track_lock_lead", "enrage_h
 	"lure_snag_damage", "breach_wake_speed", "breach_damage", "breach_foam_wall_radius", "jaw_snap_damage", "jaw_drag_impulse",
 	"vent_pulse_ring_count", "vent_pulse_ring_speed", "vent_pulse_damage", "rod_reel_hp_threshold", "rod_reel_pull_speed",
 	"tail_whip_damage", "tail_whip_knockback", "lure_weak_point_damage_multiplier", "lure_stagger_seconds"]
+
+@export_group("Graphics Pass")
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export var volumetric_fog_density: float = 0.012
+@export var god_ray_strength: float = 0.6
+@export var color_grade_strength: float = 0.7
+@export var foliage_density: float = 1.0
+@export var ambient_particle_amount: float = 1.0
+@export var enemy_rim_strength: float = 0.5
 
 var hangar: RefCounted
 var dock: Node3D
@@ -190,6 +202,7 @@ func _post_build() -> void:
 	_build_boss_bar()
 	_build_cutscene_ui()
 	_spawn_boss()
+	GraphicsPass.apply(self, hangar, boss)
 	_step_from = player.global_position if player != null else Vector3.ZERO
 	if ResourceLoader.exists(OCEAN_SOUND):
 		_ambience = AudioStreamPlayer.new()
