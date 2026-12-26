@@ -16,7 +16,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 - [x] **ikea_car_1** (pair 3) - IKEA store | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [ ]E [x]A [x]G [x]X  (tier 2; N skipped: polished concrete floor must match collision; W skipped: no water, slush decals only; E skipped: lamps/signs already emissive; F = slush + cardboard scrap scatter; bump kept gentle via normal_bump_strength 0.3; mannequins get enemy_cloth look)
 - [x] **asylum_car_1** (pair 4) - Undead Asylum arena (first visit) | [x]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X
   - tier 2; ash drifts (noise displaced), weeds/moss/rock MultiMesh, volumetric haze + god rays, ACES grade, dust+ember motes, torch embers, enemy PBR/rim; first-visit arena only, return-visit boss car not touched; water skipped (dry)
-- [ ] **mario_car_1** (pair 4) - Warp Pipe side-scroller | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **mario_car_1** (pair 4) - Warp Pipe side-scroller | [ ]N [ ]P [ ]F [x]M [ ]S [ ]W [x]V [x]E [x]A [x]G [x]X
+  - tier 2; flat unshaded pixel art kept (linear tonemap, no ACES/SSAO/PBR/displacement on tiles by design); bloom on over-bright neon + gate fields, synthwave LUT grade, coloured fake lights on 3D models, additive lamp halos + shaft cards, data motes/sparks, flytrap PBR/rim; Rail Crawlers are pixel sprites, unchanged; noise/procedural/foliage/water skipped (flat pixel art)
 - [ ] **hivemind_car_1** (pair 5) - Hivemind | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **cat_car_1** (pair 5) - Cat car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **blocky_car_1** (pair 6) - Blocky / voxel car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X

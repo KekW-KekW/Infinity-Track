@@ -19,6 +19,7 @@ const Art := preload("res://scripts/warp_pipe_art.gd")
 const MysteryBoxScript := preload("res://scripts/mystery_box.gd")
 const WalkerScript := preload("res://scripts/shroom_enemy.gd")
 const PlantScript := preload("res://scripts/jungle_enemy.gd")
+const MarioGfx := preload("res://scripts/graphics_kit/mario_gfx.gd")
 
 @export_group("Side View")
 ## Height of the view in metres (11.25 m = 180 art pixels, so 720p / 1080p / 1440p scale the art by whole numbers).
@@ -88,6 +89,30 @@ const PlantScript := preload("res://scripts/jungle_enemy.gd")
 @export var speed_boost_multiplier: float = 2.0
 @export var speed_boost_seconds: float = 10.0
 @export var warp_cooldown: float = 0.8
+
+@export_group("Graphics Pass")
+## Graphics Pass (scripts/graphics_kit/mario_gfx.gd): visual-only extras. Off = the car looks exactly as before.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0, 2) var particle_quality: int = 2
+@export_range(0.0, 3.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 3.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var foliage_wind_strength: float = 0.4
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+@export_range(0.0, 2.0, 0.05) var glow_intensity: float = 0.8
+@export_range(0.0, 4.0, 0.05) var glow_hdr_threshold: float = 1.0
+@export_range(0.0, 1.0, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+@export var enemy_pbr_enabled: bool = true
+@export_range(0.0, 1.0, 0.05) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.05) var enemy_sss_strength: float = 0.3
+@export_range(0.0, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 2.0, 0.05) var enemy_particle_amount: float = 0.5
+## Height scale of the decorative noise-displaced layers (ash drifts); the physics floor stays flat.
+@export_range(0.0, 1.0, 0.05) var displace_strength: float = 0.35
+@export var procedural_seed: int = 1337
 
 var _cam: Camera3D
 var _listener: AudioListener3D
@@ -280,6 +305,7 @@ func _post_build() -> void:
 		chip.set("is_magenta", int(float(c[0]) * 2.0) % 2 == 1)
 		chip.position = Level.pos(float(c[0]), float(c[1]))
 		add_child(chip)
+	MarioGfx.apply(self) # Graphics Pass (visual only)
 
 func _setup_player() -> void:
 	if player == null:
