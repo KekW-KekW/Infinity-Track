@@ -17,6 +17,7 @@ const Mob := preload("res://scripts/blocky_mob.gd")
 const Portal := preload("res://scripts/blocky_portal.gd")
 const Critter := preload("res://scripts/blocky_critter.gd")
 const DroneScript := preload("res://scripts/cube_drone_enemy.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const SIGN_FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf"
 
 ## Spots in hall metres. Farmhands (x, z) on the village floor (y 0).
@@ -83,6 +84,19 @@ const DRONE_SPOTS := [Vector2(1.5, 3.5), Vector2(-2.0, -9.0), Vector2(2.0, 8.5),
 @export var drone_bonus_chips: int = 0
 ## Data Chips resting on the terrace tops and the watchtower.
 @export var hill_chips: int = 1
+
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the Graphics Pass on this car (graphics_kit.gd). Visual only.
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 1.0, 0.01) var foliage_wind_strength: float = 0.4
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+## Strength of the lantern light shafts (volumetric fog density multiplier, Forward+ only).
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
 
 var layout: Layout
 var hall: Node3D
@@ -462,6 +476,7 @@ func _post_build() -> void:
 				chip.set("is_magenta", j % 2 == 1)
 				chip.position = (tp + Vector3((j - (hill_chips - 1) * 0.5) * 0.5, 0.0, 0.0)) * s
 				add_child(chip)
+	_graphics_pass.call_deferred()
 	if mobs_total == 0:
 		_unlock_exit.call_deferred()
 
@@ -556,3 +571,64 @@ func _process_car(delta: float) -> void:
 	if _counter_check <= 0.0:
 		_counter_check = 0.5
 		_update_counter()
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+## Warm lamplit Hamlet / cold Underkeep look: amber-teal grade, thin lantern light shafts, drifting dust, forge embers, blocky
+## grass patches on the earth banks, and PBR + rim + accents on every mob. The pixel textures of the blocks are left untouched
+## on purpose (a normal map would blur the voxel look); depth comes from light, shadow, fog and particles.
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree() or hall == null:
+		return
+	var sun: DirectionalLight3D = null
+	for ch in get_children():
+		if ch is DirectionalLight3D:
+			sun = ch
+	if _env != null and GKit.SDK.forward_plus() and int(c["graphics_quality_tier"]) >= 2:
+		_env.volumetric_fog_enabled = true
+		_env.volumetric_fog_density = 0.012
+		_env.volumetric_fog_albedo = Color(0.85, 0.78, 0.66)
+		_env.volumetric_fog_length = 40.0
+		_env.volumetric_fog_anisotropy = 0.4
+	GKit.apply_world(self, c, _env, sun, {
+		"brightness": 1.03, "contrast": 1.07, "saturation": 1.1, "shadow": Color(0.9, 0.97, 1.04), "high": Color(1.07, 1.0, 0.88),
+		"glow_cap": 8.0, "fog_mul": 1.0, "god_ray": 1.4})
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPDust", "amount": 120, "extents": Vector3(9, 3.0, 9), "size": 0.06, "lifetime": 8.0,
+			"color": Color(1.0, 0.92, 0.72, 0.28), "velocity": Vector3(0.04, 0.02, 0.0), "turbulence": 0.4})
+	for l in layout.forge_lights:
+		if is_instance_valid(l):
+			var sp := GKit.ambient_particles(hall, c, {"name": "GPForgeSparks", "amount": 28, "extents": Vector3(0.5, 0.3, 0.5), "size": 0.05,
+				"lifetime": 2.6, "color": Color(1.0, 0.55, 0.15, 0.9), "velocity": Vector3(0.0, 0.5, 0.0), "turbulence": 0.6, "range": 25.0})
+			if sp != null:
+				sp.position = hall.to_local(l.global_position) + Vector3(0, 0.6, 0)
+	# mobs: materials are mutated in place by the kit (hit flashes keep working); shared enemy base scripts are untouched
+	for e in enemies:
+		if not is_instance_valid(e):
+			continue
+		var n := String(e.name)
+		if n.contains("golem"):
+			GKit.apply_enemy_look(e, c, "stone", Color(0.6, 1.0, 0.6), {"kind": "sparks", "color": Color(0.7, 0.9, 0.6, 0.5), "height": 1.2, "amount": 0.6})
+		elif n.contains("enderman"):
+			GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.75, 0.4, 1.0), {"kind": "spores", "color": Color(0.7, 0.35, 1.0, 0.7), "height": 1.2})
+		elif n.contains("mite"):
+			GKit.apply_enemy_look(e, c, "enemy_armor", Color(1.0, 0.6, 0.3), {"kind": "embers", "color": Color(1.0, 0.5, 0.2, 0.6), "height": 0.3, "amount": 0.5})
+		elif n.contains("drone"):
+			GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.5, 1.0, 0.8))
+		else:
+			GKit.apply_enemy_look(e, c, "enemy_cloth", Color(1.0, 0.85, 0.55))
+	# blocky grass tufts on the earth banks (real floor raycast, never on the road or the breach)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or hall == null:
+		return
+	var nz := FastNoiseLite.new()
+	nz.seed = int(c.get("procedural_seed", 1337))
+	nz.frequency = 0.12
+	var accept := func(lp: Vector3) -> bool:
+		return lp.y > -0.4 and absf(lp.x) > 5.2 and lp.z > -37.0 and nz.get_noise_2d(lp.x, lp.z) > -0.05
+	var seed_ := int(c["procedural_seed"])
+	GKit.scatter(hall, c, GKit.grass_mesh(seed_, 6, 0.38, 0.11), GKit.sway_material(c, Color(0.08, 0.26, 0.07), Color(0.4, 0.62, 0.2)),
+		Rect2(-14.0, -37.0, 28.0, 52.0), 700, seed_ + 1, 6.0, 12.0, Vector2(0.7, 1.3), accept)
