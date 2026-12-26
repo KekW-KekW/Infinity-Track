@@ -115,7 +115,8 @@ func _start_prompt() -> String:
 
 func _counter_text() -> String:
 	var lv := _mobs_by_level()
-	return "PORTAL SEALED // MOBS LEFT %d  (HAMLET %d · UNDERKEEP %d)" % [_mobs_left(), lv.x, lv.y]
+	# Starts with "EXIT" so car_base._exit_text_tick hides it and only flashes it when the player nears the locked portal.
+	return "EXIT LOCKED // PORTAL SEALED // MOBS LEFT %d  (HAMLET %d · UNDERKEEP %d)" % [_mobs_left(), lv.x, lv.y]
 
 ## In-world signs and the portal count use the plain sign font; the 2D banner and HUD keep the project font.
 func _add_label3d(parent: Node, text: String, pos: Vector3, col: Color, size: int, pixel: float) -> Label3D:
