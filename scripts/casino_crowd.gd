@@ -485,7 +485,7 @@ func _ambient_loop() -> void:
 
 # ================================================================ the collapse event
 
-## Every gambler (not the dealer or croupier) stands, says the line, then falls and fades out. Stylized: no weapon, no blood.
+## Every gambler (not the dealer or croupier) stands silently, then falls and fades out. Stylized: no weapon, no blood.
 func _collapse() -> void:
 	collapse_started = true
 	despair_started = true
@@ -518,19 +518,10 @@ func _collapse_one(n: NPC, delay: float) -> void:
 		var h0 := n.hip_start(&"defeated")
 		n.position += n.transform.basis * Vector3(he.x - h0.x, 0, he.z - h0.z)
 	n.play(&"defeated" if n.has(&"defeated") else &"idle", 0.2)
-	var lab := Label3D.new()
-	lab.text = "This can't be..."
-	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lab.font_size = 48
-	lab.pixel_size = 0.004
-	lab.outline_size = 14
-	lab.modulate = Color(1.0, 0.92, 0.85)
-	lab.position = Vector3(0, 1.45, 0)
-	n.add_child(lab)
+	# No text here: only the despair gambler (Joe) speaks, via _say_despair_line.
 	await _wait(2.4)
 	if not is_instance_valid(n):
 		return
-	lab.queue_free()
 	if n.has(&"die"):
 		n.play(&"die", 0.2)
 		await _wait(n.length(&"die"))

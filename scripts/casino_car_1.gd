@@ -41,8 +41,8 @@ extends "res://scripts/car_base.gd"
 @export_range(0, 12) var casino_npc_count: int = 8
 ## Seconds after entering the car before the despairing gambler's last bet (it waits while you have a table open).
 @export var despair_gambler_trigger_time: float = 120.0
-## Seconds after entering when every gambler stands, says "This can't be..." and collapses (replaces the despair scene; 0 = off, keeps the despair scene).
-@export var gambler_collapse_time: float = 60.0
+## Seconds after entering when every gambler stands silently and collapses (replaces the despair scene; 0 = off, keeps the despair scene).
+@export var gambler_collapse_time: float = 0.0
 
 const CheatState := preload("res://scripts/cheats.gd")
 const Parlor := preload("res://scripts/casino_parlor.gd")
