@@ -18,6 +18,8 @@ const TickScript := preload("res://scripts/cryo_tick.gd")
 const DroneScript := preload("res://scripts/cryo_drone.gd")
 const SpecimenScript := preload("res://scripts/cryo_specimen.gd")
 const INK_LAYER := 1 << 19
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
+const P7 := preload("res://scripts/graphics_kit/pair7_shapes.gd")
 ## Out-of-the-way spots for the hidden chest (x, z); pushed clear of tanks and props.
 const CHEST_SPOTS := [[-8.0, 14.6], [8.0, 14.6], [-8.2, -12.6], [8.2, -26.6], [-8.2, -42.6], [8.2, -56.8]]
 
@@ -73,6 +75,28 @@ const CHEST_SPOTS := [[-8.0, 14.6], [8.0, 14.6], [-8.2, -12.6], [8.2, -26.6], [-
 ## How fast the snow outside tears past the windows (m/s).
 @export_range(2.0, 40.0, 0.5) var blizzard_wind_speed: float = 18.0
 
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the whole Graphics Pass on this car (graphics_kit.gd).
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 2.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var procedural_detail_density: float = 1.0
+@export var procedural_seed: int = 1337
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0, 2) var particle_quality: int = 2
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.01) var enemy_sss_strength: float = 0.3
+@export_range(0.5, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 1.0, 0.01) var enemy_particle_amount: float = 0.5
+@export_range(0.0, 1.5, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+@export_range(1, 8) var max_shadowed_local_lights: int = 4
+## Height (m) of the decorative noise-displaced frost crust mounds on the deck (visual only, no collision).
+@export_range(0.0, 0.15, 0.005) var displace_strength: float = 0.06
+## Instances of ice-crystal clusters along the walls (0 = none).
+@export_range(0, 400) var ice_crystal_count: int = 90
+
 var door_l: MeshInstance3D
 var door_r: MeshInstance3D
 var exit_light: OmniLight3D
@@ -104,6 +128,7 @@ func _init_theme() -> void:
 func _ready() -> void:
 	super._ready()
 	_entry_banner()
+	_graphics_pass.call_deferred()
 
 ## The room-entry banner in one line. The Elements autoload shows its own two-line banner two frames after a car loads; this one takes
 ## its place right after that.
@@ -636,6 +661,7 @@ func _after_player_hit(_source: Node3D) -> void:
 
 func _process(delta: float) -> void:
 	_flicker()
+	_gp_update_shadows(delta)
 	super._process(delta)
 
 func _flicker() -> void:
@@ -718,3 +744,112 @@ func _spawn_hidden_chest() -> void:
 
 func _hidden_chest_material() -> Material:
 	return _mats.get("prop", null)
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+var _gp_cfg: Dictionary = {}
+var _gp_shadow_t: float = 0.0
+
+## Cold cryo-bay look: teal-steel grade with warm heater highlights, ACES + soft SSAO, diamond dust and frost glints around Space
+## Nomad, frost-crust mounds (noise displaced), ice-crystal clusters and frozen scrap on the real deck, and PBR / rim / steam accents
+## on every Cryo-Tick, Cryo-Drone and specimen. Only the four lamps nearest to the player keep their shadow maps.
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree():
+		return
+	_gp_cfg = c
+	var we: WorldEnvironment = null
+	for ch in get_children():
+		if ch is WorldEnvironment:
+			we = ch
+	GKit.apply_world(self, c, we.environment if we != null else null, null, {
+		"brightness": 1.02, "contrast": 1.06, "saturation": 0.97, "shadow": Color(0.82, 0.94, 1.1), "high": Color(1.05, 1.0, 0.93),
+		"glow_cap": 8.0, "fog_mul": 1.0})
+	GKit.dress_meshes(self, c, world_root, PackedStringArray(["Player"]))
+	_gp_update_shadows(10.0)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPDiamondDust", "amount": 170, "extents": Vector3(9, 3.0, 9), "size": 0.05, "lifetime": 9.0,
+			"color": Color(0.8, 0.95, 1.0, 0.5), "velocity": Vector3(0.02, -0.025, 0.03), "turbulence": 0.35, "range": 40.0})
+		GKit.ambient_particles(player, c, {"name": "GPFrostGlint", "amount": 30, "extents": Vector3(8, 2.5, 8), "size": 0.1, "lifetime": 3.5,
+			"color": Color(0.6, 1.0, 1.0, 0.9), "velocity": Vector3.ZERO, "turbulence": 0.1, "range": 30.0})
+	for e in enemies:
+		if not is_instance_valid(e):
+			continue
+		var sc: Script = e.get_script()
+		if sc == TickScript:
+			GKit.apply_enemy_look(e, c, "enemy_armor", Color(0.45, 0.95, 1.0), {"kind": "steam", "color": Color(0.8, 0.95, 1.0, 0.5), "height": 0.5})
+		elif sc == DroneScript:
+			GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.5, 0.95, 1.0), {"kind": "sparks", "color": Color(0.5, 0.95, 1.0, 0.8), "height": 0.3})
+		else:
+			GKit.apply_enemy_look(e, c, "enemy_flesh", Color(0.6, 0.9, 1.0), {"kind": "steam", "color": Color(0.85, 0.95, 1.0, 0.45), "height": 1.0})
+	# ground detail needs the deck collision to exist in the physics space
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or world_root == null:
+		return
+	_gp_scatter(c)
+
+func _gp_scatter(c: Dictionary) -> void:
+	var ze := Builder.z_exit()
+	var area := Rect2(-Builder.HW + 0.3, ze + 1.0, Builder.HW * 2.0 - 0.6, Builder.Z0 - ze - 2.0)
+	var seed_ := int(c["procedural_seed"])
+	var sdk := GKit.make_sdk(self, c)
+	var tank_xz: Array[Vector2] = []
+	for td: Dictionary in _tanks:
+		var tp := (td.node as Node3D).global_position
+		tank_xz.append(Vector2(tp.x, tp.z))
+	var near_wall := func(lp: Vector3) -> bool:
+		var gp := world_root.to_global(lp)
+		if absf(lp.x) < Builder.HW - 1.7 or lp.z > Builder.Z0 - 4.0 or lp.z < ze + 3.0 or is_on_ice(gp):
+			return false
+		for t: Vector2 in tank_xz:
+			if t.distance_to(Vector2(gp.x, gp.z)) < 1.9:
+				return false
+		return true
+	var crust_ok := func(lp: Vector3) -> bool:
+		var gp := world_root.to_global(lp)
+		return absf(lp.x) > Builder.HW - 2.4 and not is_on_ice(gp) and not _in_drift(gp) and lp.z < Builder.Z0 - 3.0
+	var chips_ok := func(lp: Vector3) -> bool:
+		return not is_on_ice(world_root.to_global(lp))
+	# translucent-looking ice: glossy, faintly emissive, rimmed
+	var ice := StandardMaterial3D.new()
+	ice.albedo_color = Color(0.66, 0.88, 1.0)
+	ice.roughness = 0.14
+	ice.emission_enabled = true
+	ice.emission = Color(0.25, 0.65, 0.95)
+	ice.emission_energy_multiplier = 0.5
+	ice.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sdk.apply_pbr_detail(ice, "grandstand_concrete", {"rough": 0.14, "rvar": 0.5, "bump": 1.0, "alb": 0.4, "rim": 1.0, "rim_tint": 0.5})
+	var crust := StandardMaterial3D.new()
+	crust.albedo_color = Color(0.86, 0.93, 1.0)
+	crust.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sdk.apply_pbr_detail(crust, "grass_infield", {"freq": 0.05, "type": "perlin", "rough": 0.8, "bump": 1.4, "sss": 0.8, "rim": 0.4, "alb": 0.25})
+	var shard := StandardMaterial3D.new()
+	shard.albedo_color = Color(0.78, 0.9, 1.0)
+	shard.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sdk.apply_pbr_detail(shard, "rail_painted_metal", {"rough": 0.4, "bump": 0.8, "chip": 0.3})
+	var strips: Array[Rect2] = [Rect2(-Builder.HW + 0.3, ze + 1.0, 1.8, Builder.Z0 - ze - 2.0), Rect2(Builder.HW - 2.1, ze + 1.0, 1.8, Builder.Z0 - ze - 2.0)]
+	var per := maxi(ice_crystal_count / 6, 1)
+	for v in 3:
+		var crystal := P7.crystal_cluster(seed_ + 21 + v, 5, 0.34 + 0.06 * v, 0.12)
+		var mound := P7.noise_mound(seed_ + 41 + v, Vector2(1.7, 1.0), displace_strength, 16, 4, 1.0)
+		for si in 2:
+			GKit.scatter(world_root, c, crystal, ice, strips[si], per, seed_ + 31 + v * 2 + si, 0.6, 1.2, Vector2(0.6, 1.3), near_wall, true, 0.05)
+			GKit.scatter(world_root, c, mound, crust, strips[si], 5, seed_ + 51 + v * 2 + si, 0.6, 1.2, Vector2(0.8, 1.6), crust_ok, false, 0.0)
+		GKit.scatter(world_root, c, P7.scrap_plate(seed_ + 61 + v, 0.14, 0.012, 6), shard, area, 150, seed_ + 71 + v, 0.6, 1.2,
+			Vector2(0.5, 1.4), chips_ok, false, 0.0)
+
+## Only the lamps nearest to the player keep their shadow maps (max_shadowed_local_lights).
+func _gp_update_shadows(delta: float) -> void:
+	if _gp_cfg.is_empty() or player == null:
+		return
+	_gp_shadow_t += delta
+	if _gp_shadow_t < 0.4:
+		return
+	_gp_shadow_t = 0.0
+	var pp := player.global_position
+	var order: Array = _lamps.duplicate()
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return (a.spot as Node3D).global_position.distance_squared_to(pp) < (b.spot as Node3D).global_position.distance_squared_to(pp))
+	for i in order.size():
+		(order[i].spot as SpotLight3D).shadow_enabled = i < int(_gp_cfg["max_shadowed_local_lights"])
