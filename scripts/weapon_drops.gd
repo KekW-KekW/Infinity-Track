@@ -13,7 +13,7 @@ static var _mgr: Node
 
 ## Dec 16 weapon overhaul rarity / element rules (shop_manager.gd roll_weapon_item and the GET ANYTHING cheat follow them).
 ## Lowest rarity a weapon can exist at (0 Common .. 4 Legendary). Weapons not listed: any rarity.
-static var min_rarity: Dictionary = {"kusarigama": 2, "grenade_launcher": 3, "six_shooter": 1,
+static var min_rarity: Dictionary = {"kusarigama": 2, "grenade_launcher": 3, "six_shooter": 2, "machine_gun": 2, "shotgun": 2, "sniper_rifle": 2,
 	"throwing_knife": 1, "dart": 1, "shuriken": 1, "kunai": 1, "tomahawk": 1, "chakram": 1, "pilum": 1, "javelin": 1}
 ## Highest rarity a weapon can exist at. Weapons not listed: Legendary. These throwables are Uncommon only.
 static var max_rarity: Dictionary = {"throwing_knife": 1, "dart": 1, "shuriken": 1, "kunai": 1, "tomahawk": 1, "chakram": 1, "pilum": 1, "javelin": 1}
