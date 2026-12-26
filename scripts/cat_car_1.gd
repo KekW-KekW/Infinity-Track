@@ -18,6 +18,7 @@ const Room := preload("res://scripts/cat_room_builder.gd")
 const TreeBuilder := preload("res://scripts/cat_tree_builder.gd")
 const Props := preload("res://scripts/cat_props_builder.gd")
 const CatNav := preload("res://scripts/ikea_nav.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const SIGN_FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf"
 
 ## Cat tree footprint centre (room metres, before cat_room_scale).
@@ -55,6 +56,24 @@ const PATROL_POINTS := [Vector3(6.5, 0.0, 10.0), Vector3(7.6, 0.0, -1.5), Vector
 @export var cat_pounce_cooldown: float = 1.6
 ## Element of this car and its cats (1.5x triangle: Fire beats Earth, Earth beats Water, Water beats Fire).
 @export_enum("None", "Fire", "Water", "Earth") var cat_car_element: String = "Earth"
+
+@export_group("Graphics Pass")
+## Master switch of the graphics pass (grade, light shafts, dust motes, floor debris, shadows budget, enemy accents). Visual only.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 3.0, 0.05) var ambient_particle_amount: float = 1.0
+## Density of the instanced floor debris (fur tufts and kibble crumbs).
+@export_range(0.0, 3.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var foliage_wind_strength: float = 0.5
+@export_range(0.0, 1.0, 0.05) var enemy_particle_amount: float = 0.5
+@export_range(0, 4) var max_shadowed_local_lights: int = 4
+@export_range(0.0, 1.0, 0.05) var emissive_fake_light_strength: float = 0.5
+
+## Thickness of the sunbeam haze (needs the Forward+ renderer; 0 = off).
+@export_range(0.0, 0.05, 0.001) var sunbeam_haze_density: float = 0.012
 
 var cats_provoked: bool = false
 var mats: Mats
@@ -226,6 +245,7 @@ func _room_world(p: Vector3) -> Vector3:
 	return p * cat_room_scale
 
 func _post_build() -> void:
+	_graphics_pass()
 	_open_exit()
 	var s := cat_room_scale
 	if player != null:
@@ -292,3 +312,53 @@ func _on_cat_provoked(_cat: Node3D) -> void:
 	_show_banner(_helper("YOU ANGERED THE CATS // RUN OR FIGHT", "YOU ANGERED THE CATS"))
 	_set_prompt("THE SWARM IS COMING // THE EXIT IS STILL OPEN")
 	_update_counter()
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	var env: Environment = null
+	for n in get_children():
+		if n is WorldEnvironment:
+			env = (n as WorldEnvironment).environment
+	if env != null and GKit.SDK.forward_plus() and sunbeam_haze_density > 0.0 and int(c["graphics_quality_tier"]) >= 2:
+		# thin warm haze so the sun shows as shafts through the window wall (kept low: cats stay readable)
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = sunbeam_haze_density
+		env.volumetric_fog_albedo = Color(1.0, 0.94, 0.84)
+		env.volumetric_fog_length = 48.0
+		env.volumetric_fog_anisotropy = 0.55
+		env.volumetric_fog_sky_affect = 0.0
+		env.volumetric_fog_ambient_inject = 0.1
+	# sunny-day grade: warm highlights, slightly cool shadows
+	GKit.apply_world(self, c, env, sun, {"brightness": 1.0, "contrast": 1.06, "saturation": 1.1, "shadow": Color(0.94, 0.96, 1.04),
+			"high": Color(1.07, 1.02, 0.94), "god_ray": 2.2, "glow_cap": 6.0})
+	GKit.cap_shadowed_lights(c, hall)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_instance_valid(player):
+		return
+	GKit.ambient_particles(player, c, {"name": "GPDust", "amount": 220, "extents": Vector3(6.0, 2.4, 8.0), "size": 0.035, "lifetime": 9.0,
+			"color": Color(1.0, 0.93, 0.78, 0.55), "velocity": Vector3(0.02, 0.015, 0.0), "turbulence": 0.2, "range": 45.0})
+	_gp_floor_debris(c)
+	for e in enemies:
+		if is_instance_valid(e):
+			GKit.apply_enemy_look(e, c, "enemy_cloth", Color(1.0, 0.9, 0.7), {"kind": "sparks", "color": Color(1.0, 0.92, 0.75, 0.35), "amount": 0.5, "height": 0.35})
+
+## Fur tufts and kibble crumbs on the plank floor (MultiMesh, no collision), clear of the doors.
+func _gp_floor_debris(c: Dictionary) -> void:
+	var area := Rect2(-Room.HW + 0.8, Room.Z_S + 1.0, (Room.HW - 0.8) * 2.0, Room.Z_N - Room.Z_S - 2.0)
+	var door := Vector3(Room.DOOR_X, 0.0, Room.Z_N)
+	var exit_p: Vector3 = room.exit_threshold()
+	var keep := func(lp: Vector3) -> bool:
+		return Vector2(lp.x - door.x, lp.z - door.z).length() > 3.0 and Vector2(lp.x - exit_p.x, lp.z - exit_p.z).length() > 3.0
+	var sdk := GKit.make_sdk(self, c)
+	var km := StandardMaterial3D.new()
+	km.albedo_color = Color(0.46, 0.27, 0.14)
+	km.roughness = 0.6
+	GKit._pbr_apply(sdk, km, "wood", {"bump": 0.8})
+	GKit.scatter(hall, c, GKit.blob_mesh(int(c["procedural_seed"]), 0.03, 0.3, 0.7, 6, 8), km, area, 140, int(c["procedural_seed"]), 3.0, 8.0, Vector2(0.7, 1.3), keep, false)
+	var fm := GKit.sway_material(c, Color(0.55, 0.45, 0.33), Color(0.9, 0.82, 0.68), 0.25, 0.0)
+	GKit.scatter(hall, c, GKit.grass_mesh(int(c["procedural_seed"]) + 5, 5, 0.1, 0.01), fm, area, 110, int(c["procedural_seed"]) + 9, 3.0, 8.0, Vector2(0.8, 1.5), keep)

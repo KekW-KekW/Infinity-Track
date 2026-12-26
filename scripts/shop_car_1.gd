@@ -7,6 +7,7 @@ extends Node3D
 ## a little black grenade vending machine (vending_machine_menu.gd, machine "grenade": 4 random throwables, ShopManager
 ## group "Grenade Vending Machine"). The EXIT portal at the far end is always open.
 
+const ShopGfx := preload("res://scripts/graphics_kit/shop_car_graphics.gd")
 const HealthHUDScript := preload("res://scripts/health_hud.gd")
 const ShopMenu := preload("res://scripts/shop_merchant_menu.gd") # the merchant tray (totems, 6 weapons, HP Vial)
 const VendingMenu := preload("res://scripts/vending_machine_menu.gd")
@@ -84,6 +85,23 @@ const EXIT_Z := -13.6
 ## How close (metres from the counter in front of the crate) Space Nomad must stand for its "PRESS E" prompt.
 @export var ammo_crate_interact_range: float = 1.4
 
+@export_group("Graphics Pass")
+## Master switch for the Graphics Pass (scripts/graphics_kit/shop_car_graphics.gd). Visual only.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low (materials + dust), 2 medium (adds SSAO, volumetric light shafts, decals, SSS), 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export var god_ray_strength: float = 0.6
+@export var volumetric_fog_scale: float = 1.0
+@export var emissive_fake_light_strength: float = 0.5
+@export var ambient_particle_amount: float = 1.0
+@export var foliage_density: float = 1.0
+@export var procedural_detail_density: float = 1.0
+@export var color_grade_strength: float = 0.7
+@export var enemy_rim_strength: float = 0.5
+@export var enemy_sss_strength: float = 0.3
+@export var enemy_emissive_scale: float = 1.3
+@export var enemy_particle_amount: float = 0.5
+
 var player: CharacterBody3D
 var _ammo_crate: Node3D
 var _grenade_machine: Node3D
@@ -127,6 +145,7 @@ func _ready() -> void:
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
 	entry_flash.color = Color(0.05, 0.03, 0.0, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.7)
+	ShopGfx.apply(self, "shop")
 
 # ---------------------------------------------------------------- textures (procedural, hand-painted feel)
 

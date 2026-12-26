@@ -148,12 +148,34 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 @export var blade_anim_speed: float = 1.0
 @export var blade_anim_names: PackedStringArray = PackedStringArray(["sword_regular_a", "sword_regular_b"])
 
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the Graphics Pass on this car (graphics_kit.gd). Visual only.
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.0, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+@export var procedural_detail_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export var particle_quality: int = 2
+@export_range(0.0, 1.5, 0.05) var enemy_rim_strength: float = 0.5
+## Base density of the station-fog layer (before the volumetric_fog_scale slider). Kept thin so the boss and his attacks stay readable.
+@export var gp_fog_density: float = 0.012
+## Exposure trim applied after the ACES switch so the snow and screens do not blow out.
+@export_range(0.4, 1.5, 0.01) var gp_exposure_trim: float = 0.62
+## Cool teal-blue night grade of the station (shadow tint / highlight tint of the colour grade).
+@export var gp_grade_shadow: Color = Color(0.88, 0.96, 1.08)
+@export var gp_grade_high: Color = Color(1.05, 1.0, 0.93)
+## Snow lumps scattered on the platform edges (MultiMesh, decorative, no collision).
+@export var gp_snow_lump_count: int = 520
 @export_group("Flow")
 @export var hub_scene_path: String = "res://scenes/hub.tscn"
 ## Set by RunManager: the next car. Empty = back to the station.
 @export var next_level_scene: String = ""
 @export var exit_transition_delay: float = 0.65
 
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 var project_font: Font
 var arc_shader: Shader
 var boss: CharacterBody3D
@@ -245,6 +267,7 @@ func _ready() -> void:
 	_set_prompt("LEFT CLICK TO SLASH // SOMEONE IS ON THE BENCH")
 	entry_flash.color = Color(0.02, 0.04, 0.08, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.8)
+	_apply_graphics_pass()
 
 func _restyle_boarding_sign() -> void:
 	var bs := get_node_or_null("BoardingSign3D")
@@ -1007,6 +1030,57 @@ func _build_station_shelter() -> void:
 		_build_clutter()
 	_build_snow_drifts()
 	_merge_shelter_meshes()
+
+# ---------------------------------------------------------------- Graphics Pass (visual only)
+
+func _apply_graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	# thin cold station fog + moon shafts, ACES / glow / SSAO / soft shadows, teal night grade
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var sun := get_node_or_null("MoonLight") as DirectionalLight3D
+	if we != null and we.environment != null:
+		var env := we.environment
+		if GKit.SDK.forward_plus() and not env.volumetric_fog_enabled:
+			env.volumetric_fog_enabled = true
+			env.volumetric_fog_density = gp_fog_density
+			env.volumetric_fog_albedo = Color(0.62, 0.74, 0.92)
+			env.volumetric_fog_length = 70.0
+			env.volumetric_fog_anisotropy = 0.35
+		GKit.apply_world(self, c, env, sun, {"brightness": 0.94, "contrast": 1.07, "saturation": 1.06,
+			"shadow": gp_grade_shadow, "high": gp_grade_high, "fog_mul": 1.0,
+			"fog_emission": Color(0.10, 0.20, 0.32), "fog_emission_energy": 0.25, "god_ray": 2.2, "glow_cap": 5.0})
+		env.tonemap_exposure *= gp_exposure_trim  # ACES lifts the snow and the kiosk screens; trim back to the original brightness
+	GKit.cap_shadowed_lights(c, self)
+	# PBR on the station's code-built dressing, platform and train stop (textured glb albedo is kept)
+	GKit.dress_meshes(self, c, self, PackedStringArray(["YouBoss", "Player", "WorldEnvironment", "OrangeMoon", "Ocean", "Snowy", "EndlessTrain"]), 60)
+	# cold dust glints drifting around the player
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPGlints", "amount": 140, "extents": Vector3(9, 2.5, 9), "size": 0.05, "lifetime": 8.0,
+			"color": Color(0.72, 0.88, 1.0, 0.32), "additive": true, "velocity": Vector3(0.12, -0.03, 0.04), "turbulence": 0.6, "range": 40.0})
+	# the boss: PBR + rim + shadows (his own class-gear materials are mutated in place, never swapped)
+	if boss != null:
+		GKit.apply_enemy_look(boss, c, "npc_skin", Color(0.45, 0.85, 1.0), {"kind": "sparks", "color": Color(0.5, 0.9, 1.0), "amount": 0.6, "height": 1.2})
+	# snow lumps on the platform edges (wait for the physics floor so they sit on it exactly)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree():
+		return
+	var lump := GKit.blob_mesh(1337 + decor_seed, 0.12, 0.45, 0.45, 6, 9)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.86, 0.91, 0.97)
+	mat.roughness = 0.9
+	mat.rim_enabled = true
+	mat.rim = 0.25
+	var half := PLATFORM_WIDTH * 0.5
+	var z0 := platform_north_z + 1.0
+	var z1 := platform_south_z - 1.0
+	var cx := PLATFORM_CENTER_X
+	var keep_clear := func(lp: Vector3) -> bool:
+		return absf(lp.z - BENCH_SEAT_POS.z) > 1.4 or absf(lp.x - cx) > 2.4
+	GKit.scatter(self, c, lump, mat, Rect2(cx - half + 0.05, z0, 0.7, z1 - z0), gp_snow_lump_count / 2, 4101, 3.0, 6.0, Vector2(0.6, 1.5), keep_clear)
+	GKit.scatter(self, c, lump, mat, Rect2(cx + half - 0.75, z0, 0.7, z1 - z0), gp_snow_lump_count / 2, 4102, 3.0, 6.0, Vector2(0.6, 1.5), keep_clear)
 
 # ---------------------------------------------------------------- helpers
 
