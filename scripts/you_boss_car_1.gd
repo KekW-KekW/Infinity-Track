@@ -93,6 +93,41 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 @export_range(0.5, 10.0, 0.1) var cutscene_failsafe_seconds: float = 3.0
 @export var cutscene_fov: float = 42.0
 
+@export_group("Bench Intro Dialogue")
+## Typewriter lines shown in the letterbox during the bench intro. Each entry: {"text": String, "start_time": seconds after
+## the cutscene starts, "duration": seconds the typewriter takes to type the line}. Replace / extend freely. The boss script's
+## intro lasts intro_stand_time + intro_look_time + intro_nod_time + intro_draw_time seconds: raise those if lines run longer.
+@export var intro_dialogue: Array[Dictionary] = [
+	{"text": "found you.", "start_time": 1.4, "duration": 1.1},
+]
+@export var dialogue_hold_time: float = 1.2
+@export var dialogue_font_size: int = 44
+@export var dialogue_color: Color = Color(0.92, 0.97, 1.0)
+@export var dialogue_outline_color: Color = Color(0.04, 0.22, 0.32)
+
+@export_group("Station Dressing")
+@export var dressing_enabled: bool = true
+@export var station_name_text: String = "INFINITY TRACK"
+@export var station_sub_text: String = "PLATFORM 9  //  LAST DEPARTURE"
+@export var canopy_height: float = 3.95
+@export var canopy_drop: float = 0.38
+@export var warm_light_color: Color = Color(1.0, 0.76, 0.46)
+@export var cool_light_color: Color = Color(0.58, 0.80, 1.0)
+@export var accent_cyan: Color = Color(0.25, 1.6, 1.8)
+@export var pendant_lamp_count: int = 4
+@export var pendant_light_energy: float = 1.3
+@export var heritage_lamp_spacing: float = 8.0
+@export var heritage_lamp_light_energy: float = 1.2
+@export_range(0.0, 1.5, 0.05) var light_pool_strength: float = 0.55
+@export_range(0, 3) var vending_machine_count: int = 3
+@export_range(0, 6) var extra_bench_count: int = 3
+@export var ticket_office_enabled: bool = true
+@export var railing_enabled: bool = true
+@export var floor_markings_enabled: bool = true
+@export var clutter_enabled: bool = true
+@export_range(0, 120) var snow_drift_count: int = 44
+@export var decor_seed: int = 7
+
 @export_group("Laser Light Blade")
 @export var blade_attack_cooldown: float = 0.65
 @export var blade_damage: float = 1.0
@@ -140,6 +175,8 @@ var _cut_cam: Camera3D
 var _cut_t: float = 0.0
 var _cut_phase: int = -1
 var _health_hud: CanvasLayer
+var _cut_dialogue_label: Label
+var _cut_failsafe_id: int = 0
 
 func _ready() -> void:
 	BladeSfx.configure(slash_sound_volume, hit_marker_volume, slash_pitch_variation)
@@ -296,6 +333,16 @@ func _start_intro() -> void:
 	hud.visible = false
 	_health_hud.visible = false
 	_cut_layer.visible = true
+	if _cut_dialogue_label != null:
+		_cut_dialogue_label.text = ""
+		_cut_dialogue_label.visible_characters = 0
+	# Hard failsafe that does not depend on _process, the boss's physics frames or any signal: the cutscene is always closed.
+	_cut_failsafe_id += 1
+	var my_id := _cut_failsafe_id
+	var total := _intro_script_length() + maxf(cutscene_failsafe_seconds, 0.5)
+	get_tree().create_timer(total, true, false, true).timeout.connect(func() -> void:
+		if my_id == _cut_failsafe_id and cutscene_active:
+			_force_end_cutscene())
 	for bar: ColorRect in _cut_bars:
 		bar.modulate.a = 0.0
 		create_tween().tween_property(bar, "modulate:a", 1.0, 0.35)
@@ -307,11 +354,10 @@ func _start_intro() -> void:
 func _step_cutscene(delta: float) -> void:
 	_cut_t += delta
 	# Failsafe: the bench intro can never outlast its own script by more than cutscene_failsafe_seconds.
-	if _cut_t > intro_stand_time + intro_look_time + intro_nod_time + intro_draw_time + cutscene_failsafe_seconds:
-		boss.call("skip_intro")
-		if cutscene_active:
-			_on_boss_intro_finished() # the boss was no longer mid-intro: close the cutscene anyway
+	if _cut_t > _intro_script_length() + cutscene_failsafe_seconds or boss == null or not is_instance_valid(boss):
+		_force_end_cutscene()
 		return
+	_step_dialogue()
 	var phase := int(boss.get("intro_phase"))
 	var b := boss.global_position
 	var to := player.global_position - b
@@ -339,29 +385,73 @@ func _step_cutscene(delta: float) -> void:
 	_cut_cam.global_position = _cut_cam.global_position.lerp(pos, clampf(delta * (1.6 if _cut_phase == 1 else 0.9), 0.0, 1.0))
 	_cut_cam.look_at(look, Vector3.UP)
 
-func _on_boss_intro_finished() -> void:
-	boss_bar_box.visible = true
-	create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.6)
-	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + you_boss_name)
-	if exit_locked and exit_sub_label != null:
-		exit_sub_label.text = "LOCKED // BOSS"
-	BossMusic.play()
+func _intro_script_length() -> float:
+	var t := intro_stand_time + intro_look_time + intro_nod_time + intro_draw_time
+	for line in intro_dialogue:
+		t = maxf(t, float(line.get("start_time", 0.0)) + float(line.get("duration", 0.0)) + 0.3)
+	return t
+
+## Types the active dialogue line (typewriter) into the letterbox.
+func _step_dialogue() -> void:
+	if _cut_dialogue_label == null:
+		return
+	var shown := ""
+	var chars := 0
+	for line in intro_dialogue:
+		var st := float(line.get("start_time", 0.0))
+		var du := maxf(float(line.get("duration", 1.0)), 0.05)
+		if _cut_t >= st and _cut_t <= st + du + dialogue_hold_time:
+			shown = str(line.get("text", ""))
+			chars = int(ceil(clampf((_cut_t - st) / du, 0.0, 1.0) * float(shown.length())))
+	_cut_dialogue_label.text = shown
+	_cut_dialogue_label.visible_characters = chars
+
+## Skip key / timeout / cutscene gone wrong: make the boss stand ready, then close the cutscene no matter what.
+func _force_end_cutscene() -> void:
+	if boss != null and is_instance_valid(boss):
+		boss.call("skip_intro")
+	if cutscene_active:
+		_on_boss_intro_finished()
+
+func _close_cutscene() -> void:
 	if not cutscene_active:
 		return
 	cutscene_active = false
-	_cut_cam.current = false
-	var p_cam := player.get("player_camera") as Camera3D
-	if p_cam != null:
-		p_cam.current = true
-	hud.visible = true
-	_health_hud.visible = true
+	_cut_failsafe_id += 1
+	if _cut_cam != null:
+		_cut_cam.current = false
+	if player != null and is_instance_valid(player):
+		var p_cam := player.get("player_camera") as Camera3D
+		if p_cam != null:
+			p_cam.current = true
+		if not PlayerHealth.is_dead and player.has_method("set_controls_enabled"):
+			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
+	if hud != null:
+		hud.visible = true
+	if _health_hud != null:
+		_health_hud.visible = true
 	for bar: ColorRect in _cut_bars:
 		create_tween().tween_property(bar, "modulate:a", 0.0, 0.3)
 	if _cut_card != null:
 		create_tween().tween_property(_cut_card, "modulate:a", 0.0, 0.3)
-	get_tree().create_timer(0.32).timeout.connect(func() -> void: _cut_layer.visible = false)
-	if not PlayerHealth.is_dead:
-		player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
+	if _cut_dialogue_label != null:
+		_cut_dialogue_label.text = ""
+	get_tree().create_timer(0.32).timeout.connect(func() -> void:
+		if _cut_layer != null and not cutscene_active:
+			_cut_layer.visible = false)
+
+func _on_boss_intro_finished() -> void:
+	# Close the cutscene FIRST: nothing after this point (HUD, music) may leave the player stuck behind the letterbox.
+	_close_cutscene()
+	if boss_bar_box != null:
+		boss_bar_box.visible = true
+		create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.6)
+	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + you_boss_name)
+	if exit_locked and exit_sub_label != null:
+		exit_sub_label.text = "LOCKED // BOSS"
+	var bm := get_node_or_null("/root/BossMusic")
+	if bm != null and bm.has_method("play"):
+		bm.call("play")
 
 func _build_cutscene_layer() -> void:
 	_cut_layer = CanvasLayer.new()
@@ -412,6 +502,16 @@ func _build_cutscene_layer() -> void:
 		sub.offset_bottom = 138.0
 		_style_label(sub, 24, Color(1.0, 0.5, 0.9), Color(0.25, 0.02, 0.2))
 		_cut_card.add_child(sub)
+	_cut_dialogue_label = Label.new()
+	_cut_dialogue_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_cut_dialogue_label.offset_top = -cutscene_letterbox_height
+	_cut_dialogue_label.offset_bottom = 0.0
+	_cut_dialogue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cut_dialogue_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_cut_dialogue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_style_label(_cut_dialogue_label, dialogue_font_size, dialogue_color, dialogue_outline_color)
+	_cut_dialogue_label.visible_characters = 0
+	_cut_layer.add_child(_cut_dialogue_label)
 	_cut_cam = Camera3D.new()
 	_cut_cam.name = "CutsceneCamera"
 	add_child(_cut_cam)
@@ -651,6 +751,9 @@ func _show_banner(text: String) -> void:
 func _process(delta: float) -> void:
 	if snow_particles != null and player != null:
 		snow_particles.global_position = Vector3(player.global_position.x, 9.0, player.global_position.z)
+	if cutscene_active and (player == null or boss == null or is_exiting or PlayerHealth.is_dead):
+		_force_end_cutscene()
+		return
 	if player == null or boss == null or is_exiting or PlayerHealth.is_dead:
 		return
 	if cutscene_active:
@@ -661,14 +764,16 @@ func _process(delta: float) -> void:
 	if not exit_locked and boarding_trigger != null and boarding_trigger.overlaps_body(player):
 		_complete_car()
 
-func _input(_event: InputEvent) -> void:
-	pass # the hub's intro skip does not exist here
+func _input(event: InputEvent) -> void:
+	# Skip works from _input so no UI control can swallow Space / Enter / Esc, and a click skips too.
+	if cutscene_active:
+		var key_skip := event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]
+		if key_skip:
+			get_viewport().set_input_as_handled()
+			_force_end_cutscene()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if cutscene_active:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_ESCAPE]:
-			get_viewport().set_input_as_handled()
-			boss.call("skip_intro")
 		return
 	var click_scheme := Engine.has_meta("infinity_train_control_scheme") and str(Engine.get_meta("infinity_train_control_scheme")) == "click"
 	var slash_button := MOUSE_BUTTON_RIGHT if click_scheme else MOUSE_BUTTON_LEFT
@@ -821,3 +926,659 @@ func _spawn_arc(origin: Vector3, facing: Vector3, dir_sign: float, roll: float, 
 	var tw := create_tween()
 	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("progress", v), 0.0, 1.0, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_callback(pivot.queue_free)
+
+# ================================================================ station dressing
+# Replaces the hub's bus-stop shelter (corrugated roof, neon "vines") with a lived-in sci-fi terminal: glass-and-steel
+# truss canopy, ticket office with lit windows, signage, lamp posts with light pools, vending machines, benches, railings,
+# floor markings, luggage / crates, snow drifts. Everything is baked into a few merged meshes (see _merge_shelter_meshes).
+
+var _dec_rng := RandomNumberGenerator.new()
+var _pool_mat: ShaderMaterial
+
+func _build_station_shelter() -> void:
+	if not dressing_enabled:
+		super._build_station_shelter()
+		return
+	train_stop.visible = false
+	canopy_assembly.visible = false
+	_shelter_root = Node3D.new()
+	_shelter_root.name = "StationDressing"
+	add_child(_shelter_root)
+	_dec_rng.seed = decor_seed
+	_pool_mat = _make_pool_material()
+	_build_canopy()
+	_build_station_bench()
+	_build_station_terminal()
+	_build_station_bin()
+	var plat := get_node("Platform") as StaticBody3D
+	_resize_col(plat.get_node("ConsolePillarCol"), Vector3(0.75, 1.6, 0.6), Vector3(TERMINAL_POS.x, 0.8, TERMINAL_POS.z))
+	_add_col(BIN_POS + Vector3(0, 0.45, 0), Vector3(0.5, 0.9, 0.5))
+	if ticket_office_enabled:
+		_build_ticket_office()
+	_build_vending_row()
+	_build_heritage_lamps()
+	if railing_enabled:
+		_build_east_railing()
+	if floor_markings_enabled:
+		_build_floor_markings()
+	_build_extra_benches()
+	if clutter_enabled:
+		_build_clutter()
+	_build_snow_drifts()
+	_merge_shelter_meshes()
+
+# ---------------------------------------------------------------- helpers
+
+func _add_col(pos: Vector3, size: Vector3) -> void:
+	var col := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	col.shape = bs
+	col.position = pos
+	get_node("Platform").add_child(col)
+
+func _xbox(xf: Transform3D, size: Vector3, pos: Vector3, mat: Material, shadow: bool = true) -> MeshInstance3D:
+	return _sbox(size, xf * pos, mat, xf.basis.get_euler(), shadow)
+
+func _xcyl(xf: Transform3D, radius: float, height: float, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO, shadow: bool = true) -> MeshInstance3D:
+	return _scyl(radius, height, xf * pos, mat, (xf.basis * Basis.from_euler(rot)).get_euler(), shadow)
+
+func _cone(r_top: float, r_bot: float, height: float, pos: Vector3, mat: Material, shadow: bool = true) -> MeshInstance3D:
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = height
+	cm.radial_segments = 12
+	cm.rings = 1
+	cm.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	mi.position = pos
+	if not shadow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shelter_root.add_child(mi)
+	return mi
+
+func _text3d(text: String, pos: Vector3, rot_deg: Vector3, size: int, col: Color, pixel: float = 0.005) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	if project_font != null:
+		l.font = project_font
+	l.font_size = size
+	l.pixel_size = pixel
+	l.modulate = col
+	l.outline_size = 0
+	l.shaded = false
+	l.double_sided = false
+	l.position = pos
+	l.rotation_degrees = rot_deg
+	_shelter_root.add_child(l)
+	return l
+
+func _glass_mat(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.metallic = 0.3
+	m.roughness = 0.08
+	return m
+
+func _make_pool_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+uniform vec3 tint : source_color = vec3(1.0, 0.75, 0.45);
+uniform float strength = 0.5;
+void fragment() {
+	float d = length(UV - vec2(0.5)) * 2.0;
+	float a = pow(clamp(1.0 - d, 0.0, 1.0), 1.8);
+	ALBEDO = tint * a * strength;
+	ALPHA = a;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("tint", Vector3(1.0, 1.0, 1.0))
+	return m
+
+## Soft additive pool of light on the platform floor (the OmniLight itself lights the geometry; this reads as the glow).
+func _light_pool(pos: Vector3, radius: float, col: Color) -> void:
+	if light_pool_strength <= 0.0:
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = _pool_mat.shader
+	mat.set_shader_parameter("tint", Color(col.r, col.g, col.b))
+	mat.set_shader_parameter("strength", light_pool_strength)
+	var q := QuadMesh.new()
+	q.size = Vector2(radius * 2.0, radius * 2.0)
+	q.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = q
+	mi.position = Vector3(pos.x, 0.012, pos.z)
+	mi.rotation.x = -PI * 0.5
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shelter_root.add_child(mi)
+
+func _omni(pos: Vector3, col: Color, energy: float, rng_m: float) -> void:
+	var l := OmniLight3D.new()
+	l.light_color = col
+	l.light_energy = energy
+	l.omni_range = rng_m
+	l.position = pos
+	_shelter_root.add_child(l)
+
+func _canopy_y(x: float) -> float:
+	return canopy_height - canopy_drop * clampf((x + 1.5) / 8.6, 0.0, 1.0)
+
+func _canopy_angle() -> float:
+	return atan2(-canopy_drop, 8.6)
+
+# ---------------------------------------------------------------- canopy
+
+func _build_canopy() -> void:
+	var steel := _mat(Color(0.20, 0.23, 0.26), 0.7, 0.42)
+	var dark := _mat(Color(0.08, 0.09, 0.11), 0.65, 0.45)
+	var alu := _mat(Color(0.46, 0.49, 0.53), 0.8, 0.35)
+	var concrete := _mat(Color(0.40, 0.41, 0.43), 0.0, 0.92)
+	var snow := _mat(Color(0.86, 0.90, 0.96), 0.0, 0.9)
+	var glass := _glass_mat(Color(0.22, 0.31, 0.38, 0.50))
+	var led := _glow_mat(Color(2.2, 1.95, 1.55))
+	var cyan := _glow_mat(accent_cyan)
+	var x0 := -1.5
+	var x1 := 7.1
+	var z0 := -4.1
+	var z1 := 0.5
+	var ang := _canopy_angle()
+	var nx := 6
+	var nz := 4
+	var dx := (x1 - x0) / float(nx)
+	var dz := (z1 - z0) / float(nz)
+	var slope := 1.0 / cos(ang)
+	# glass deck with alu frame ribs; a random half of the panels carry a snow blanket
+	for i in nx:
+		var xc := x0 + dx * (float(i) + 0.5)
+		for j in nz:
+			var zc := z0 + dz * (float(j) + 0.5)
+			_sbox(Vector3(dx * slope - 0.07, 0.025, dz - 0.07), Vector3(xc, _canopy_y(xc), zc), glass, Vector3(0, 0, ang), false)
+			if _dec_rng.randf() < 0.55:
+				_sbox(Vector3(dx * slope - 0.16, 0.05, dz - 0.16), Vector3(xc, _canopy_y(xc) + 0.04, zc), snow, Vector3(0, 0, ang), false)
+	for j in nz + 1:
+		var rz := z0 + dz * float(j)
+		_sbox(Vector3((x1 - x0) * slope, 0.07, 0.07), Vector3((x0 + x1) * 0.5, _canopy_y((x0 + x1) * 0.5) + 0.01, rz), alu, Vector3(0, 0, ang))
+	for i in nx + 1:
+		var rx := x0 + dx * float(i)
+		_sbox(Vector3(0.07, 0.07, z1 - z0), Vector3(rx, _canopy_y(rx) + 0.01, (z0 + z1) * 0.5), alu, Vector3(0, 0, ang))
+	# gutter along the sea-side eave
+	_sbox(Vector3(0.14, 0.12, z1 - z0 + 0.1), Vector3(x1 + 0.02, _canopy_y(x1) - 0.06, (z0 + z1) * 0.5), dark)
+	# main trusses over the two column rows, I-beams along the other edges
+	for tz in [-3.6, -1.0]:
+		_build_truss(x0 + 0.2, x1 - 0.2, tz, steel, dark)
+	for ez in [z0 + 0.05, z1 - 0.05]:
+		for i in nx:
+			var xc2 := x0 + dx * (float(i) + 0.5)
+			_sbox(Vector3(dx * slope, 0.12, 0.09), Vector3(xc2, _canopy_y(xc2) - 0.12, ez), steel, Vector3(0, 0, ang))
+			_sbox(Vector3(dx * slope, 0.025, 0.2), Vector3(xc2, _canopy_y(xc2) - 0.19, ez), steel, Vector3(0, 0, ang))
+	# cross beams at the column lines
+	for cx in SHELTER_COL_X:
+		_sbox(Vector3(0.14, 0.22, z1 - z0), Vector3(cx, _canopy_y(cx) - 0.2, (z0 + z1) * 0.5), steel)
+	# lighting under the canopy: two warm LED panels + a cyan accent line along the fascia
+	for lz in [-2.3, -0.1]:
+		for i in 4:
+			var lx := lerpf(0.0, 5.8, float(i) / 3.0)
+			_sbox(Vector3(1.5, 0.03, 0.16), Vector3(lx, _canopy_y(lx) - 0.27, lz), led, Vector3(0, 0, ang), false)
+			_sbox(Vector3(1.58, 0.05, 0.22), Vector3(lx, _canopy_y(lx) - 0.245, lz), dark, Vector3(0, 0, ang))
+	_sbox(Vector3(7.6, 0.025, 0.03), Vector3(2.8, _canopy_y(2.8) - 0.06, z1 + 0.05), cyan, Vector3(0, 0, ang), false)
+	# pendant lamps (bell shades on thin cables) with real lights
+	var n := maxi(pendant_lamp_count, 0)
+	for i in n:
+		var px := lerpf(0.4, 5.6, (float(i) + 0.5) / float(maxi(n, 1)))
+		var pz := -2.3 if i % 2 == 0 else -0.6
+		var top := _canopy_y(px) - 0.22
+		var bot := 2.75
+		_rod(Vector3(px, top, pz), Vector3(px, bot + 0.2, pz), 0.008, dark, false)
+		_cone(0.06, 0.26, 0.2, Vector3(px, bot + 0.1, pz), dark)
+		_scyl(0.1, 0.05, Vector3(px, bot - 0.005, pz), _glow_mat(Color(warm_light_color.r * 2.2, warm_light_color.g * 2.2, warm_light_color.b * 2.2)), Vector3.ZERO, false)
+		_omni(Vector3(px, bot - 0.15, pz), warm_light_color, pendant_light_energy, 6.5)
+		_light_pool(Vector3(px, 0.0, pz), 2.4, warm_light_color)
+	_omni(Vector3(2.8, _canopy_y(2.8) - 0.5, 0.3), cool_light_color, 0.8, 7.0)
+	# columns: square tube, base plate on a concrete footing, gusset brackets, conduit, snow on the footing
+	for cx in SHELTER_COL_X:
+		for cz in SHELTER_COL_Z:
+			var top: float = _canopy_y(cx) - 0.22
+			_sbox(Vector3(0.2, top, 0.2), Vector3(cx, top * 0.5, cz), steel)
+			_sbox(Vector3(0.05, top - 0.5, 0.26), Vector3(cx, top * 0.5 + 0.2, cz), dark) # fluted centre rib
+			_sbox(Vector3(0.50, 0.38, 0.50), Vector3(cx, 0.19, cz), concrete)
+			_sbox(Vector3(0.52, 0.05, 0.52), Vector3(cx, 0.4, cz), snow, Vector3.ZERO, false)
+			_sbox(Vector3(0.34, 0.04, 0.34), Vector3(cx, 0.42, cz), dark)
+			for b in [-0.14, 0.14]:
+				_sbox(Vector3(0.04, 0.38, 0.04), Vector3(cx + b, 0.62, cz + b), dark)
+			for sgn in [-1.0, 1.0]:
+				_rod(Vector3(cx + 0.1 * sgn, top - 0.05, cz), Vector3(cx + 0.7 * sgn, top + 0.08 - 0.1 - absf(sgn) * 0.0, cz), 0.025, steel)
+				_rod(Vector3(cx + 0.1 * sgn, top - 0.7, cz), Vector3(cx + 0.55 * sgn, top - 0.1, cz), 0.02, dark)
+			var col := CollisionShape3D.new()
+			var cs := BoxShape3D.new()
+			cs.size = Vector3(0.5, 3.6, 0.5)
+			col.shape = cs
+			col.position = Vector3(cx, 1.8, cz)
+			get_node("Platform").add_child(col)
+	# conduit + junction box + fire extinguisher on the train-side column
+	_rod(Vector3(-0.1, 0.4, -3.45), Vector3(-0.1, _canopy_y(-0.2) - 0.25, -3.45), 0.02, dark)
+	_sbox(Vector3(0.3, 0.4, 0.12), Vector3(-0.2, 1.5, -3.46), _mat(Color(0.30, 0.33, 0.35), 0.4, 0.55))
+	_sbox(Vector3(0.13, 0.35, 0.13), Vector3(-0.2, 1.15, -0.86), _mat(Color(0.55, 0.06, 0.06), 0.3, 0.45))
+	_sbox(Vector3(0.07, 0.07, 0.07), Vector3(-0.2, 1.38, -0.86), dark)
+	_build_canopy_signs()
+
+func _build_truss(xa: float, xb: float, z: float, steel: Material, dark: Material) -> void:
+	var bays := int(round((xb - xa) / 0.85))
+	var step := (xb - xa) / float(bays)
+	var drop := 0.55
+	for i in bays:
+		var p0 := xa + step * float(i)
+		var p1 := p0 + step
+		var t0 := Vector3(p0, _canopy_y(p0) - 0.12, z)
+		var t1 := Vector3(p1, _canopy_y(p1) - 0.12, z)
+		var b0 := Vector3(p0, _canopy_y(p0) - 0.12 - drop, z)
+		var b1 := Vector3(p1, _canopy_y(p1) - 0.12 - drop, z)
+		_rod(t0, t1, 0.028, steel)
+		_rod(b0, b1, 0.028, steel)
+		_rod(t0, b0, 0.016, dark, false)
+		if i % 2 == 0:
+			_rod(b0, t1, 0.016, dark, false)
+		else:
+			_rod(t0, b1, 0.016, dark, false)
+	var te := Vector3(xb, _canopy_y(xb) - 0.12, z)
+	_rod(te, te - Vector3(0, drop, 0), 0.016, dark, false)
+
+func _build_canopy_signs() -> void:
+	var dark := _mat(Color(0.06, 0.07, 0.09), 0.5, 0.5)
+	var alu := _mat(Color(0.46, 0.49, 0.53), 0.8, 0.35)
+	var cyan := _glow_mat(accent_cyan)
+	var cx := 2.8
+	var cy := _canopy_y(cx) - 0.62
+	var fz := 0.55
+	# fascia light box facing the platform (the player walks up to it)
+	_sbox(Vector3(5.0, 0.78, 0.12), Vector3(cx, cy, fz), dark)
+	for ty in [-0.4, 0.4]:
+		_sbox(Vector3(5.06, 0.03, 0.14), Vector3(cx, cy + ty, fz), cyan, Vector3.ZERO, false)
+	for sx in [-2.5, 2.5]:
+		_sbox(Vector3(0.03, 0.82, 0.14), Vector3(cx + sx, cy, fz), cyan, Vector3.ZERO, false)
+	_text3d(station_name_text, Vector3(cx, cy + 0.12, fz + 0.065), Vector3.ZERO, 120, Color(0.88, 1.0, 1.0), 0.0062)
+	_text3d(station_sub_text, Vector3(cx, cy - 0.2, fz + 0.065), Vector3.ZERO, 58, Color(1.0, 0.72, 0.42), 0.0056)
+	for hx in [cx - 2.0, cx + 2.0]:
+		_rod(Vector3(hx, cy + 0.4, fz), Vector3(hx, _canopy_y(hx) - 0.1, fz), 0.012, dark, false)
+	# blade sign on the east column: platform number, readable from both directions
+	var bx := 6.2
+	var by := 3.05
+	_sbox(Vector3(0.1, 0.62, 1.0), Vector3(bx, by, 0.2), dark)
+	_sbox(Vector3(0.12, 0.03, 1.04), Vector3(bx, by + 0.32, 0.2), cyan, Vector3.ZERO, false)
+	_sbox(Vector3(0.12, 0.03, 1.04), Vector3(bx, by - 0.32, 0.2), cyan, Vector3.ZERO, false)
+	_text3d("9", Vector3(bx - 0.06, by, 0.55), Vector3(0, -90, 0), 150, Color(1.0, 0.78, 0.45), 0.0055)
+	_text3d("SEA LINE", Vector3(bx - 0.06, by - 0.02, 0.0), Vector3(0, -90, 0), 54, Color(0.88, 1.0, 1.0), 0.005)
+	_text3d("9", Vector3(bx + 0.06, by, 0.55), Vector3(0, 90, 0), 150, Color(1.0, 0.78, 0.45), 0.0055)
+	_text3d("SEA LINE", Vector3(bx + 0.06, by - 0.02, 0.0), Vector3(0, 90, 0), 54, Color(0.88, 1.0, 1.0), 0.005)
+	_rod(Vector3(bx, by + 0.32, 0.2), Vector3(bx, _canopy_y(bx) - 0.2, 0.2), 0.015, alu, false)
+
+# ---------------------------------------------------------------- ticket office (north end of the platform)
+
+func _build_ticket_office() -> void:
+	var wall := _mat(Color(0.18, 0.22, 0.25), 0.35, 0.6)
+	var panel := _mat(Color(0.23, 0.28, 0.31), 0.4, 0.55)
+	var dark := _mat(Color(0.06, 0.07, 0.09), 0.5, 0.5)
+	var alu := _mat(Color(0.46, 0.49, 0.53), 0.8, 0.35)
+	var snow := _mat(Color(0.86, 0.90, 0.96), 0.0, 0.9)
+	var concrete := _mat(Color(0.37, 0.38, 0.40), 0.0, 0.92)
+	var warm := _glow_mat(Color(warm_light_color.r * 1.7, warm_light_color.g * 1.7, warm_light_color.b * 1.7))
+	var cyan := _glow_mat(accent_cyan)
+	var x0 := -0.9
+	var x1 := 6.9
+	var zf := -4.45 # front wall (faces the platform)
+	var zb := -5.85
+	var h := 3.3
+	var w := x1 - x0
+	var cx := (x0 + x1) * 0.5
+	var cz := (zf + zb) * 0.5
+	_sbox(Vector3(w, h, zf - zb), Vector3(cx, h * 0.5, cz), wall)
+	_add_col(Vector3(cx, h * 0.5, cz), Vector3(w, h, zf - zb))
+	_sbox(Vector3(w + 0.1, 0.5, zf - zb + 0.1), Vector3(cx, 0.25, cz), concrete) # plinth
+	# vertical panel seams and a roof parapet capped with snow
+	for i in 13:
+		_sbox(Vector3(0.04, h - 0.6, 0.03), Vector3(x0 + 0.3 + float(i) * (w - 0.6) / 12.0, 1.95, zf + 0.012), panel)
+	_sbox(Vector3(w + 0.16, 0.22, zf - zb + 0.16), Vector3(cx, h + 0.11, cz), alu)
+	_sbox(Vector3(w + 0.1, 0.1, zf - zb + 0.1), Vector3(cx, h + 0.27, cz), snow, Vector3.ZERO, false)
+	_sbox(Vector3(1.2, 0.5, 0.9), Vector3(1.4, h + 0.55, cz), _mat(Color(0.28, 0.30, 0.32), 0.5, 0.5)) # roof HVAC
+	_sbox(Vector3(1.24, 0.06, 0.94), Vector3(1.4, h + 0.82, cz), snow, Vector3.ZERO, false)
+	_scyl(0.18, 0.5, Vector3(5.4, h + 0.55, cz), _mat(Color(0.30, 0.32, 0.34), 0.5, 0.5))
+	# two lit windows with blinds at the ends, a door, and dressing above the vending machines
+	for wx in [-0.1, 6.3]:
+		_sbox(Vector3(1.26, 1.06, 0.08), Vector3(wx, 1.95, zf + 0.04), alu)
+		_sbox(Vector3(1.1, 0.9, 0.09), Vector3(wx, 1.95, zf + 0.045), warm, Vector3.ZERO, false)
+		for k in 9:
+			_sbox(Vector3(1.1, 0.025, 0.02), Vector3(wx, 2.37 - float(k) * 0.1, zf + 0.1), dark, Vector3.ZERO, false)
+		_sbox(Vector3(0.03, 0.9, 0.025), Vector3(wx, 1.95, zf + 0.1), alu)
+		_sbox(Vector3(1.4, 0.06, 0.2), Vector3(wx, 1.38, zf + 0.1), concrete)
+		_omni(Vector3(wx, 1.9, zf + 1.3), warm_light_color, 0.6, 4.2)
+		_light_pool(Vector3(wx, 0.0, zf + 1.4), 1.9, warm_light_color)
+	var dx := 2.6
+	_sbox(Vector3(1.1, 2.3, 0.1), Vector3(dx, 1.35, zf + 0.04), dark)
+	_sbox(Vector3(0.9, 2.1, 0.11), Vector3(dx, 1.3, zf + 0.05), panel)
+	_sbox(Vector3(0.5, 0.7, 0.115), Vector3(dx, 1.75, zf + 0.055), warm, Vector3.ZERO, false)
+	_sbox(Vector3(0.04, 0.4, 0.05), Vector3(dx + 0.34, 1.1, zf + 0.12), alu)
+	_text3d("TICKETS / STAFF", Vector3(dx, 3.0, zf + 0.12), Vector3.ZERO, 44, Color(0.88, 1.0, 1.0), 0.0045)
+	_sbox(Vector3(1.4, 0.04, 0.8), Vector3(dx, 0.52, zf + 0.4), concrete) # step
+	# slatted awning over the door with a lit cyan edge
+	_sbox(Vector3(1.9, 0.05, 0.6), Vector3(dx, 2.75, zf + 0.3), alu, Vector3(0.12, 0, 0))
+	for i in 6:
+		_sbox(Vector3(1.9, 0.02, 0.04), Vector3(dx, 2.72, zf + 0.08 + float(i) * 0.09), dark, Vector3(0.12, 0, 0), false)
+	_sbox(Vector3(1.9, 0.02, 0.05), Vector3(dx, 2.71, zf + 0.6), cyan, Vector3(0.12, 0, 0), false)
+	# timetable board above the left vending machine
+	_sbox(Vector3(1.3, 1.0, 0.05), Vector3(1.0, 2.55, zf + 0.03), dark)
+	_sbox(Vector3(1.2, 0.9, 0.055), Vector3(1.0, 2.55, zf + 0.035), _mat(Color(0.05, 0.12, 0.16), 0.2, 0.4))
+	_text3d("DEPARTURES", Vector3(1.0, 2.9, zf + 0.065), Vector3.ZERO, 40, Color(1.0, 0.76, 0.42), 0.0042)
+	var rows := ["00:00  CAR 1   ON TIME", "00:07  CAR 2   ON TIME", "00:14  CAR 3   DELAYED", "00:21  BOSS    BOARDING"]
+	for i in rows.size():
+		_text3d(rows[i], Vector3(1.0, 2.72 - float(i) * 0.17, zf + 0.065), Vector3.ZERO, 26, Color(0.7, 1.0, 1.0), 0.0040)
+	# wall clock
+	_scyl(0.3, 0.05, Vector3(3.9, 2.7, zf + 0.04), alu, Vector3(PI * 0.5, 0, 0))
+	_scyl(0.26, 0.055, Vector3(3.9, 2.7, zf + 0.045), _mat(Color(0.9, 0.92, 0.94), 0.0, 0.5), Vector3(PI * 0.5, 0, 0), false)
+	_sbox(Vector3(0.02, 0.2, 0.01), Vector3(3.9, 2.79, zf + 0.085), dark, Vector3.ZERO, false)
+	_sbox(Vector3(0.14, 0.02, 0.01), Vector3(3.96, 2.7, zf + 0.085), dark, Vector3.ZERO, false)
+	# route map frame above the right vending machine
+	_sbox(Vector3(1.0, 0.7, 0.05), Vector3(4.95, 2.6, zf + 0.03), dark)
+	_sbox(Vector3(0.9, 0.6, 0.055), Vector3(4.95, 2.6, zf + 0.035), _mat(Color(0.12, 0.17, 0.2), 0.1, 0.5))
+	_rod(Vector3(4.6, 2.5, zf + 0.07), Vector3(4.85, 2.7, zf + 0.07), 0.008, _glow_mat(Color(0.3, 1.8, 1.9)), false)
+	_rod(Vector3(4.85, 2.7, zf + 0.07), Vector3(5.1, 2.55, zf + 0.07), 0.008, _glow_mat(Color(1.9, 0.5, 0.4)), false)
+	_rod(Vector3(5.1, 2.55, zf + 0.07), Vector3(5.3, 2.75, zf + 0.07), 0.008, _glow_mat(Color(0.3, 1.8, 1.9)), false)
+	# office side lamp
+	_sbox(Vector3(0.28, 0.1, 0.12), Vector3(6.4, 2.6, zf + 0.08), dark)
+	_sbox(Vector3(0.24, 0.03, 0.1), Vector3(6.4, 2.54, zf + 0.09), warm, Vector3.ZERO, false)
+	_light_pool(Vector3(dx, 0.0, zf + 1.3), 2.6, warm_light_color)
+	# drain pipes down the corners
+	for px in [x0 + 0.1, x1 - 0.1]:
+		_scyl(0.045, h, Vector3(px, h * 0.5, zf + 0.06), dark)
+
+# ---------------------------------------------------------------- vending machines
+
+func _build_vending_row() -> void:
+	var xs := [4.95, 3.95, 1.0]
+	var cols := [Color(0.10, 0.28, 0.55), Color(0.46, 0.09, 0.10), Color(0.12, 0.38, 0.26)]
+	var labels := ["COLD DRINKS", "HOT NOODLES", "TICKETS"]
+	for i in clampi(vending_machine_count, 0, 3):
+		_build_vending(Vector3(xs[i], 0.0, -4.07), PI, cols[i], labels[i])
+
+## Vending machine; `yaw` turns it (PI = front toward +z, the platform).
+func _build_vending(p: Vector3, yaw: float, body_col: Color, title: String) -> void:
+	var xf := Transform3D(Basis(Vector3.UP, yaw - PI), p)
+	var body := _mat(body_col, 0.45, 0.4)
+	var trim := _mat(body_col * 0.4, 0.5, 0.45)
+	var dark := _mat(Color(0.04, 0.04, 0.05), 0.3, 0.5)
+	var chrome := _mat(Color(0.6, 0.6, 0.62), 0.9, 0.3)
+	var w := 0.95
+	var h := 1.9
+	var d := 0.78
+	var front := d * 0.5
+	_xbox(xf, Vector3(w, h, d), Vector3(0, h * 0.5 + 0.05, 0), body)
+	_xbox(xf, Vector3(w + 0.04, 0.08, d + 0.04), Vector3(0, 0.04, 0), trim)
+	_xbox(xf, Vector3(w + 0.03, 0.06, d + 0.03), Vector3(0, h + 0.08, 0), _mat(Color(0.86, 0.9, 0.96), 0.0, 0.9), false)
+	_xbox(xf, Vector3(0.64, 1.1, 0.03), Vector3(-0.12, 1.28, front - 0.005), trim)
+	# lit drink window (the hub's can-grid shader look), header light box and control strip
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded;
+float h11(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+void fragment() {
+	vec2 g = vec2(UV.x * 6.0, UV.y * 5.0);
+	vec2 cell = floor(g);
+	vec2 f = fract(g);
+	float id = cell.x + cell.y * 17.0;
+	vec3 can_col = vec3(0.5 + 0.5 * cos(6.2831 * (h11(id) + vec3(0.0, 0.33, 0.67))));
+	float can = step(0.22, f.x) * step(f.x, 0.78) * step(0.12, f.y) * step(f.y, 0.86);
+	float shelf = smoothstep(0.92, 0.97, f.y);
+	vec3 col = mix(vec3(0.44, 0.5, 0.55), can_col * 0.9 + 0.1, can);
+	col = mix(col, vec3(0.25, 0.28, 0.3), shelf);
+	ALBEDO = col * 1.5;
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	var q := QuadMesh.new()
+	q.size = Vector2(0.58, 1.04)
+	q.material = sm
+	var win := MeshInstance3D.new()
+	win.mesh = q
+	win.transform = Transform3D(xf.basis, xf * Vector3(-0.12, 1.28, front + 0.012))
+	win.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shelter_root.add_child(win)
+	_xbox(xf, Vector3(0.84, 0.2, 0.05), Vector3(0, h - 0.12, front + 0.0), _glow_mat(Color(1.7, 1.7, 1.8)), false)
+	var l := _text3d(title, xf * Vector3(0, h - 0.12, front + 0.03), Vector3.ZERO, 40, Color(0.1, 0.1, 0.14), 0.0034)
+	l.rotation = xf.basis.get_euler()
+	_xbox(xf, Vector3(0.22, 1.05, 0.03), Vector3(0.33, 1.28, front + 0.004), dark)
+	_xbox(xf, Vector3(0.14, 0.08, 0.01), Vector3(0.33, 1.65, front + 0.022), _glow_mat(Color(0.3, 1.7, 1.3)), false)
+	for i in 4:
+		_xbox(xf, Vector3(0.06, 0.035, 0.015), Vector3(0.33, 1.48 - float(i) * 0.09, front + 0.022), _glow_mat(Color(1.7, 0.9, 0.3)), false)
+	_xbox(xf, Vector3(0.05, 0.12, 0.02), Vector3(0.33, 0.98, front + 0.022), chrome)
+	_xbox(xf, Vector3(0.58, 0.22, 0.04), Vector3(-0.12, 0.42, front + 0.005), dark)
+	# graffiti-ish sticker slabs and a vent grille at the back
+	_xbox(xf, Vector3(0.2, 0.14, 0.01), Vector3(0.34, 0.7, front + 0.006), _mat(Color(0.9, 0.7, 0.15), 0.0, 0.6))
+	_xbox(xf, Vector3(w - 0.2, h - 0.6, 0.02), Vector3(0, h * 0.5 + 0.1, -front - 0.005), trim)
+	_add_col(xf * Vector3(0, 1.0, 0), Vector3(1.0, 2.0, 0.84) if absf(sin(yaw)) < 0.5 else Vector3(0.84, 2.0, 1.0))
+	_omni(xf * Vector3(-0.1, 1.3, front + 0.55), cool_light_color, 0.55, 2.8)
+	_light_pool(xf * Vector3(-0.1, 0.0, front + 0.8), 1.3, cool_light_color)
+
+# ---------------------------------------------------------------- lamp posts, railing, benches
+
+func _build_heritage_lamps() -> void:
+	var gap := maxf(heritage_lamp_spacing, 4.0)
+	var z := 2.4
+	var side := 1
+	while z < platform_south_z - 2.0:
+		_build_lamp_post(Vector3(6.95 if side > 0 else -1.45, 0.0, z), -1.0 if side > 0 else 1.0)
+		z += gap
+		side = -side
+
+## Ornamental lamp post with a lantern, a real warm light and a glowing pool on the floor. `arm` is +1 / -1 along x.
+func _build_lamp_post(p: Vector3, arm: float) -> void:
+	var iron := _mat(Color(0.07, 0.09, 0.10), 0.7, 0.4)
+	var brass := _mat(Color(0.55, 0.40, 0.18), 0.85, 0.35)
+	var concrete := _mat(Color(0.38, 0.39, 0.41), 0.0, 0.92)
+	var snow := _mat(Color(0.86, 0.90, 0.96), 0.0, 0.9)
+	var lantern := _glow_mat(Color(warm_light_color.r * 2.3, warm_light_color.g * 2.3, warm_light_color.b * 2.3))
+	_sbox(Vector3(0.4, 0.34, 0.4), p + Vector3(0, 0.17, 0), concrete)
+	_sbox(Vector3(0.36, 0.04, 0.36), p + Vector3(0, 0.36, 0), snow, Vector3.ZERO, false)
+	_cone(0.09, 0.15, 0.5, p + Vector3(0, 0.62, 0), iron)
+	_scyl(0.05, 3.2, p + Vector3(0, 2.05, 0), iron)
+	for hy in [1.2, 2.2, 3.55]:
+		_scyl(0.075, 0.06, p + Vector3(0, hy, 0), brass)
+	_rod(p + Vector3(0, 3.55, 0), p + Vector3(arm * 0.55, 3.8, 0), 0.03, iron)
+	_rod(p + Vector3(arm * 0.55, 3.8, 0), p + Vector3(arm * 0.7, 3.7, 0), 0.025, iron)
+	_cone(0.04, 0.22, 0.14, p + Vector3(arm * 0.7, 3.62, 0), iron)
+	_scyl(0.13, 0.26, p + Vector3(arm * 0.7, 3.42, 0), lantern, Vector3.ZERO, false)
+	_cone(0.17, 0.17, 0.04, p + Vector3(arm * 0.7, 3.27, 0), brass)
+	_sbox(Vector3(0.22, 0.08, 0.02), p + Vector3(0, 1.7, arm * 0.0 + 0.06), _mat(Color(0.05, 0.15, 0.2), 0.3, 0.4)) # number plate
+	_omni(p + Vector3(arm * 0.7, 3.3, 0), warm_light_color, heritage_lamp_light_energy, 8.5)
+	_light_pool(p + Vector3(arm * 1.2, 0.0, 0.0), 3.0, warm_light_color)
+	_add_col(p + Vector3(0, 1.0, 0), Vector3(0.4, 2.0, 0.4))
+
+func _build_east_railing() -> void:
+	var steel := _mat(Color(0.14, 0.16, 0.19), 0.75, 0.38)
+	var snow := _mat(Color(0.86, 0.90, 0.96), 0.0, 0.9)
+	var x := 7.18
+	var z := SHELTER_Z1 + 0.6
+	var end_z := platform_south_z - 0.4
+	var posts := int(floor((end_z - z) / 1.8)) + 1
+	for i in posts:
+		var pz := z + float(i) * 1.8
+		_sbox(Vector3(0.07, 1.08, 0.07), Vector3(x, 0.54, pz), steel)
+		_sbox(Vector3(0.14, 0.03, 0.14), Vector3(x, 0.015, pz), steel)
+		if i < posts - 1:
+			for ry in [1.04, 0.74, 0.44]:
+				_sbox(Vector3(0.04, 0.04, 1.8), Vector3(x, ry, pz + 0.9), steel)
+			_sbox(Vector3(0.06, 0.035, 1.5 + _dec_rng.randf() * 0.25), Vector3(x, 1.075, pz + 0.9 + _dec_rng.randf_range(-0.1, 0.1)), snow, Vector3.ZERO, false)
+		_sbox(Vector3(0.09, 0.03, 0.09), Vector3(x, 1.095, pz), snow, Vector3.ZERO, false)
+
+func _bench_gap() -> float:
+	return maxf((platform_south_z - 5.0 - 6.0) / float(maxi(extra_bench_count, 1)), 5.0)
+
+func _build_extra_benches() -> void:
+	var gap := _bench_gap()
+	for n in extra_bench_count:
+		var z := 6.0 + gap * float(n)
+		if z > platform_south_z - 2.5:
+			break
+		_build_bench(Vector3(6.55, 0.0, z), -PI * 0.5)
+
+## Station bench (slatted, cast-iron frame) facing the direction `yaw` turns the +z front toward.
+func _build_bench(p: Vector3, yaw: float) -> void:
+	var xf := Transform3D(Basis(Vector3.UP, yaw), p)
+	var wood := _mat(Color(0.30, 0.20, 0.13), 0.0, 0.7)
+	var wood2 := _mat(Color(0.24, 0.16, 0.10), 0.0, 0.75)
+	var cast := _mat(Color(0.08, 0.09, 0.10), 0.65, 0.45)
+	var snow := _mat(Color(0.86, 0.90, 0.96), 0.0, 0.9)
+	var l := 1.9
+	for i in 5:
+		_xbox(xf, Vector3(l, 0.035, 0.1), Vector3(0, 0.45, 0.18 - float(i) * 0.12), wood if i % 2 == 0 else wood2)
+	for i in 3:
+		_xbox(xf, Vector3(l, 0.1, 0.03), Vector3(0, 0.66 + float(i) * 0.14, -0.34 - float(i) * 0.03), wood if i % 2 == 0 else wood2)
+	for ex in [-l * 0.5 + 0.1, l * 0.5 - 0.1]:
+		_xbox(xf, Vector3(0.05, 0.45, 0.05), Vector3(ex, 0.225, 0.2), cast)
+		_rod(xf * Vector3(ex, 0.0, -0.28), xf * Vector3(ex, 1.0, -0.4), 0.025, cast)
+		_xbox(xf, Vector3(0.05, 0.05, 0.6), Vector3(ex, 0.62, -0.05), cast)
+	_xbox(xf, Vector3(l - 0.3, 0.03, 0.12), Vector3(0.0, 1.07, -0.42), snow, Vector3.ZERO, false)
+	_add_col(xf * Vector3(0, 0.45, -0.05), Vector3(0.9, 0.9, l) if absf(sin(yaw)) > 0.5 else Vector3(l, 0.9, 0.9))
+
+# ---------------------------------------------------------------- floor
+
+func _build_floor_markings() -> void:
+	var yellow := _mat(Color(0.82, 0.62, 0.10), 0.0, 0.8)
+	var white := _mat(Color(0.85, 0.87, 0.9), 0.0, 0.85)
+	var seam := _mat(Color(0.07, 0.08, 0.09), 0.0, 0.95)
+	var cyan := _glow_mat(accent_cyan)
+	var n := platform_north_z + 0.1
+	var s := platform_south_z - 0.1
+	var plat_len := s - n
+	var cz := (n + s) * 0.5
+	# tactile warning strip with raised dots, safety line and cyan edge lights along the train side
+	_sbox(Vector3(0.34, 0.008, plat_len), Vector3(-1.62, 0.004, cz), yellow, Vector3.ZERO, false)
+	var z := n + 0.12
+	while z < s:
+		for dx in [-1.72, -1.52]:
+			_sbox(Vector3(0.05, 0.016, 0.05), Vector3(dx, 0.008, z), yellow, Vector3.ZERO, false)
+		z += 0.22
+	_sbox(Vector3(0.04, 0.008, plat_len), Vector3(-1.33, 0.004, cz), white, Vector3.ZERO, false)
+	z = n + 1.0
+	while z < s:
+		_sbox(Vector3(0.1, 0.012, 0.5), Vector3(-1.84, 0.006, z), cyan, Vector3.ZERO, false)
+		z += 2.4
+	# expansion joints across the platform, worn painted bays
+	z = n + 1.2
+	while z < s:
+		_sbox(Vector3(PLATFORM_WIDTH - 0.5, 0.006, 0.035), Vector3(PLATFORM_CENTER_X, 0.003, z), seam, Vector3.ZERO, false)
+		z += 2.4
+	# boarding zone around the train door: hazard stripes and the zone outline
+	var door := _door_z()
+	for i in 10:
+		_sbox(Vector3(0.1, 0.01, 0.46), Vector3(-1.05 + float(i) * 0.0, 0.005, door - 1.6 + float(i) * 0.36), yellow if i % 2 == 0 else seam, Vector3(0, 0.6, 0), false)
+	_sbox(Vector3(1.6, 0.01, 0.05), Vector3(-0.9, 0.005, door - 1.0), cyan, Vector3.ZERO, false)
+	_sbox(Vector3(1.6, 0.01, 0.05), Vector3(-0.9, 0.005, door + 1.0), cyan, Vector3.ZERO, false)
+	# painted text on the floor
+	for tz in [door - 3.5, door + 3.5]:
+		if tz > n + 1.0 and tz < s - 1.0:
+			_text3d("MIND THE GAP", Vector3(-1.0, 0.014, tz), Vector3(-90, 90, 0), 70, Color(0.9, 0.7, 0.2, 0.9), 0.0056)
+	_text3d("PLATFORM 9", Vector3(4.2, 0.014, platform_south_z - 5.5), Vector3(-90, 0, 0), 120, Color(0.85, 0.87, 0.9, 0.75), 0.008)
+
+# ---------------------------------------------------------------- clutter and snow
+
+func _build_clutter() -> void:
+	var case_a := _mat(Color(0.32, 0.12, 0.10), 0.2, 0.6)
+	var case_b := _mat(Color(0.10, 0.20, 0.30), 0.2, 0.6)
+	var case_c := _mat(Color(0.30, 0.26, 0.14), 0.1, 0.7)
+	var strap := _mat(Color(0.05, 0.05, 0.06), 0.2, 0.6)
+	var crate := _mat(Color(0.28, 0.20, 0.12), 0.0, 0.8)
+	var crate_band := _mat(Color(0.12, 0.13, 0.14), 0.6, 0.5)
+	var metal := _mat(Color(0.22, 0.25, 0.27), 0.6, 0.5)
+	var rust := _mat(Color(0.30, 0.14, 0.07), 0.5, 0.7)
+	var snow := _mat(Color(0.86, 0.90, 0.96), 0.0, 0.9)
+	var wheel := _mat(Color(0.04, 0.04, 0.05), 0.2, 0.8)
+	# luggage cart by the office, loaded with suitcases
+	var cart := Vector3(-1.1, 0.0, -3.9)
+	_sbox(Vector3(0.9, 0.05, 1.5), cart + Vector3(0, 0.32, 0), metal)
+	for sx in [-0.4, 0.4]:
+		_sbox(Vector3(0.04, 0.9, 0.04), cart + Vector3(sx, 0.75, 0.7), metal)
+		_scyl(0.1, 0.06, cart + Vector3(sx, 0.1, 0.6), wheel, Vector3(0, 0, PI * 0.5))
+		_scyl(0.1, 0.06, cart + Vector3(sx, 0.1, -0.6), wheel, Vector3(0, 0, PI * 0.5))
+	_rod(cart + Vector3(-0.4, 1.2, 0.7), cart + Vector3(0.4, 1.2, 0.7), 0.02, metal)
+	_sbox(Vector3(0.7, 0.45, 0.28), cart + Vector3(0, 0.58, 0.2), case_a)
+	_sbox(Vector3(0.72, 0.04, 0.3), cart + Vector3(0, 0.58, 0.2), strap)
+	_sbox(Vector3(0.6, 0.36, 0.26), cart + Vector3(0.02, 0.99, 0.2), case_b, Vector3(0, 0.15, 0))
+	_sbox(Vector3(0.5, 0.3, 0.3), cart + Vector3(-0.1, 0.55, -0.35), case_c, Vector3(0, -0.2, 0))
+	_add_col(cart + Vector3(0, 0.6, 0), Vector3(1.0, 1.2, 1.6))
+	# cargo crates and barrels, stacked in the south half along the east edge
+	var z := 6.0 + _bench_gap() * 0.5 - 0.6 # between two benches
+	while z < platform_south_z - 3.0:
+		var p := Vector3(6.55, 0.0, z)
+		_sbox(Vector3(0.9, 0.7, 0.9), p + Vector3(0, 0.35, 0), crate, Vector3(0, _dec_rng.randf_range(-0.2, 0.2), 0))
+		for bz in [-0.3, 0.3]:
+			_sbox(Vector3(0.94, 0.06, 0.06), p + Vector3(0, 0.35, bz), crate_band)
+		_sbox(Vector3(0.7, 0.5, 0.7), p + Vector3(0.05, 0.95, 0.0), crate, Vector3(0, 0.35, 0))
+		_sbox(Vector3(0.74, 0.04, 0.74), p + Vector3(0.05, 1.21, 0.0), snow, Vector3(0, 0.35, 0), false)
+		_scyl(0.28, 0.85, p + Vector3(0.1, 0.42, 1.0), rust)
+		_scyl(0.3, 0.05, p + Vector3(0.1, 0.86, 1.0), snow, Vector3.ZERO, false)
+		_scyl(0.28, 0.85, p + Vector3(-0.3, 0.42, 1.45), metal)
+		_add_col(p + Vector3(0, 0.6, 0.6), Vector3(1.0, 1.2, 2.4))
+		z += _bench_gap() * 2.0
+	# newspaper stand + sandbags + a lit info totem down the platform
+	var np := Vector3(-1.2, 0.0, 6.5)
+	_sbox(Vector3(0.5, 0.95, 0.45), np + Vector3(0, 0.475, 0), _mat(Color(0.10, 0.28, 0.42), 0.4, 0.5))
+	_sbox(Vector3(0.44, 0.42, 0.02), np + Vector3(0.0, 0.62, 0.23), _glow_mat(Color(1.2, 1.3, 1.4)), Vector3.ZERO, false)
+	_sbox(Vector3(0.54, 0.03, 0.5), np + Vector3(0, 0.97, 0), snow, Vector3.ZERO, false)
+	_add_col(np + Vector3(0, 0.5, 0), Vector3(0.55, 1.0, 0.5))
+	_build_info_totem(Vector3(6.1, 0.0, platform_south_z - 3.0))
+
+func _build_info_totem(p: Vector3) -> void:
+	var dark := _mat(Color(0.06, 0.07, 0.09), 0.55, 0.45)
+	var alu := _mat(Color(0.46, 0.49, 0.53), 0.8, 0.35)
+	var cyan := _glow_mat(accent_cyan)
+	_sbox(Vector3(0.9, 2.1, 0.14), p + Vector3(0, 1.05, 0), dark)
+	_sbox(Vector3(0.96, 0.04, 0.16), p + Vector3(0, 2.12, 0), cyan, Vector3.ZERO, false)
+	_sbox(Vector3(0.78, 1.5, 0.02), p + Vector3(0, 1.15, 0.075), _mat(Color(0.04, 0.14, 0.18), 0.2, 0.3))
+	_text3d("EXIT TO CAR 1000", Vector3(p.x, p.y + 1.7, p.z + 0.09), Vector3.ZERO, 34, Color(0.88, 1.0, 1.0), 0.0042)
+	_text3d("NO RETURN AFTER\nBOARDING", Vector3(p.x, p.y + 1.35, p.z + 0.09), Vector3.ZERO, 28, Color(1.0, 0.72, 0.42), 0.0042)
+	_text3d("THE TRAIN DOES\nNOT STOP", Vector3(p.x, p.y + 0.95, p.z + 0.09), Vector3.ZERO, 28, Color(0.7, 1.0, 1.0), 0.0042)
+	_sbox(Vector3(1.0, 0.2, 0.3), p + Vector3(0, 0.1, 0), alu)
+	_add_col(p + Vector3(0, 1.0, 0), Vector3(1.0, 2.0, 0.3))
+	_omni(p + Vector3(0, 1.4, 0.8), cool_light_color, 0.5, 3.5)
+	_light_pool(p + Vector3(0, 0, 1.0), 1.6, cool_light_color)
+
+func _build_snow_drifts() -> void:
+	var snow := _mat(Color(0.88, 0.92, 0.98), 0.0, 0.92)
+	var n := platform_north_z
+	var s := platform_south_z
+	var placed := 0
+	var guard := 0
+	while placed < snow_drift_count and guard < snow_drift_count * 6:
+		guard += 1
+		var edge := _dec_rng.randi() % 3
+		var x := 0.0
+		if edge == 0:
+			x = _dec_rng.randf_range(6.3, 7.2) # sea side, against the railing
+		elif edge == 1:
+			x = _dec_rng.randf_range(-1.9, -1.15) # train side, next to the tactile strip
+		else:
+			x = _dec_rng.randf_range(-0.5, 6.5)
+		var z := _dec_rng.randf_range(n + 0.4, s - 0.4)
+		if edge == 2 and z > SHELTER_Z1 + 1.0 and _dec_rng.randf() < 0.75:
+			continue # keep the fighting space mostly clear in the middle
+		var r := _dec_rng.randf_range(0.25, 0.6)
+		var sm := SphereMesh.new()
+		sm.radius = 1.0
+		sm.height = 2.0
+		sm.radial_segments = 12
+		sm.rings = 6
+		sm.material = snow
+		var mi := MeshInstance3D.new()
+		mi.mesh = sm
+		mi.position = Vector3(x, 0.0, z)
+		mi.scale = Vector3(r, r * 0.2, r * _dec_rng.randf_range(0.9, 1.9))
+		mi.rotation.y = _dec_rng.randf() * TAU
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_shelter_root.add_child(mi)
+		placed += 1
