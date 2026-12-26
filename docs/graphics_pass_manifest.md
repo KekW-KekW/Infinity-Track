@@ -12,8 +12,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 - [ ] **ocean_car_1** (pair 1) - Flooded ocean car, techno sharks/eels | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **mirror_car_1** (pair 2) - Mirror car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **treasure_car_1** (pair 2) - Treasure car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **casino_car_1** (pair 3) - Casino | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **ikea_car_1** (pair 3) - IKEA store | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **casino_car_1** (pair 3) - Casino | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X  (tier 2; N skipped: plush carpet/wood floor is flat and collision-matched; W skipped: no water; F = scattered dropped chips/cards; X = NPC/dealer PBR+rim via apply_enemy_look; fake_glow not added, neon already has its own lights)
+- [x] **ikea_car_1** (pair 3) - IKEA store | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [ ]E [x]A [x]G [x]X  (tier 2; N skipped: polished concrete floor must match collision; W skipped: no water, slush decals only; E skipped: lamps/signs already emissive; F = slush + cardboard scrap scatter; bump kept gentle via normal_bump_strength 0.3; mannequins get enemy_cloth look)
 - [ ] **asylum_car_1** (pair 4) - Undead Asylum arena (first visit) | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **mario_car_1** (pair 4) - Warp Pipe side-scroller | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **hivemind_car_1** (pair 5) - Hivemind | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X

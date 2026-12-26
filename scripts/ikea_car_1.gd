@@ -14,6 +14,7 @@ extends "res://scripts/car_base.gd"
 ## Tune from the Inspector, group "IKEA Car".
 
 const MannequinScript := preload("res://scripts/mannequin_enemy.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const Mats := preload("res://scripts/ikea_showroom_materials.gd")
 const Warehouse := preload("res://scripts/ikea_warehouse.gd")
 const IkeaNav := preload("res://scripts/ikea_nav.gd")
@@ -68,6 +69,25 @@ var hall: Node3D
 var _rng := RandomNumberGenerator.new()
 var _furniture: Dictionary = {} # model name -> [PackedScene, AABB]
 var _placards: int = 0
+
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the whole Graphics Pass on this car (graphics_kit.gd).
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var procedural_detail_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+## Strength of the procedural surface bump / colour variation on plastered walls, steel and concrete (kept gentle so the showroom stays clean).
+@export_range(0.0, 2.0, 0.05) var normal_bump_strength: float = 0.3
+@export_range(0.0, 1.0, 0.01) var albedo_variation_strength: float = 0.1
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.01) var enemy_sss_strength: float = 0.3
+@export_range(0.5, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 1.0, 0.01) var enemy_particle_amount: float = 0.5
+@export_range(0.0, 1.5, 0.05) var bloom_cap_on_telegraphs: float = 0.4
 
 func _init() -> void:
 	car_element = ikea_car_element
@@ -748,3 +768,66 @@ func _post_build() -> void:
 			"nav": nav,
 		}
 		_spawn_enemy(MannequinScript, props, Vector3(float(sp[0]) * s, 0.0, float(sp[1]) * s), float(sp[2]), "enemy_ikea_mannequin")
+	_graphics_pass.call_deferred()
+
+func _gp_env_and_sun() -> Array:
+	var we: WorldEnvironment = null
+	var key: DirectionalLight3D = null
+	for ch in get_children():
+		if ch is WorldEnvironment:
+			we = ch
+		elif ch is DirectionalLight3D:
+			key = ch
+	return [we.environment if we != null else null, key]
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+## Overcast-showroom look: cool daylight grade with warm lamp pools, cold shafts through the frosted skylights with drifting dust
+## and snow flakes, PBR upgrade of concrete / steel / wood / cardboard, slush and cardboard scraps scattered on the concrete aisles
+## (not on the white path markings' collision, just decor), fake glow under the high-bay lamps, and PBR + rim on the mannequins.
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree():
+		return
+	var es := _gp_env_and_sun()
+	var env: Environment = es[0]
+	var sun_l: DirectionalLight3D = es[1]
+	if env != null and int(c["graphics_quality_tier"]) >= 2 and GKit.SDK.forward_plus():
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = 0.008
+		env.volumetric_fog_albedo = Color(0.85, 0.9, 1.0)
+		env.volumetric_fog_length = 50.0
+		env.volumetric_fog_anisotropy = 0.6
+	GKit.apply_world(self, c, env, sun_l, {
+		"brightness": 1.02, "contrast": 1.08, "saturation": 1.04, "shadow": Color(0.9, 0.96, 1.05), "high": Color(1.05, 1.0, 0.94),
+		"god_ray": 3.0, "glow_cap": 8.0, "fog_mul": 1.0, "fog_emission": Color(0.25, 0.28, 0.34), "fog_emission_energy": 0.2})
+	GKit.dress_meshes(self, c, hall, PackedStringArray(["Player"]), 80)
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPDust", "amount": 110, "extents": Vector3(9, 3.5, 11), "size": 0.05, "lifetime": 10.0,
+			"color": Color(1.0, 0.97, 0.9, 0.35), "velocity": Vector3(0.02, -0.01, 0.0), "turbulence": 0.5})
+		GKit.ambient_particles(player, c, {"name": "GPSnowDrift", "amount": 50, "extents": Vector3(9, 4.0, 11), "size": 0.06, "lifetime": 11.0,
+			"color": Color(0.95, 0.98, 1.0, 0.5), "velocity": Vector3(0.0, -0.06, 0.0), "turbulence": 0.3})
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or hall == null:
+		return
+	var seed_ := int(c["procedural_seed"])
+	var s := ikea_car_scale
+	var slush_mat := StandardMaterial3D.new()
+	slush_mat.albedo_color = Color(0.82, 0.86, 0.9)
+	slush_mat.roughness = 0.35
+	GKit.make_sdk(self, c).apply_pbr_detail(slush_mat, "grandstand_concrete", GKit.PBR["stone"][1])
+	var card_mat := StandardMaterial3D.new()
+	card_mat.albedo_color = Color(0.55, 0.4, 0.26)
+	card_mat.roughness = 0.9
+	GKit.make_sdk(self, c).apply_pbr_detail(card_mat, "rail_wood", GKit.PBR["wood"][1])
+	var area := Rect2(-Warehouse.HW + 0.6, Warehouse.Z_S + 0.6, Warehouse.HW * 2.0 - 1.2, Warehouse.Z_N - Warehouse.Z_S - 1.2)
+	var slush_area := Rect2(area.position.x, area.end.y - 8.0, area.size.x, 8.0)  # entry end, tracked in from the snow
+	GKit.scatter(hall, c, GKit.blob_mesh(seed_ + 31, 0.14, 0.3, 0.25), slush_mat, slush_area, 90, seed_ + 32, 6.0, 10.0, Vector2(0.6, 1.8), Callable(), false, 0.0)
+	var scrap := BoxMesh.new()
+	scrap.size = Vector3(0.14, 0.012, 0.09)
+	GKit.scatter(hall, c, scrap, card_mat, area, 70, seed_ + 33, 6.0, 10.0, Vector2(0.7, 1.6), Callable(), false, 0.0)
+	for m in enemies:
+		if is_instance_valid(m):
+			GKit.apply_enemy_look(m, c, "enemy_cloth", Color(0.8, 0.95, 0.6))
