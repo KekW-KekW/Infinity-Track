@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/tools/loading_screen_screenshot_capturer.gd" id="1_capture"]
+
+[node name="LoadingScreenCaptureRoot" type="Node"]
+
+[node name="loading_screen_screenshot_capturer" type="Node" parent="."]
+script = ExtResource("1_capture")

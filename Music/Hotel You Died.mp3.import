@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://dgt62n6m64ayt"
+path="res://.godot/imported/Hotel You Died.mp3-e4bb8fec3a645367bdae9e9f9158cfe1.mp3str"
+
+[deps]
+
+source_file="res://Music/Hotel You Died.mp3"
+dest_files=["res://.godot/imported/Hotel You Died.mp3-e4bb8fec3a645367bdae9e9f9158cfe1.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

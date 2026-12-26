@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://btdnwgffx32wi"
+path="res://.godot/imported/gun shot squid game.mp3-9d0e268e5cf0308b12a42d4102ec6b7c.mp3str"
+
+[deps]
+
+source_file="res://sounds/gun shot squid game.mp3"
+dest_files=["res://.godot/imported/gun shot squid game.mp3-9d0e268e5cf0308b12a42d4102ec6b7c.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

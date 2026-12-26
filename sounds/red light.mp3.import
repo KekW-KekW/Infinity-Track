@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://b6auqml3t6el2"
+path="res://.godot/imported/red light.mp3-b82c4580b40f4930159fc13fb7c58867.mp3str"
+
+[deps]
+
+source_file="res://sounds/red light.mp3"
+dest_files=["res://.godot/imported/red light.mp3-b82c4580b40f4930159fc13fb7c58867.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

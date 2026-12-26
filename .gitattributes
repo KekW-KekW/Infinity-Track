@@ -1,0 +1,18 @@
+# Store text files with LF line endings (Godot's own convention).
+* text=auto eol=lf
+
+# Never treat these as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.glb binary
+*.fbx binary
+*.res binary
+*.scn binary
+*.mp3 binary
+*.ogg binary
+*.wav binary
+*.avi binary
+*.ttf binary
+*.woff2 binary
+*.zip binary

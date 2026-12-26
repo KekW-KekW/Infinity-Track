@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://4tyyw2lqfmmf"
+path="res://.godot/imported/52 FREE Pistol Gunshot Sound Effects Handgun Shooting SFX.mp3-280c985b748f6d03ed0e5e9ef4e63c89.mp3str"
+
+[deps]
+
+source_file="res://sounds/52 FREE Pistol Gunshot Sound Effects Handgun Shooting SFX.mp3"
+dest_files=["res://.godot/imported/52 FREE Pistol Gunshot Sound Effects Handgun Shooting SFX.mp3-280c985b748f6d03ed0e5e9ef4e63c89.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
