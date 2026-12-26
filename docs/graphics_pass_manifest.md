@@ -20,8 +20,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
   - tier 2; flat unshaded pixel art kept (linear tonemap, no ACES/SSAO/PBR/displacement on tiles by design); bloom on over-bright neon + gate fields, synthwave LUT grade, coloured fake lights on 3D models, additive lamp halos + shaft cards, data motes/sparks, flytrap PBR/rim; Rail Crawlers are pixel sprites, unchanged; noise/procedural/foliage/water skipped (flat pixel art)
 - [ ] **hivemind_car_1** (pair 5) - Hivemind | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **cat_car_1** (pair 5) - Cat car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **blocky_car_1** (pair 6) - Blocky / voxel car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **lava_car_1** (pair 6) - Lava | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **blocky_car_1** (pair 6) - Blocky / voxel car | [ ]N [ ]P [x]F [ ]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X  -- tier 2. Skipped N/P/M on purpose: voxel pixel textures stay crisp (normal maps/displacement would blur the blocky look). W: stream untouched. Added: amber/teal grade, Forward+ lantern light shafts (volumetric fog 0.012), dust motes, forge sparks, grass tufts on earth banks (MultiMesh, raycast to floor), shadowed lights capped to 4, rim/PBR/accents on every mob. Cloud-rendered only (Vulkan lavapipe).
+- [x] **lava_car_1** (pair 6) - Lava | [ ]N [x]P [x]F [ ]M [x]S [x]W [x]V [x]E [x]A [x]G [x]X  -- tier 2. Lava/rock/steel already had custom shaders (lava is the water-shader equivalent, kept; no N/M duplicate). Added: ember grade with bloom cap, soot ash + heat motes, obsidian shards + glowing clinker on platform tops (MultiMesh, no collision), shadowed lights capped, rim/PBR/ember accents on frogs, brutes, fiends. Cloud-rendered only.
 - [ ] **cryo_car_1** (pair 7) - Cryo | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **gravity_car_1** (pair 7) - Gravity | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **backrooms_car_1** (pair 8) - Backrooms | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X

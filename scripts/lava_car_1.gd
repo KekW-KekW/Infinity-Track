@@ -14,6 +14,7 @@ extends "res://scripts/car_base.gd"
 const LavaEnemy := preload("res://scripts/lava_enemy.gd")
 const LavaMaterials := preload("res://scripts/lava_materials.gd")
 const Kit := preload("res://scripts/lava_cavern_builder.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 
 ## Molten surface height; anything below LAVA_Y + 0.15 counts as touching lava.
 const LAVA_Y := -1.1
@@ -50,6 +51,16 @@ const RESPAWN_DELAY := 0.55
 ## Multiplies every lava enemy's hit points (Frog 3, Fiend 3, Brute 7 at 1.0).
 @export var enemy_hp_scale: float = 1.0
 @export_enum("Fire", "Water", "Earth") var enemy_element: String = "Fire"
+
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the Graphics Pass on this car (graphics_kit.gd). Visual only.
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 2.0, 0.05) var procedural_detail_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
 
 var _hw: float = CORRIDOR_HALF_WIDTH
 var _z_end: float = Z_MIN
@@ -850,6 +861,7 @@ func _post_build() -> void:
 			(zone["enemies"] as Array).append(e)
 		if (zone["enemies"] as Array).is_empty():
 			_mark_zone_cleared(zone)
+	_graphics_pass.call_deferred()
 	if mobs_total == 0:
 		_unlock_exit.call_deferred()
 
@@ -1052,3 +1064,61 @@ func _update_bubbles(delta: float) -> void:
 			mi.visible = false
 			Kit.burst(world_root, mi.position + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.45, 0.08), 10, 2.6, 0.08)
 			b["t"] = -randf_range(0.3, 2.0)
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+## Hot cavern grade (ember highlights, cool soot shadows, bloom capped so lava never hides a hazard edge), drifting ash and
+## heat motes around the player, instanced obsidian shards and glowing clinker on the platform tops (no collision), and PBR /
+## rim / ember accents on the volcanic mobs. Lava, rock and steel already have their own shaders, so those are left alone.
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree():
+		return
+	var we: WorldEnvironment = null
+	var key: DirectionalLight3D = null
+	for ch in get_children():
+		if ch is WorldEnvironment:
+			we = ch
+		elif ch is DirectionalLight3D:
+			key = ch
+	GKit.apply_world(self, c, we.environment if we != null else null, key, {
+		"brightness": 1.03, "contrast": 1.1, "saturation": 1.1, "shadow": Color(0.92, 0.96, 1.04), "high": Color(1.1, 1.0, 0.86),
+		"glow_cap": 6.0, "fog_mul": 1.0})
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPAsh", "amount": 130, "extents": Vector3(10, 4.0, 10), "size": 0.07, "lifetime": 9.0,
+			"color": Color(0.22, 0.2, 0.2, 0.5), "additive": false, "velocity": Vector3(0.05, 0.06, 0.0), "turbulence": 0.6})
+		GKit.ambient_particles(player, c, {"name": "GPHeatMotes", "amount": 60, "extents": Vector3(10, 3.0, 10), "size": 0.05, "lifetime": 5.0,
+			"color": Color(1.0, 0.5, 0.15, 0.85), "velocity": Vector3(0.0, 0.35, 0.0), "turbulence": 0.9})
+	for e in enemies:
+		if not is_instance_valid(e):
+			continue
+		var k := String(e.get("kind"))
+		if k == "brute":
+			GKit.apply_enemy_look(e, c, "enemy_armor", Color(1.0, 0.5, 0.2), {"kind": "embers", "color": Color(1.0, 0.45, 0.1, 0.7), "height": 1.4})
+		elif k == "fiend":
+			GKit.apply_enemy_look(e, c, "enemy_flesh", Color(1.0, 0.45, 0.15), {"kind": "embers", "color": Color(1.0, 0.5, 0.15, 0.7), "height": 1.0})
+		else:
+			GKit.apply_enemy_look(e, c, "enemy_slime", Color(1.0, 0.55, 0.2), {"kind": "steam", "color": Color(1.0, 0.7, 0.4, 0.4), "height": 0.5})
+	# instanced shards on the platform tops: needs the platform colliders in the physics space
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or world_root == null:
+		return
+	var seed_ := int(c["procedural_seed"])
+	var accept := func(lp: Vector3) -> bool:
+		return lp.y > LAVA_Y + 0.5 and _inside_platform(lp.x, lp.z, -0.5) and lp.distance_to(_safe_point) > 1.6
+	var area := Rect2(-_hw, _z_end, _hw * 2.0, Z_MAX - _z_end)
+	var shard := StandardMaterial3D.new()
+	shard.albedo_color = Color(0.07, 0.065, 0.07)
+	shard.roughness = 0.25
+	shard.metallic = 0.3
+	shard.resource_name = "obsidian"
+	GKit.make_sdk(self, c).apply_pbr_detail(shard, "grandstand_concrete", {"freq": 0.08, "bump": 1.4, "rough": 0.3, "rvar": 0.5})
+	GKit.scatter(world_root, c, GKit.blob_mesh(seed_ + 21, 0.14, 0.55, 0.55, 6, 8), shard, area, 200, seed_ + 22, SPRING_Y + 8.0, 16.0, Vector2(0.5, 1.5), accept, true, 0.35)
+	var clinker := StandardMaterial3D.new()
+	clinker.albedo_color = Color(0.1, 0.04, 0.02)
+	clinker.emission_enabled = true
+	clinker.emission = Color(1.0, 0.32, 0.06)
+	clinker.emission_energy_multiplier = 1.6
+	GKit.scatter(world_root, c, GKit.blob_mesh(seed_ + 31, 0.07, 0.5, 0.5, 5, 7), clinker, area, 70, seed_ + 32, SPRING_Y + 8.0, 16.0, Vector2(0.5, 1.2), accept, false, 0.3)
