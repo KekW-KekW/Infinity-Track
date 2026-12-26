@@ -1409,7 +1409,8 @@ func _mk_infield() -> void:
 func _mk_gate() -> void:
 	var gate := _group(world_root, "StartingGate", Vector3(_gate_x, 0.0, turn_radius))
 	var steel := _textured(Color(0.2, 0.42, 0.3), 0.45, 0.6, 0.5, "rail_painted_metal")
-	var pad := _paint(Color(0.12, 0.13, 0.15), 0.75, 0.0, false, "kart_rubber_tire")
+	var pad := _paint(Color(0.12, 0.13, 0.15), 0.75)
+	_kit.apply_pbr_detail(pad, "kart_rubber_tire", {"uv": 0.7, "bump": 0.6})
 	var chrome := _paint(Color(0.85, 0.87, 0.9), 0.2, 1.0)
 	var rear := -2.0
 	var front := 2.65

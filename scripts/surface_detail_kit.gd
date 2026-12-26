@@ -131,8 +131,8 @@ void fragment() {
 	float a = texture(noise_a, p + vec2(t, t * 0.6)).r;
 	float b = texture(noise_b, p * 1.37 + vec2(-t * 0.8, t * 0.5)).r;
 	// cellular F2-F1 is ~0 on cell borders: min-blend the two layers, then invert so the borders glow as a caustic net
-	float c = smoothstep(0.62, 0.95, 1.0 - min(a, b));
-	ALBEDO = tint * c * c * strength * 2.2;
+	float c = smoothstep(0.86, 1.0, 1.0 - min(a, b));
+	ALBEDO = tint * c * c * strength * 1.4;
 }
 """
 
