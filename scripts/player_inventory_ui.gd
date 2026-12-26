@@ -83,7 +83,7 @@ var _state: Dictionary = {}
 var _font: Font
 var _tex_cache: Dictionary = {}
 var _white_key_mat: ShaderMaterial
-var _toggle_key_label: String = "I"
+var _toggle_key_label: String = "TAB"
 
 var _backdrop: ColorRect
 var _root_control: Control
@@ -200,12 +200,12 @@ func set_open(open: bool) -> void:
 		tw.tween_property(_panel, "scale", Vector2.ONE * _effective_scale(), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 ## Called by player.gd with the saved state. Normalizes it (grid, armor, starting weapon, notes) and renders it.
-func refresh_from_state(inv_state: Dictionary, toggle_key_label: String = "I") -> void:
+func refresh_from_state(inv_state: Dictionary, toggle_key_label: String = "Tab") -> void:
 	if _panel == null:
 		_build_ui()
 	_toggle_key_label = toggle_key_label.strip_edges().to_upper()
 	if _toggle_key_label == "":
-		_toggle_key_label = "I"
+		_toggle_key_label = "TAB"
 	_close_btn.text = "CLOSE [%s]" % _toggle_key_label
 	_footer_label.text = "PRESS [%s] OR [ESC] TO CLOSE  //  DRAG, CLICK OR RIGHT-CLICK TO EQUIP  //  HOVER + [X] TO SCRAP" % _toggle_key_label
 	_state = inv_state.duplicate(true)

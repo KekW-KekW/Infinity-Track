@@ -107,7 +107,7 @@ const DEFAULT_WEAPON_MODELS := {
 	set(value):
 		weapon_hand_scale = value
 		_apply_weapon_mount_transform()
-@export var inventory_toggle_key: String = "I"
+@export var inventory_toggle_key: String = "Tab"
 ## Key that swaps the held weapon with the offhand item (grenades for now).
 @export var offhand_swap_key: String = "G"
 ## Mouse wheel (either direction) also toggles the G item in / out of hand, same as the G key.
@@ -688,10 +688,10 @@ func _is_offhand_swap_event(event: InputEventKey) -> bool:
 func _is_inventory_toggle_event(event: InputEventKey) -> bool:
 	var key_str := inventory_toggle_key.strip_edges().to_upper()
 	if key_str == "":
-		key_str = "I"
+		key_str = "Tab"
 	var target_code := OS.find_keycode_from_string(key_str)
 	if target_code == KEY_NONE:
-		target_code = KEY_I
+		target_code = KEY_TAB
 	return event.keycode == target_code or event.physical_keycode == target_code
 
 func _setup_character_rim() -> void:

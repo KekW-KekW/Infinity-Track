@@ -23,6 +23,8 @@ const RelicFx := preload("res://scripts/relics_poc/relic_fx.gd")
 @export var relic_slot_gap: float = 4.0
 @export var relic_bar_layer: int = 21
 ## Hold to open the full totem manifest.
+## The full totem manifest menu (hold relic_inspect_key) is switched off: Tab now opens the inventory.
+@export var manifest_enabled: bool = false
 @export var relic_inspect_key: String = "Tab"
 @export var relic_tooltip_width: float = 300.0
 @export_group("Totem Bar In Inventory")
@@ -745,6 +747,9 @@ func _process(_delta: float) -> void:
 	_update_hover()
 
 func _tick_manifest() -> void:
+	if not manifest_enabled:
+		_manifest.visible = false
+		return
 	var code := OS.find_keycode_from_string(relic_inspect_key)
 	_manifest.visible = code != KEY_NONE and Input.is_key_pressed(code)
 	if _manifest.visible:
