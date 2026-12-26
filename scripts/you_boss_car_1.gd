@@ -110,6 +110,12 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 ## The starting hub's "CAR 999 - BOARDING" sign and its vending machine, kept so this station matches the hub.
 @export var keep_hub_boarding_sign: bool = true
 @export var keep_hub_vending_machine: bool = true
+## Text on both signs (the boarding sign under the canopy and the sign mounted by the train door), in red.
+@export var sign_text: String = "TIMES UP"
+@export var sign_text_color: Color = Color(1.0, 0.08, 0.06)
+@export var sign_text_outline: Color = Color(0.30, 0.0, 0.0)
+@export var door_sign_enabled: bool = true
+@export var door_sign_pixel_size: float = 0.0034
 @export var station_name_text: String = "INFINITY TRACK"
 @export var station_sub_text: String = "PLATFORM 9  //  LAST DEPARTURE"
 @export var canopy_height: float = 3.95
@@ -215,6 +221,9 @@ func _ready() -> void:
 	_enhance_hub_materials()
 	_apply_station_look()
 	_build_station_shelter()
+	_restyle_boarding_sign()
+	if door_sign_enabled:
+		_build_door_sign()
 	var vend_col := get_node_or_null("Platform/VendingPillarCol") as CollisionShape3D
 	if vend_col != null and not keep_hub_vending_machine:
 		vend_col.disabled = true
@@ -236,6 +245,34 @@ func _ready() -> void:
 	_set_prompt("LEFT CLICK TO SLASH // SOMEONE IS ON THE BENCH")
 	entry_flash.color = Color(0.02, 0.04, 0.08, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.8)
+
+func _restyle_boarding_sign() -> void:
+	var bs := get_node_or_null("BoardingSign3D")
+	if bs == null:
+		return
+	for l in bs.find_children("*", "Label3D", true, false):
+		var lab := l as Label3D
+		lab.text = sign_text
+		lab.modulate = sign_text_color
+		lab.outline_modulate = sign_text_outline
+
+## The hub's wall sign beside the train door (entrance_sign.gd), with its text replaced and its "press E" reading switched off.
+func _build_door_sign() -> void:
+	var es := Node3D.new()
+	es.name = "EntranceSign"
+	es.set_script(load("res://scripts/entrance_sign.gd"))
+	add_child(es)
+	es.set_process(false)
+	es.set_process_unhandled_input(false)
+	for c in es.get_children():
+		if c is CanvasLayer:
+			(c as CanvasLayer).visible = false
+	for l in es.find_children("*", "Label3D", true, false):
+		var lab := l as Label3D
+		lab.text = sign_text
+		lab.modulate = sign_text_color
+		lab.outline_modulate = sign_text_outline
+		lab.pixel_size = door_sign_pixel_size
 
 ## The hub's own vending machine, unless keep_hub_vending_machine is turned off.
 func _build_station_vending_machine() -> void:
