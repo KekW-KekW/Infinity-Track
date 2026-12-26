@@ -12,6 +12,7 @@ const BarrelScript := preload("res://scripts/hivemind_barrel.gd")
 const Builder := preload("res://scripts/hivemind_builder.gd")
 const Mats := preload("res://scripts/hivemind_materials.gd")
 const Nav := preload("res://scripts/hivemind_nav.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const INK_LAYER := 1 << 19
 
 ## Barrels: picture y, picture x, deck height.
@@ -92,6 +93,21 @@ const CHEST_SPOTS := [[668.0, 415.0], [1262.0, 940.0], [770.0, 700.0], [1170.0, 
 @export_range(0.0, 4.0, 0.05) var lamp_brightness: float = 1.0
 ## Strength of the drawn ink outlines (0 = off).
 @export_range(0.0, 1.0, 0.05) var ink_outline_strength: float = 0.85
+
+@export_group("Graphics Pass")
+## Master switch of the graphics pass (grade, shadows budget, particles, debris, enemy accents). Visual only.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 3.0, 0.05) var ambient_particle_amount: float = 1.0
+## Density of the instanced floor debris (brood pebbles and glowing filaments).
+@export_range(0.0, 3.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var foliage_wind_strength: float = 0.5
+@export_range(0.0, 1.0, 0.05) var enemy_particle_amount: float = 0.5
+@export_range(0, 4) var max_shadowed_local_lights: int = 4
+@export_range(0.0, 1.0, 0.05) var emissive_fake_light_strength: float = 0.5
 
 var host_ref: Node3D = null
 var host_down: bool = true
@@ -613,6 +629,7 @@ func _unit_props(k: int) -> Dictionary:
 	return props
 
 func _post_build() -> void:
+	_graphics_pass()
 	if player != null: # click-to-move must not auto-swing at a barrel you are just walking past
 		var skip: PackedStringArray = player.get("auto_attack_ignore_scripts")
 		skip.append("hivemind_barrel.gd")
@@ -713,3 +730,51 @@ func _spawn_hidden_chest() -> void:
 
 func _hidden_chest_material() -> Material:
 	return Mats.shader("hull", {"tex_a": Mats._train("paint_a"), "tex_n": Mats._train("paint_n"), "rust_a": Mats._train("rust_a"), "grime": Mats._train("grime"), "pen": Mats.tex("hull_ink"), "rust_amount": 0.45})
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	var env: Environment = null
+	for n in get_children():
+		if n is WorldEnvironment:
+			env = (n as WorldEnvironment).environment
+	# sickly violet grade: cool shadows, warm pink highlights; keeps the existing contrast
+	GKit.apply_world(self, c, env, null, {"brightness": 1.0, "contrast": 1.16, "saturation": 1.1, "shadow": Color(0.88, 0.84, 1.06),
+			"high": Color(1.08, 0.98, 1.04), "fog_mul": 1.0, "glow_cap": 5.0})
+	GKit.cap_shadowed_lights(c, world_root)
+	GKit.dress_meshes(self, c, world_root)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_instance_valid(player):
+		return
+	GKit.ambient_particles(player, c, {"name": "GPPollen", "amount": 150, "extents": Vector3(7.0, 2.6, 9.0), "size": 0.05, "lifetime": 8.0,
+			"color": Color(0.95, 0.82, 1.0, 0.32), "velocity": Vector3(0.03, 0.05, 0.0), "turbulence": 0.3, "range": 40.0})
+	_gp_floor_debris(c)
+	if host_ref != null and is_instance_valid(host_ref):
+		GKit.fake_glow(world_root, c, host_ref.position + Vector3(0.0, 2.6, 0.0), Color(1.0, 0.4, 0.85), 1.1, 8.0, 0.35)
+	for e in enemies:
+		if is_instance_valid(e):
+			GKit.apply_enemy_look(e, c, "enemy_flesh", Color(1.0, 0.55, 0.9), {"kind": "spores", "color": Color(0.7, 1.0, 1.0, 0.5), "amount": 0.8, "height": 0.9})
+
+## Brood pebbles and bioluminescent filaments strewn over the floor (MultiMesh, no collision), kept off the walkway and the host's platform.
+func _gp_floor_debris(c: Dictionary) -> void:
+	var za := Builder.wz(Builder.END_A)
+	var zb := Builder.wz(Builder.END_B)
+	var plat_z := Builder.wz(Builder.PLAT.x)
+	var area := Rect2(-Builder.HW + 0.5, minf(za, zb) + 1.0, (Builder.HW - 0.5) * 2.0, absf(za - zb) - 2.0)
+	var keep := func(lp: Vector3) -> bool:
+		return absf(lp.x) > Builder.DECK + 0.2 and Vector2(lp.x, lp.z - plat_z).length() > Builder.PLAT_R + 1.5
+	var sdk := GKit.make_sdk(self, c)
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(0.36, 0.2, 0.3)
+	pm.roughness = 0.35
+	pm.emission_enabled = true
+	pm.emission = Color(0.7, 0.12, 0.5)
+	pm.emission_energy_multiplier = 0.25
+	GKit._pbr_apply(sdk, pm, "stone", {"rough": 0.4})
+	GKit.scatter(world_root, c, GKit.blob_mesh(int(c["procedural_seed"]), 0.1, 0.45, 0.6), pm, area, 260, int(c["procedural_seed"]), 3.0, 8.0, Vector2(0.5, 1.5), keep, true)
+	var fm := GKit.sway_material(c, Color(0.14, 0.05, 0.16), Color(0.35, 1.0, 1.0), 1.0, 0.9)
+	GKit.scatter(world_root, c, GKit.grass_mesh(int(c["procedural_seed"]) + 3, 6, 0.38, 0.018), fm, area, 320, int(c["procedural_seed"]) + 7, 3.0, 8.0, Vector2(0.7, 1.4), keep)
