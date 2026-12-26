@@ -658,6 +658,13 @@ func _process_car(delta: float) -> void:
 
 # ---------------------------------------------------------------- enemies
 
+## Graphics Pass (visual only): see scripts/graphics_pass/broken_car_graphics.gd.
+func _attach_graphics_pass() -> void:
+	var gp := Node.new()
+	gp.name = "GraphicsPass"
+	gp.set_script(load("res://scripts/graphics_pass/broken_car_graphics.gd"))
+	add_child(gp)
+
 func _post_build() -> void:
 	for i in mini(frozen_drone_count, DRONE_SPOTS.size()):
 		var props := {
@@ -679,6 +686,7 @@ func _post_build() -> void:
 	_prepare_boss()
 	if abominable_summon_mode == SummonMode.DISTRESS_BEACON:
 		_build_beacon()
+	_attach_graphics_pass()
 
 func _hidden_chest_material() -> Material:
 	return _mats["floor"]

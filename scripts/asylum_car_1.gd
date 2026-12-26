@@ -507,11 +507,19 @@ func _spawn_hidden_chest() -> void:
 
 # ---------------------------------------------------------------- enemies
 
+## Graphics Pass (visual only): return-visit atmosphere + Undead Demon look. See scripts/graphics_pass/asylum_return_graphics.gd.
+func _attach_graphics_pass_return() -> void:
+	var gp := Node.new()
+	gp.name = "GraphicsPass"
+	gp.set_script(load("res://scripts/graphics_pass/asylum_return_graphics.gd"))
+	add_child(gp)
+
 func _post_build() -> void:
 	var s := asylum_car_scale
 	if player != null:
 		player.global_position = _hv(0.0, Court.LAND_Y + 0.05, 22.4)
 	if _return_visit:
+		_attach_graphics_pass_return()
 		return # the hall is empty: nothing left alive up here
 	var ground_c := Callable(self, "ground_at")
 	var keep_c := Callable(self, "keep_enemy_in")

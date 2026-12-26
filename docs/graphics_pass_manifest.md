@@ -46,6 +46,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 - [ ] **lost_city_car_1** (pair 15) - Lost City / Mutant | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **fishing_car_1** (pair 16) - Techno-Angler | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **kaiju_car_1** (pair 16) - Kaiju IKAZURON | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **asylum_return_car_1** (pair 17) - Undead Demon | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **broken_car_1** (pair 17) - Abominable Snowman | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [ ] **asylum_return_car_1** (pair 17) - Undead Demon | [x]N [x]P [x]F [x]M [x]S [x]W [x]V [x]E [x]A [x]G [x]X
+  - Tier 2 (compile-checked only, not rendered). Return-visit hook in asylum_car_1._post_build; helper scripts/graphics_pass/asylum_return_graphics.gd: ACES/SSAO/PSSM, warm ash grade, thin volumetric haze + god rays (Forward+), PBR on hall + vault, ash/ember particles, Undead Demon PBR/rim/embers look. Skipped: noise displacement, procedural rubble/foliage scatter, water (floor collapses to cells, so props on it would float; no water in car).
+- [ ] **broken_car_1** (pair 17) - Abominable Snowman | [x]N [x]P [x]F [x]M [x]S [x]W [x]V [x]E [x]A [x]G [x]X
+  - Tier 2 (compile-checked only, not rendered). Hook in broken_car_1._post_build; helper scripts/graphics_pass/broken_car_graphics.gd: ACES/SSAO/PSSM, cold storm grade, existing frost haze tuned + god rays, PBR on hull meshes, instanced ice clumps (MultiMesh), ice glint particles, drones/zombies/Snowman PBR+rim+accents. Skipped: water (none), displacement (floor is collision-matched).
 - [ ] **you_boss_car_1** (pair 18) - You (mirror boss) | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
