@@ -16,7 +16,7 @@ const Kit := preload("res://scripts/pirate_kit.gd")
 const M := preload("res://scripts/casino_materials.gd")
 const GUNSHOT := "res://sounds/gun shot squid game.mp3"
 const FONT_PATH := "res://fonts/frosty_ui.tres"
-## The despair gambler's spoken line: typed out letter by letter, floating this far above his head (1 ft = 0.3048 m).
+## The despair gambler's spoken line: typed out letter by letter, floating this far above his head (3 ft = 0.9144 m).
 @export var despair_line_text: String = "this can't be"
 @export var despair_line_height: float = 0.9144
 @export var despair_line_char_time: float = 0.09
@@ -619,7 +619,7 @@ func _despair() -> void:
 		croupier.locked = false
 		croupier.set_base(&"idle", 1.0)
 
-## Joe's line, typed out one letter at a time 1 ft above his head (only him, only in the despair scene).
+## Joe's line, typed out one letter at a time 3 ft above his head (only him, only in the despair scene).
 func _say_despair_line() -> void:
 	_line = Label3D.new()
 	_line.top_level = true
