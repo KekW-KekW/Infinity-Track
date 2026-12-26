@@ -23,6 +23,7 @@ const K_FLYTRAP := 0
 const K_FLOWER := 1
 const K_TICK := 2
 const CYAN := Color(0.3, 1.9, 2.1)
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 
 @export_group("Biodome Forest")
 ## Size of the whole dome and everything in it (1 = as laid out from the picture).
@@ -92,6 +93,24 @@ const CYAN := Color(0.3, 1.9, 2.1)
 
 var L: Layout
 var props: Props
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the whole Graphics Pass on this car (graphics_kit.gd).
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 1.0, 0.01) var foliage_wind_strength: float = 0.4
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.5, 3.0, 0.05) var emission_energy_scale: float = 1.0
+@export_range(0.5, 2.0, 0.05) var tonemap_exposure: float = 1.1
+@export_range(0.0, 1.5, 0.05) var glow_intensity: float = 0.6
+@export_range(0.0, 1.0, 0.01) var enemy_sss_strength: float = 0.3
+@export_range(0.5, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 1.0, 0.01) var enemy_particle_amount: float = 0.5
+@export_range(0.0, 1.5, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+
 var flora: Flora
 var dome: Dome
 var monster: Node3D
@@ -281,6 +300,7 @@ func _post_build() -> void:
 		"root_homing": forest_miniboss_root_homing, "spore_lead": forest_miniboss_spore_lead, "spore_homing": forest_miniboss_spore_homing,
 	}, hp, atan2(start.x - hp.x, start.z - hp.z), "forest_monster")
 	_update_counter()
+	_graphics_pass.call_deferred()
 
 func _on_enemy_defeated(e: Node3D) -> void:
 	mobs_defeated += 1
@@ -351,3 +371,51 @@ func _hidden_chest_pos() -> Vector3:
 
 func _spawn_hidden_chest() -> void:
 	HiddenChest.spawn(self, _hidden_chest_pos(), 2.1)
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+## Dome-forest look: green-teal grade with warm light shafts, PBR upgrade of the plain materials, pollen and fireflies around the
+## player, instanced ground cover and pebbles on the real collision floor, and PBR / rim / spore accents on every enemy.
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree():
+		return
+	var we: WorldEnvironment = null
+	for ch in get_children():
+		if ch is WorldEnvironment:
+			we = ch
+	GKit.apply_world(self, c, we.environment if we != null else null, sun, {
+		"brightness": 1.04, "contrast": 1.08, "saturation": 1.12, "shadow": Color(0.86, 1.0, 0.97), "high": Color(1.06, 1.0, 0.86),
+		"god_ray": 1.5, "glow_cap": 8.0, "fog_mul": 1.0})
+	GKit.dress_meshes(self, c, world_root, PackedStringArray(["Player"]))
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPPollen", "amount": 150, "extents": Vector3(9, 3.5, 9), "size": 0.07, "lifetime": 8.0,
+			"color": Color(1.0, 0.95, 0.6, 0.32), "velocity": Vector3(0.05, 0.03, 0.02), "turbulence": 0.5})
+		GKit.ambient_particles(player, c, {"name": "GPFireflies", "amount": 26, "extents": Vector3(10, 2.5, 10), "size": 0.13, "lifetime": 6.0,
+			"color": Color(0.55, 1.0, 0.7, 0.9), "velocity": Vector3(0.0, 0.02, 0.0), "turbulence": 0.9})
+	# ground cover needs the floor collision to exist in the physics space
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or world_root == null:
+		return
+	var accept := func(lp: Vector3) -> bool:
+		if not L.walkable(lp.x, lp.z, 0.2):
+			return false
+		var sn := L.stream_near(lp.x, lp.z)
+		return float(sn[0]) > float(sn[2]) + 0.9
+	var area := Rect2(-16.0 * L.s, (Layout.Z_EXIT + 1.5) * L.s, 32.0 * L.s, 62.0 * L.s)
+	var seed_ := int(c["procedural_seed"])
+	GKit.scatter(world_root, c, GKit.grass_mesh(seed_, 8, 0.26, 0.03), GKit.sway_material(c, Color(0.06, 0.2, 0.05), Color(0.42, 0.62, 0.2)), area, 1100, seed_ + 1, 30.0, 60.0, Vector2(0.7, 1.4), accept)
+	GKit.scatter(world_root, c, GKit.grass_mesh(seed_ + 5, 5, 0.5, 0.05), GKit.sway_material(c, Color(0.05, 0.22, 0.1), Color(0.3, 0.7, 0.35), 1.3, 0.15), area, 120, seed_ + 2, 30.0, 60.0, Vector2(0.7, 1.3), accept)
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.albedo_color = Color(0.4, 0.42, 0.38)
+	rock_mat.roughness = 0.92
+	GKit.make_sdk(self, c).apply_pbr_detail(rock_mat, "grandstand_concrete", GKit.PBR["stone"][1])
+	GKit.scatter(world_root, c, GKit.blob_mesh(seed_ + 9, 0.16, 0.4, 0.6), rock_mat, area, 120, seed_ + 3, 30.0, 60.0, Vector2(0.5, 1.6), accept, true, 0.3)
+	# enemies and the miniboss (shared enemy base scripts are untouched: only the materials are mutated)
+	for e in _jungle:
+		if is_instance_valid(e):
+			GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.4, 1.0, 0.6), {"kind": "spores", "color": Color(0.7, 1.0, 0.5, 0.6), "height": 0.9})
+	if monster != null and is_instance_valid(monster):
+		GKit.apply_enemy_look(monster, c, "enemy_bark", Color(0.6, 1.0, 0.4), {"kind": "spores", "color": Color(0.6, 1.0, 0.4, 0.5), "height": 1.4, "amount": 1.5})

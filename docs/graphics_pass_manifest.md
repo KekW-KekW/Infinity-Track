@@ -8,8 +8,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 
 ## Regular cars
 
-- [ ] **jungle_car_1** (pair 1) - Biodome Forest (Earth), Forest Monster miniboss | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **ocean_car_1** (pair 1) - Flooded ocean car, techno sharks/eels | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **jungle_car_1** (pair 1) - Biodome Forest (Earth), Forest Monster miniboss | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X  (tier 2; N skipped: ground must match collision; W skipped: stream keeps its existing water shader; F = short sway grass + rocks via MultiMesh; exposure/glow/emission exports tuned down to tame the glow cluster; plant enemies get PBR/rim/spores)
+- [x] **ocean_car_1** (pair 1) - Flooded ocean car, techno sharks/eels | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X  (tier 2; N skipped: seabed must match collision; W skipped: no surface water; F = seabed grass/kelp/pebbles; exposure 1.55, emission 1.7, glow 0.95, sun comp 1.45 retuned to match the before still; sharks/eels get PBR/rim/bubbles)
 - [ ] **mirror_car_1** (pair 2) - Mirror car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **treasure_car_1** (pair 2) - Treasure car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [x] **casino_car_1** (pair 3) - Casino | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X  (tier 2; N skipped: plush carpet/wood floor is flat and collision-matched; W skipped: no water; F = scattered dropped chips/cards; X = NPC/dealer PBR+rim via apply_enemy_look; fake_glow not added, neon already has its own lights)

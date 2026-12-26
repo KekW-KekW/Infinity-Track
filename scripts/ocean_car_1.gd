@@ -27,6 +27,7 @@ const Flora := preload("res://scripts/ocean_flora.gd")
 const Outside := preload("res://scripts/ocean_outside.gd")
 const HiddenChest := preload("res://scripts/hidden_chest.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const SEA_DIR := "res://assets/ocean/"
 const EXIT_SUB_TEXT_DEFAULT := "RETURN TO STATION // OCEAN CAR"
 
@@ -209,6 +210,7 @@ func _ready() -> void:
 	_build_exit()
 	_apply_water()
 	_spawn_enemies()
+	_graphics_pass.call_deferred()
 	HiddenChest.spawn(self, Vector3(8.6, 0.0, -66.0), -0.8, Rect2(-11.5, -68.5, 23.0, 84.5)) # small hidden chest somewhere on the seabed
 	_build_hud()
 
@@ -1310,3 +1312,62 @@ func _spawn_slash_arc(dir_sign: float) -> void:
 	var tw := create_tween()
 	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("progress", v), 0.0, 1.0, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN) # keeps pace with the blade
 	tw.tween_callback(pivot.queue_free)
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the whole Graphics Pass on this car (graphics_kit.gd).
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 1.0, 0.01) var foliage_wind_strength: float = 0.4
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.5, 3.0, 0.05) var emission_energy_scale: float = 1.7
+@export_range(0.5, 2.0, 0.05) var tonemap_exposure: float = 1.55
+@export_range(0.0, 1.5, 0.05) var glow_intensity: float = 0.95
+@export_range(0.5, 2.0, 0.05) var aces_sun_compensation: float = 1.45
+@export_range(0.0, 1.0, 0.01) var enemy_sss_strength: float = 0.3
+@export_range(0.5, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 1.0, 0.01) var enemy_particle_amount: float = 0.5
+@export_range(0.0, 1.5, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+
+## Deep-sea look (visual only): teal grade, stronger shafts from the surface, glowing plankton and silt around the swimmer,
+## instanced seabed pebbles / seagrass / kelp on the real seabed collision, PBR + cyan rim + bubble accents on sharks and eels.
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree():
+		return
+	var light := get_node_or_null("WaterLight") as DirectionalLight3D
+	GKit.apply_world(self, c, water_env, light, {
+		"brightness": 1.03, "contrast": 1.1, "saturation": 1.1, "shadow": Color(0.8, 0.98, 1.08), "high": Color(0.96, 1.04, 1.04),
+		"god_ray": 1.25, "glow_cap": 8.0, "fog_mul": 1.0})
+	var world := get_node_or_null("OceanCarWorld")
+	if world != null:
+		GKit.dress_meshes(self, c, world, PackedStringArray(["DeepSea", "Flora"]))
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPPlankton", "amount": 110, "extents": Vector3(10, 4, 10), "size": 0.06, "lifetime": 9.0,
+			"color": Color(0.35, 0.95, 1.0, 0.7), "velocity": Vector3(0.0, 0.03, -0.05), "turbulence": 0.8})
+		GKit.ambient_particles(player, c, {"name": "GPSilt", "amount": 90, "extents": Vector3(9, 3, 9), "size": 0.12, "lifetime": 10.0,
+			"color": Color(0.5, 0.8, 0.85, 0.12), "additive": false, "velocity": Vector3(0.0, 0.0, -0.08), "turbulence": 0.5})
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or world == null:
+		return
+	var area := Rect2(-CORRIDOR_HALF_WIDTH + 0.8, Z_MIN + 5.0, (CORRIDOR_HALF_WIDTH - 0.8) * 2.0, Z_MAX - Z_MIN - 9.0)
+	var seabed := func(lp: Vector3) -> bool: return lp.y < 0.9  # the bed only: never the tops of pillars, wrecks or the hull
+	var seed_ := int(c["procedural_seed"])
+	GKit.scatter(world, c, GKit.grass_mesh(seed_ + 21, 7, 0.5, 0.04), GKit.sway_material(c, Color(0.02, 0.16, 0.14), Color(0.25, 0.7, 0.55), 1.6, 0.1), area, 700, seed_ + 21, 7.0, 12.0, Vector2(0.7, 1.4), seabed)
+	GKit.scatter(world, c, GKit.grass_mesh(seed_ + 22, 4, 1.5, 0.07), GKit.sway_material(c, Color(0.02, 0.12, 0.1), Color(0.15, 0.85, 0.65), 2.0, 0.6), area, 130, seed_ + 22, 7.0, 12.0, Vector2(0.8, 1.5), seabed)
+	var pebble := StandardMaterial3D.new()
+	pebble.albedo_color = Color(0.46, 0.5, 0.48)
+	pebble.roughness = 0.85
+	GKit.make_sdk(self, c).apply_pbr_detail(pebble, "grandstand_concrete", GKit.PBR["stone"][1])
+	GKit.scatter(world, c, GKit.blob_mesh(seed_ + 23, 0.14, 0.4, 0.55), pebble, area, 170, seed_ + 23, 7.0, 12.0, Vector2(0.5, 1.8), seabed, true, 0.3)
+	for e in enemies:
+		if not is_instance_valid(e):
+			continue
+		if int(e.get("kind")) == K_SHARK:
+			GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.2, 0.9, 1.0), {"kind": "bubbles", "color": Color(0.7, 0.95, 1.0, 0.6), "height": 0.2})
+		else:
+			GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.7, 0.5, 1.0), {"kind": "sparks", "color": Color(0.6, 0.8, 1.0, 0.9), "height": 0.2})
