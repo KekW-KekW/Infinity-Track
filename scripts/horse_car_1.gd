@@ -9,7 +9,7 @@ extends "res://scripts/car_base.gd"
 
 const HorseModel := preload("res://scripts/techno_horse_model.gd")
 const DetailKit := preload("res://scripts/surface_detail_kit.gd")
-enum Phase { INTRO, COUNTDOWN, RACING, COASTING, DONE }
+enum Phase { INTRO, COUNTDOWN, RACING, COASTING, DONE, PHOTO }
 const SR := 22050.0
 
 @export_group("Race")
@@ -176,6 +176,24 @@ const SR := 22050.0
 @export_range(0.0, 1.0, 0.01) var hoof_pitch_variation: float = 0.12
 @export_range(0.0, 1.0, 0.01) var hoof_volume_variation: float = 0.22
 @export_range(0.0, 2.0, 0.01) var ui_volume: float = 0.7
+@export_group("Photo Finish")
+## The race ends the moment 3rd place crosses: 1st, 2nd and 3rd each get a flash + a snapshot from a finish-line camera, then the three photos are laid out as a tilted Polaroid collage.
+@export var photo_size: Vector2i = Vector2i(768, 512)
+@export var photo_fov: float = 38.0
+## Where the finish-line camera stands: metres to the infield side of the horse's lane, and its height.
+@export var photo_cam_inset: float = 13.0
+@export var photo_cam_height: float = 1.5
+@export var photo_flash_time: float = 0.45
+## How long the 1st / 2nd photo pops up in the corner.
+@export var photo_popup_time: float = 2.2
+## The collage closes by itself after this many seconds (any key or click closes it sooner).
+@export var photo_view_time: float = 14.0
+## Speed (m/s) at which horses that have not crossed yet are brought home after the collage.
+@export var photo_gather_speed: float = 30.0
+## Collage tilts in degrees (negative = counter-clockwise).
+@export var photo_tilt_2nd: float = -25.0
+@export var photo_tilt_1st: float = 30.0
+@export var photo_tilt_3rd: float = 2.0
 @export_group("Race Music")
 ## Play the Suno race song from GO! and pace the race, the 15 prompts and the track progress to its cues. The default car ambient song is silenced in this car.
 @export var music_sync: bool = true
@@ -470,6 +488,15 @@ var _player_horse: Dictionary = {}
 var _kicks: PackedFloat32Array = PackedFloat32Array()
 var _qte_times: PackedFloat32Array = PackedFloat32Array()
 var _music: AudioStreamPlayer
+# ---- photo finish ----
+var _photos: Dictionary = {}
+var _photo_tags: Dictionary = {}
+var _photo_t: float = 0.0
+var _photo_over: bool = false
+var _photo_open: bool = false
+var _photo_want_collage: bool = false
+var _photo_overlay: Control
+var _flash_rect: ColorRect
 var _music_t: float = 0.0
 var _qte_index: int = 0
 var _qte_active: bool = false
@@ -518,6 +545,7 @@ var _snd_miss: AudioStreamPlayer
 var _snd_prompt: AudioStreamPlayer
 var _snd_bell: AudioStreamPlayer
 var _snd_fanfare: AudioStreamPlayer
+var _snd_shutter: AudioStreamPlayer
 var _noise_tex: NoiseTexture2D
 var _kit = null  ## DetailKit (surface_detail_kit.gd)
 
@@ -1793,7 +1821,7 @@ func _advance_horses(delta: float) -> void:
 		var prev: float = h["s"]
 		var s := prev
 		if not bool(h["finished"]):
-			if bool(h["is_player"]):
+			if bool(h["is_player"]) and not h.has("rush"):
 				s = _player_s()
 			elif h.has("rush"):
 				h["rush"] = float(h["rush"]) - delta
@@ -1809,6 +1837,8 @@ func _advance_horses(delta: float) -> void:
 				h["v_fin"] = clampf((s - prev) / maxf(delta, 0.001), race_base_speed * 0.85, 40.0)
 				h["cross_s"] = s
 				h["coast"] = 0.0
+				if _finish_count <= 3 and not _photo_over:
+					_photo_cross(h, _finish_count)
 				if bool(h["is_player"]):
 					_on_player_finished()
 		else:
@@ -1953,11 +1983,15 @@ func _process_car(delta: float) -> void:
 					_play(_snd_prompt, 0.8)
 				else:
 					_start_race()
+		Phase.PHOTO:
+			_photo_t += delta
+			if _photo_open and _photo_t > photo_view_time:
+				_end_photo_finish()
 		Phase.RACING, Phase.COASTING, Phase.DONE:
 			_race_t += delta
 			_tw = _race_t - launch_time * (1.0 - exp(-_race_t / maxf(launch_time, 0.05)))
 			_advance_horses(delta)
-			if _phase == Phase.RACING:
+			if _phase == Phase.RACING and not bool(_player_horse["finished"]):
 				_update_qte(delta)
 			elif _phase == Phase.COASTING:
 				# dismount once the whole field has pulled up, so nobody gallops through the rider on foot
@@ -1992,7 +2026,7 @@ func _process_car(delta: float) -> void:
 	if _snd_crowd != null:
 		_snd_crowd.volume_db = linear_to_db(maxf(crowd_volume * (0.35 + 0.9 * _cheer), 0.0001))
 	var k: float = _player_horse["k"]
-	var running := k > 0.2 and _phase != Phase.DONE
+	var running := k > 0.2 and _phase != Phase.DONE and _phase != Phase.PHOTO
 	if _snd_hooves != null:
 		if running and not _snd_hooves.playing:
 			_snd_hooves.play()
@@ -2155,28 +2189,202 @@ func _place_for_misses(misses: int) -> int:
 	return place
 
 func _on_player_finished() -> void:
-	_phase = Phase.COASTING
 	_qte_active = false
 	_qte_root.visible = false
 	_misses = qte_count - _hits
-	_final_place = _place_for_misses(_misses)
+	if _photo_over:
+		return # the race was already ended by the photo finish; the player is just being brought home
+	# the player crossed in the top 3: payout, EXIT and the end of the race wait for the photo collage (_end_photo_finish)
+	_final_place = int(_player_horse["place"])
+	_live_pos = _final_place
+	_cheer_spike = 1.0
+	var names: Array[String] = ["", "1ST PLACE", "2ND PLACE", "3RD PLACE"]
+	_show_big(names[clampi(_final_place, 0, 3)], "PHOTO FINISH   //   MISSES %d" % _misses, Color(1.0, 0.85, 0.3) if _final_place == 1 else Color(0.5, 1.0, 1.0), 2.5)
+	_play(_snd_fanfare, 1.0)
+	_update_counter()
+	_update_tote()
+
+# ================================================================ photo finish
+
+func _photo_flash() -> void:
+	if _flash_rect == null:
+		_flash_rect = ColorRect.new()
+		_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_flash_rect.color = Color(1.0, 1.0, 1.0, 1.0)
+		_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud.add_child(_flash_rect)
+	_flash_rect.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_interval(0.05)
+	tw.tween_property(_flash_rect, "modulate:a", 0.0, photo_flash_time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+## A horse of place 1-3 has just crossed: flash, shutter, and a real snapshot from a camera standing at the line.
+func _photo_cross(h: Dictionary, place: int) -> void:
+	_photo_flash()
+	_play(_snd_shutter, randf_range(0.97, 1.03))
+	_photo_tags[place] = "No. %d%s" % [int(h["gate"]) + 1, "  (YOU)" if bool(h["is_player"]) else ""]
+	if place >= 3:
+		# race over: freeze everything where it is
+		_phase = Phase.PHOTO
+		_photo_t = 0.0
+		_qte_active = false
+		_qte_root.visible = false
+		_photo_want_collage = true
+	var lat := _race_lat(int(h["gate"]))
+	var tp: Array = _track_point(_finish_s, lat)
+	var at: Vector3 = tp[0]
+	var tan: Vector3 = tp[1]
+	var infield := -tan.cross(Vector3.UP).normalized()
+	var vp := SubViewport.new()
+	vp.size = photo_size
+	vp.world_3d = get_world_3d()
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp)
+	var cam := Camera3D.new()
+	cam.fov = photo_fov
+	cam.far = 900.0
+	vp.add_child(cam)
+	cam.current = true
+	cam.global_position = at + infield * photo_cam_inset + Vector3.UP * photo_cam_height
+	cam.look_at(at + Vector3.UP * 1.5 - tan * 0.3, Vector3.UP)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var img: Image = vp.get_texture().get_image() if is_instance_valid(vp) else null
+	if img == null or img.is_empty():
+		img = Image.create(photo_size.x, photo_size.y, false, Image.FORMAT_RGB8)
+		img.fill(Color(0.1, 0.12, 0.15))
+	if is_instance_valid(vp):
+		vp.queue_free()
+	_photos[place] = ImageTexture.create_from_image(img)
+	if place < 3:
+		_photo_popup(place)
+	elif _photos.size() >= 3:
+		await get_tree().create_timer(photo_flash_time * 0.8).timeout
+		_open_collage()
+	else:
+		pass
+
+func _make_polaroid(tex: Texture2D, place: int, pw: float) -> Panel:
+	var pad := pw * 0.045
+	var iw := pw - pad * 2.0
+	var ih := iw * float(photo_size.y) / float(photo_size.x)
+	var cap := pw * 0.15
+	var p := Panel.new()
+	p.size = Vector2(pw, pad + ih + cap)
+	p.pivot_offset = p.size * 0.5
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.96, 0.95, 0.9)
+	sb.set_corner_radius_all(int(pw * 0.012))
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	sb.shadow_size = int(pw * 0.035)
+	sb.shadow_offset = Vector2(pw * 0.015, pw * 0.02)
+	p.add_theme_stylebox_override("panel", sb)
+	var tr := TextureRect.new()
+	tr.texture = tex
+	tr.position = Vector2(pad, pad)
+	tr.size = Vector2(iw, ih)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_SCALE
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(tr)
+	var tags: Array[String] = ["", "1ST", "2ND", "3RD"]
+	var lb := Label.new()
+	lb.text = "%s     %s" % [tags[clampi(place, 0, 3)], str(_photo_tags.get(place, ""))]
+	lb.position = Vector2(0.0, pad + ih)
+	lb.size = Vector2(pw, cap)
+	_style_label(lb, int(cap * 0.55), Color(0.1, 0.1, 0.14), Color(0.0, 0.0, 0.0, 0.0))
+	p.add_child(lb)
+	return p
+
+func _photo_popup(place: int) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var pn := _make_polaroid(_photos[place], place, vs.x * 0.2)
+	var home := Vector2(vs.x - pn.size.x - vs.x * 0.03, vs.y * (0.12 if place == 1 else 0.4))
+	pn.position = home + Vector2(pn.size.x + vs.x * 0.05, 0.0)
+	pn.rotation_degrees = 5.0 if place == 1 else -4.0
+	hud.add_child(pn)
+	var tw := create_tween()
+	tw.tween_property(pn, "position", home, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(maxf(photo_popup_time - 0.6, 0.1))
+	tw.tween_property(pn, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(pn.queue_free)
+
+func _open_collage() -> void:
+	if _photo_overlay != null or _phase != Phase.PHOTO:
+		return
+	var vs := get_viewport().get_visible_rect().size
+	var ov := Control.new()
+	ov.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(ov)
+	_photo_overlay = ov
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.03, 0.05, 0.0)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ov.add_child(dim)
+	create_tween().tween_property(dim, "color:a", 0.82, 0.3)
+	var title := Label.new()
+	title.text = "PHOTO FINISH"
+	title.position = Vector2(vs.x * 0.03, vs.y * 0.03)
+	title.size = Vector2(vs.x * 0.4, 70.0)
+	_style_label(title, 54, Color(1.0, 1.0, 1.0), Color(0.02, 0.05, 0.08))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	ov.add_child(title)
+	# sketch layout: 2nd upper-left (tilted counter-clockwise), 1st upper-right (clockwise, overlapping 2nd), 3rd bottom-centre (nearly level, overlapping 2nd's bottom)
+	var order: Array[int] = [2, 1, 3]
+	var spots := {2: Vector2(0.31, 0.42), 1: Vector2(0.633, 0.38), 3: Vector2(0.5, 0.725)}
+	var tilts := {2: photo_tilt_2nd, 1: photo_tilt_1st, 3: photo_tilt_3rd}
+	for i in order.size():
+		var pl: int = order[i]
+		var pn := _make_polaroid(_photos[pl], pl, vs.x * 0.32)
+		var c: Vector2 = spots[pl]
+		pn.position = Vector2(vs.x * c.x, vs.y * c.y) - pn.size * 0.5
+		pn.rotation_degrees = float(tilts[pl])
+		pn.modulate.a = 0.0
+		pn.scale = Vector2(1.35, 1.35)
+		ov.add_child(pn)
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(pn, "modulate:a", 1.0, 0.18).set_delay(0.25 * float(i))
+		tw.tween_property(pn, "scale", Vector2.ONE, 0.3).set_delay(0.25 * float(i)).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var hint := Label.new()
+	hint.text = "PRESS ANY KEY TO CONTINUE"
+	hint.position = Vector2(vs.x * 0.62, vs.y * 0.93)
+	hint.size = Vector2(vs.x * 0.36, 40.0)
+	_style_label(hint, 26, Color(0.6, 1.0, 1.0), Color(0.02, 0.05, 0.08))
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ov.add_child(hint)
+	_photo_t = 0.0
+	_photo_open = true
+
+## Collage dismissed (or timed out): payout, bring the rest of the field home, then the usual dismount + EXIT.
+func _end_photo_finish() -> void:
+	if _phase != Phase.PHOTO or not _photo_open:
+		return
+	_photo_open = false
+	_photo_over = true
+	if _photo_overlay != null:
+		var ov := _photo_overlay
+		_photo_overlay = null
+		var tw := create_tween()
+		tw.tween_property(ov, "modulate:a", 0.0, 0.3)
+		tw.tween_callback(ov.queue_free)
+	_misses = qte_count - _hits
+	var crossed := bool(_player_horse["finished"])
+	_final_place = int(_player_horse["place"]) if crossed else maxi(_finish_count + 1, 4)
 	_live_pos = _final_place
 	_payout = DataChips.grant_horse_race_payout(_final_place)
 	_cheer_spike = 1.0
-	var names: Array[String] = ["", "1ST PLACE", "2ND PLACE", "3RD PLACE"]
-	var title: String = names[_final_place] if _final_place <= 3 else "%dTH PLACE" % _final_place
+	var title: String = ["", "1ST PLACE", "2ND PLACE", "3RD PLACE"][_final_place] if _final_place <= 3 else "%dTH PLACE" % _final_place
 	var sub: String = ("+%d DATA CHIPS" % _payout) if _payout > 0 else "NO PAYOUT // TOP 3 ONLY"
 	_show_big(title, "%s   //   MISSES %d" % [sub, _misses], Color(1.0, 0.85, 0.3) if _final_place == 1 else Color(0.5, 1.0, 1.0), 4.0)
-	_play(_snd_fanfare, 1.0 if _final_place <= 3 else 0.7)
-	# gather the horses still out on the track: same order, but all home within finish_gather_time
-	var longest := 0.0
+	if not crossed:
+		_play(_snd_fanfare, 0.7)
 	for h: Dictionary in _horses:
 		if not bool(h["finished"]):
-			longest = maxf(longest, float(h["T"]) - _tw)
-	var squeeze := minf(1.0, finish_gather_time / maxf(longest, 0.01))
-	for h2: Dictionary in _horses:
-		if not bool(h2["finished"]):
-			h2["rush"] = maxf((float(h2["T"]) - _tw) * squeeze, 0.05)
+			h["rush"] = maxf((_finish_s + 0.05 - float(h["s"])) / maxf(photo_gather_speed, 1.0), 0.5)
+	_phase = Phase.COASTING
 	_update_counter()
 	_update_tote()
 
@@ -2221,6 +2429,16 @@ func _update_tote() -> void:
 	_tote_label.text = "\n".join(lines)
 
 func _input(event: InputEvent) -> void:
+	if _phase == Phase.PHOTO:
+		var press := false
+		if event is InputEventKey:
+			press = (event as InputEventKey).pressed and not (event as InputEventKey).echo
+		elif event is InputEventMouseButton:
+			press = (event as InputEventMouseButton).pressed
+		if _photo_open and _photo_t > 0.9 and press:
+			get_viewport().set_input_as_handled()
+			_end_photo_finish()
+		return
 	if _phase != Phase.RACING or not (event is InputEventKey):
 		return
 	var ek := event as InputEventKey
@@ -2494,3 +2712,15 @@ func _mk_audio() -> void:
 			var envf := minf(t7 * 60.0, 1.0) * exp(-t7 * (5.0 if ni < 3 else 3.0))
 			fan[st + j3] = fan[st + j3] + (sin(TAU * f0 * t7) + 0.3 * sin(TAU * f0 * 2.0 * t7) + 0.15 * sin(TAU * f0 * 3.0 * t7)) * envf * 0.3
 	_snd_fanfare = _speaker(_wav(fan, false), ui_volume)
+	# camera shutter: two sharp clicks and a low thunk
+	var shn := int(SR * 0.24)
+	var shut := PackedFloat32Array()
+	shut.resize(shn)
+	for i8 in shn:
+		var t8 := float(i8) / SR
+		var v8 := (rng.randf() * 2.0 - 1.0) * exp(-t8 * 230.0) * 0.8
+		if t8 > 0.075:
+			v8 += (rng.randf() * 2.0 - 1.0) * exp(-(t8 - 0.075) * 170.0) * 0.6
+		v8 += sin(TAU * 170.0 * t8) * exp(-t8 * 55.0) * 0.35
+		shut[i8] = v8
+	_snd_shutter = _speaker(_wav(shut, false), ui_volume)
