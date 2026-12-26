@@ -789,7 +789,7 @@ func set_start_lamps(lit: int, go: bool = false) -> void:
 		var on := k < lit or go
 		lamps[k].emission = Color(0.1, 1.0, 0.25) if go else Color(1.0, 0.06, 0.03)
 		lamps[k].albedo_color = Color(0.02, 0.10, 0.03) if go else Color(0.10, 0.02, 0.02)
-		lamps[k].emission_energy_multiplier = 5.0 if on else 0.0
+		lamps[k].emission_energy_multiplier = (5.0 if on else 0.0) * Mats.emission_scale()
 
 func _spot(from: Vector3, to: Vector3, color: Color, energy: float, reach: float, angle: float) -> SpotLight3D:
 	var l := SpotLight3D.new()

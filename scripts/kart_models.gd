@@ -75,7 +75,7 @@ class Rig:
 		if glow != null:
 			glow.light_energy = 1.1 + _fire * 4.0
 		if brake != null:
-			brake.emission_energy_multiplier = 5.0 if accel < -6.0 else 0.7
+			brake.emission_energy_multiplier = (5.0 if accel < -6.0 else 0.7) * Mats.emission_scale()
 		for s in smoke:
 			s.emitting = slip > 0.35 and speed > 6.0
 

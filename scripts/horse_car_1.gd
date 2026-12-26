@@ -8,6 +8,7 @@ extends "res://scripts/car_base.gd"
 ## the place. Stadium, horses, crowd and sounds are all built in code (techno_horse_model.gd is the horse).
 
 const HorseModel := preload("res://scripts/techno_horse_model.gd")
+const DetailKit := preload("res://scripts/surface_detail_kit.gd")
 enum Phase { INTRO, COUNTDOWN, RACING, COASTING, DONE }
 const SR := 22050.0
 
@@ -88,10 +89,56 @@ const SR := 22050.0
 @export var ground_margin: float = 1500.0
 @export var sky_top_color: Color = Color(0.13, 0.33, 0.7)
 @export var sky_horizon_color: Color = Color(0.74, 0.82, 0.9)
-@export var sun_color: Color = Color(1.0, 0.95, 0.85)
+@export var sun_color: Color = Color(1.0, 0.9, 0.76)
 @export var sun_energy: float = 1.25
-@export var sun_height_deg: float = 40.0
+@export var sun_height_deg: float = 26.0
 @export var sun_yaw_deg: float = 215.0
+@export_group("Surface Detail")
+## Material / lighting pass from surface_detail_kit.gd (visual only). Master switch.
+@export var surface_detail_enabled: bool = true
+## 0 = off, 1 = low, 2 = high.
+@export_range(0, 2) var detail_quality_tier: int = 2
+@export var noise_scale: float = 1.0
+@export_range(1, 6) var noise_octaves: int = 4
+@export var noise_seed: int = 1337
+@export_range(0.0, 1.0, 0.01) var albedo_variation_strength: float = 0.25
+@export var normal_bump_strength: float = 1.0
+@export_range(0.0, 1.0, 0.01) var roughness_base: float = 0.6
+@export_range(0.0, 1.0, 0.01) var roughness_variation: float = 0.25
+@export_range(0.0, 1.0, 0.01) var kart_paint_roughness: float = 0.3
+@export_range(0.0, 1.0, 0.01) var ao_texture_strength: float = 0.6
+@export var ssao_enabled: bool = true
+@export var ssao_radius: float = 1.2
+@export var ssao_intensity: float = 1.5
+@export var sun_shadow_enabled: bool = true
+## Sun shadow reach in metres (the stands are about 100 m away, so this is wider than the kit default of 80).
+@export var shadow_max_distance: float = 120.0
+@export var shadow_blur: float = 1.5
+@export var sun_angular_distance: float = 0.6
+@export_range(1, 4) var shadow_split_count: int = 4
+@export var caustics_enabled: bool = true
+@export var caustics_speed: float = 0.15
+@export var caustics_strength: float = 0.5
+@export var caustics_scale: float = 1.0
+@export var rim_enabled: bool = true
+@export var rim_power: float = 3.0
+@export_range(0.0, 1.0, 0.01) var rim_strength: float = 0.6
+@export var emission_energy_scale: float = 1.5
+@export var glow_enabled: bool = true
+@export var glow_intensity: float = 0.8
+@export var glow_bloom: float = 0.15
+@export var glow_hdr_threshold: float = 1.0
+@export var tonemap_aces_enabled: bool = true
+@export var tonemap_exposure: float = 1.0
+@export var tonemap_white: float = 6.0
+## ACES is darker than the Filmic this car used before, so the sun energy is multiplied by this.
+@export var aces_sun_compensation: float = 1.15
+@export var sss_enabled: bool = true
+@export_range(0.0, 1.0, 0.01) var sss_strength: float = 0.35
+@export_range(0.0, 1.0, 0.01) var sss_transmittance_boost: float = 0.25
+@export_range(0.0, 1.0, 0.01) var horse_coat_dapple_strength: float = 0.3
+@export_range(0.0, 1.0, 0.01) var track_rut_depth: float = 0.6
+@export_range(0.0, 1.0, 0.01) var kart_scuff_amount: float = 0.4
 @export_group("Camera")
 @export var cam_back: float = 6.3
 @export var cam_height: float = 3.3
@@ -176,6 +223,9 @@ uniform vec3 turf_b : source_color = vec3(0.26, 0.55, 0.18);
 uniform vec3 grass_a : source_color = vec3(0.15, 0.34, 0.11);
 uniform vec3 grass_b : source_color = vec3(0.24, 0.44, 0.15);
 uniform vec3 paving : source_color = vec3(0.57, 0.56, 0.54);
+uniform float detail = 1.0;
+uniform float rut_depth = 0.6;
+uniform float damp_amt = 1.0;
 varying vec3 wp;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) {
@@ -189,6 +239,15 @@ float fbm(vec2 p) {
 	float s = 0.0;
 	for (int i = 0; i < 4; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; }
 	return s;
+}
+float hoof(vec2 q) {
+	vec2 c = floor(q);
+	vec2 f = fract(q) - 0.5;
+	vec2 off = vec2(hash(c * 1.7 + 3.1), hash(c * 2.3 + 7.9)) - 0.5;
+	vec2 d = (f - off * 0.5) * vec2(1.0, 1.3);
+	float ring = smoothstep(0.26, 0.16, length(d));
+	float notch = smoothstep(0.1, 0.2, length(d - vec2(0.0, -0.13)));
+	return step(0.62, hash(c)) * ring * notch;
 }
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
@@ -212,11 +271,13 @@ void fragment() {
 		col = mix(col, vec3(0.9), (1.0 - smoothstep(0.08, 0.14, min(t_in, turf_w - t_in))) * 0.7);
 	}
 	// paved apron between the outer rail and the stands
+	float paved = 0.0;
 	if (p.y > rad + tw * 0.5 + 1.1 && p.y < pave_far && abs(p.x) < hl + 30.0 && d_dirt > 1.1) {
 		vec2 g = abs(fract(p / 2.4) - 0.5);
 		float joint = smoothstep(0.47, 0.5, max(g.x, g.y));
 		col = paving * (0.9 + 0.18 * n2) * (1.0 - 0.3 * joint) * (0.94 + 0.12 * n3);
 		rough = 0.78;
+		paved = 1.0;
 	}
 	// harrowed dirt
 	float edge = smoothstep(0.3, -0.3, d_dirt + (n2 - 0.5) * 0.6);
@@ -225,9 +286,32 @@ void fragment() {
 	dirt *= 1.0 - 0.13 * smoothstep(tw * 0.1, -tw * 0.45, lat_c);
 	col = mix(col, dirt, edge);
 	rough = mix(rough, 1.0, edge);
-	// finish line across the home straight
+	// ---- surface detail (surface_detail_kit): lane ruts, hoof prints, damp inner edge, grass clumps and blades
+	float lane = 0.5 + 0.5 * sin(lat_c * 6.2831 / 1.9 + n1 * 5.0);
+	float ruts = (0.65 * lane + 0.35 * furrow) * edge;
+	float prints = hoof(vec2(p.x * 0.7, lat_c * 0.55)) * edge;
+	float blades = (vnoise(p * 13.0) * 0.6 + vnoise(p * 29.0) * 0.4) * (1.0 - edge) * (1.0 - paved);
+	float height = (ruts * rut_depth * 0.05 - prints * 0.035 + blades * 0.025) * detail;
+	vec2 dpx = dFdx(wp.xz);
+	vec2 dpy = dFdy(wp.xz);
+	float dhx = dFdx(height);
+	float dhy = dFdy(height);
+	float det = dpx.x * dpy.y - dpx.y * dpy.x;
+	vec2 grad = vec2(0.0);
+	if (abs(det) > 1e-9) { grad = vec2(dhx * dpy.y - dhy * dpx.y, dpx.x * dhy - dpy.x * dhx) / det; }
+	float nfade = clamp(1.0 - length(VERTEX) / 90.0, 0.0, 1.0);
+	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(-grad.x, 0.0, -grad.y, 0.0)).xyz * 3.0 * nfade);
+	float dampk = damp_amt * smoothstep(-tw * 0.1, -tw * 0.5, lat_c) * edge;
+	col *= 1.0 - detail * (0.14 * ruts * rut_depth + 0.28 * prints + 0.18 * dampk);
+	col *= mix(1.0, 0.86 + 0.3 * smoothstep(0.25, 0.75, vnoise(p * 2.6)), detail * (1.0 - edge) * (1.0 - paved));
+	rough = mix(rough, 0.5, detail * dampk * 0.7);
+	AO = 1.0 - detail * 0.5 * clamp(ruts * rut_depth * 0.6 + prints, 0.0, 1.0);
+	AO_LIGHT_AFFECT = 0.8;
+	// finish line across the home straight, painted fabric / paint worn by hooves
 	float fl = (1.0 - smoothstep(0.2, 0.3, abs(p.x - finish_x))) * step(abs(p.y - rad), tw * 0.5);
-	col = mix(col, vec3(0.95), fl * 0.9);
+	float wear = fbm(p * 6.0);
+	col = mix(col, vec3(0.95), fl * (0.9 - 0.35 * detail * smoothstep(0.35, 0.7, wear)));
+	col *= 1.0 - fl * 0.16 * detail * smoothstep(0.5, 0.8, n2);
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	SPECULAR = 0.15;
@@ -290,6 +374,9 @@ const WATER_SHADER := """shader_type spatial;
 render_mode cull_disabled;
 uniform vec3 deep : source_color = vec3(0.05, 0.2, 0.3);
 uniform vec3 shallow : source_color = vec3(0.2, 0.5, 0.58);
+uniform float rim_power = 3.0;
+uniform float rim_strength = 0.0;
+uniform float alpha = 1.0;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) {
 	vec2 i = floor(p);
@@ -305,6 +392,9 @@ void fragment() {
 	ROUGHNESS = 0.08;
 	METALLIC = 0.6;
 	NORMAL_MAP = vec3(0.5 + 0.08 * sin(n * 9.0), 0.5 + 0.08 * cos(n * 7.0), 1.0);
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), rim_power);
+	EMISSION = vec3(0.55, 0.8, 0.95) * fres * rim_strength;
+	ALPHA = alpha;
 }
 """
 
@@ -341,6 +431,9 @@ const FLAG_SHADER := """shader_type spatial;
 render_mode cull_disabled;
 uniform vec3 col_a : source_color = vec3(0.1, 0.9, 1.0);
 uniform vec3 col_b : source_color = vec3(1.0, 0.1, 0.8);
+uniform float sss_boost = 0.0;
+uniform float rim_strength = 0.0;
+uniform float weave = 0.0;
 void vertex() {
 	float k = UV.x;
 	VERTEX.z += sin(TIME * 5.0 + UV.x * 7.0 + INSTANCE_ID_F()) * 0.22 * k;
@@ -348,7 +441,11 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = mix(col_a, col_b, step(0.5, fract(UV.y * 2.0 + UV.x * 0.6)));
-	ROUGHNESS = 0.7;
+	ROUGHNESS = 0.7 + weave * 0.12 * sin(UV.x * 240.0) * sin(UV.y * 180.0);
+	// backlit cloth: light glows through it, plus a soft fresnel rim
+	BACKLIGHT = ALBEDO * sss_boost;
+	RIM = rim_strength;
+	RIM_TINT = 0.5;
 }
 """
 
@@ -422,10 +519,13 @@ var _snd_prompt: AudioStreamPlayer
 var _snd_bell: AudioStreamPlayer
 var _snd_fanfare: AudioStreamPlayer
 var _noise_tex: NoiseTexture2D
+var _kit = null  ## DetailKit (surface_detail_kit.gd)
 
 # ================================================================ theme / track maths
 
 func _init_theme() -> void:
+	_kit = DetailKit.new()
+	_kit.configure_from(self)
 	car_title = "TECHNO DERBY"
 	if car_display_name == "":
 		car_display_name = "TECHNO DERBY"
@@ -490,13 +590,15 @@ func _race_lat(gate_index: int) -> float:
 
 # ================================================================ small builders
 
-func _paint(col: Color, rough: float = 0.6, metal: float = 0.0, two_sided: bool = false) -> StandardMaterial3D:
+func _paint(col: Color, rough: float = 0.6, metal: float = 0.0, two_sided: bool = false, preset: String = "") -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = metal
 	if two_sided:
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if preset != "" and _kit != null:
+		_kit.apply_pbr_detail(m, preset)
 	return m
 
 func _lit(col: Color, energy: float) -> StandardMaterial3D:
@@ -504,12 +606,12 @@ func _lit(col: Color, energy: float) -> StandardMaterial3D:
 	m.albedo_color = col
 	m.emission_enabled = true
 	m.emission = col
-	m.emission_energy_multiplier = energy
+	m.emission_energy_multiplier = energy * (_kit.emission_scale() if _kit != null else 1.0)
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return m
 
 ## Weathered concrete / painted steel: a noise layer in world space so big surfaces never look flat.
-func _textured(col: Color, rough: float, scale: float = 0.07, metal: float = 0.0) -> StandardMaterial3D:
+func _textured(col: Color, rough: float, scale: float = 0.07, metal: float = 0.0, preset: String = "") -> StandardMaterial3D:
 	if _noise_tex == null:
 		var n := FastNoiseLite.new()
 		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -530,6 +632,8 @@ func _textured(col: Color, rough: float, scale: float = 0.07, metal: float = 0.0
 	m.uv1_triplanar = true
 	m.uv1_world_triplanar = true
 	m.uv1_scale = Vector3(scale, scale, scale)
+	if preset != "" and _kit != null:
+		_kit.apply_pbr_detail(m, preset)
 	return m
 
 func _shader_mat(code: String, params: Dictionary = {}) -> ShaderMaterial:
@@ -539,6 +643,12 @@ func _shader_mat(code: String, params: Dictionary = {}) -> ShaderMaterial:
 	m.shader = sh
 	for k: String in params.keys():
 		m.set_shader_parameter(k, params[k])
+	if _kit != null and _kit.active():
+		var es: float = _kit.emission_scale()
+		if code == RIBBON_SHADER and not params.has("energy"):
+			m.set_shader_parameter("energy", 1.5 * es)
+		elif code == SCREEN_SHADER and not params.has("tint"):
+			m.set_shader_parameter("tint", Color(0.05, 0.32, 0.55) * es)
 	return m
 
 func _mesh(parent: Node, mesh: Mesh, mat: Material, pos: Vector3 = Vector3.ZERO, shadow: bool = true) -> MeshInstance3D:
@@ -749,7 +859,27 @@ func _build_world() -> void:
 	_mk_horses()
 	_mk_audio()
 
+## 1.0 at the high tier, 0.5 at low, 0 when the detail pass is off (feeds the ground shader).
+func _detail_amount() -> float:
+	if _kit == null or not _kit.active():
+		return 0.0
+	return 1.0 if detail_quality_tier >= 2 else 0.5
+
+## Backlight strength for the roof flags (subsurface-style glow through cloth).
+func _flag_sss() -> float:
+	if _kit == null or not _kit.active() or not sss_enabled:
+		return 0.0
+	return sss_strength + sss_transmittance_boost
+
+## Pond water: fresnel rim, and see-through enough that the caustics on the bed show.
+func _water_mat() -> ShaderMaterial:
+	var on: bool = _kit != null and _kit.active()
+	var see_through: bool = on and caustics_enabled and detail_quality_tier >= 2
+	return _shader_mat(WATER_SHADER, {"rim_power": rim_power, "rim_strength": rim_strength * 0.6 if (on and rim_enabled) else 0.0, "alpha": 0.86 if see_through else 1.0})
+
 func _tune_sky_and_sun() -> void:
+	var kit_env: Environment = null
+	var kit_sun: DirectionalLight3D = null
 	for c in get_children():
 		if c is WorldEnvironment:
 			var env: Environment = (c as WorldEnvironment).environment
@@ -758,6 +888,7 @@ func _tune_sky_and_sun() -> void:
 			env.glow_hdr_threshold = 1.1
 			env.fog_sky_affect = 0.2
 			env.fog_aerial_perspective = 0.3
+			kit_env = env
 			var sm := env.sky.sky_material as ProceduralSkyMaterial
 			if sm != null:
 				sm.ground_horizon_color = Color(0.6, 0.67, 0.66)
@@ -770,12 +901,15 @@ func _tune_sky_and_sun() -> void:
 			sun.directional_shadow_max_distance = 160.0
 			sun.shadow_blur = 1.3
 			sun.light_angular_distance = 0.7
+			kit_sun = sun
+	if _kit != null:
+		_kit.tune_environment(kit_env, kit_sun)
 
 func _mk_ground() -> void:
 	var w := straight_length + chute_length + turn_radius * 2.0 + ground_margin * 2.0
 	var d := turn_radius * 2.0 + track_width + ground_margin * 2.0
 	var cx := (-_hl - chute_length + _hl + turn_radius) * 0.5
-	var mat := _shader_mat(GROUND_SHADER, {"hl": _hl, "rad": turn_radius, "tw": track_width, "chute": chute_length, "finish_x": _finish_x, "turf_w": turf_course_width, "pave_far": _stand_z + 46.0})
+	var mat := _shader_mat(GROUND_SHADER, {"hl": _hl, "rad": turn_radius, "tw": track_width, "chute": chute_length, "finish_x": _finish_x, "turf_w": turf_course_width, "pave_far": _stand_z + 46.0, "detail": _detail_amount(), "rut_depth": track_rut_depth})
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(w, d)
 	_mesh(world_root, pm, mat, Vector3(cx, 0.0, 0.0), false)
@@ -833,7 +967,7 @@ func _mk_rails() -> void:
 	_mk_rail_run(outer, false, -1.0, Color(1.0, 0.1, 0.8))
 
 func _mk_rail_run(points: PackedVector3Array, closed: bool, side_sign: float, led: Color) -> void:
-	var white := _paint(Color(0.94, 0.94, 0.91), 0.35, 0.1, true)
+	var white := _paint(Color(0.94, 0.94, 0.91), 0.35, 0.1, true, "rail_wood")
 	white.clearcoat_enabled = true
 	white.clearcoat = 0.4
 	# top rail, held out over the track on goosenecks, with an LED strip underneath
@@ -912,16 +1046,16 @@ func _seat_backs(parent: Node, x0: float, x1: float, z0: float, y0: float, rows:
 		_quad(st, Vector3(x0, y + 0.5, z), Vector3(x1, y + 0.5, z), Vector3(x1, y + 0.5, z + 0.07), Vector3(x0, y + 0.5, z + 0.07))
 		_quad(st, Vector3(x0, y + 0.24, z - 0.36), Vector3(x1, y + 0.24, z - 0.36), Vector3(x1, y + 0.24, z), Vector3(x0, y + 0.24, z))
 	st.generate_normals()
-	_mesh(parent, st.commit(), _paint(col, 0.55, 0.0, true), Vector3.ZERO, false)
+	_mesh(parent, st.commit(), _paint(col, 0.55, 0.0, true, "banner_fabric"), Vector3.ZERO, false)
 
 func _mk_grandstand() -> void:
 	var gs := _group(world_root, "Grandstand")
 	var x0 := _stand_x0
 	var x1 := _stand_x1
 	var zf := _stand_z
-	var conc := _textured(Color(0.7, 0.69, 0.66), 0.85)
-	var steel := _textured(Color(0.86, 0.87, 0.9), 0.4, 0.2, 0.5)
-	var dark := _paint(Color(0.1, 0.11, 0.14), 0.45, 0.6, true)
+	var conc := _textured(Color(0.7, 0.69, 0.66), 0.85, 0.07, 0.0, "grandstand_concrete")
+	var steel := _textured(Color(0.86, 0.87, 0.9), 0.4, 0.2, 0.5, "rail_painted_metal")
+	var dark := _paint(Color(0.1, 0.11, 0.14), 0.45, 0.6, true, "rail_painted_metal")
 	var tread := 0.9
 	# lower tier, straight off the apron
 	var lr := 0.46
@@ -979,8 +1113,8 @@ func _mk_grandstand() -> void:
 	var gz0 := zf + 5.0
 	var gz1 := roof_back - 1.0
 	var gy := lerpf(roof_front_y + 0.3, roof_y + 2.3, (gz0 - roof_front) / (roof_back + 0.8 - roof_front)) - 0.4
-	var cream := _textured(Color(0.93, 0.9, 0.82), 0.7)
-	var slate := _textured(Color(0.16, 0.24, 0.27), 0.5, 0.3, 0.3)
+	var cream := _textured(Color(0.93, 0.9, 0.82), 0.7, 0.07, 0.0, "grandstand_concrete")
+	var slate := _textured(Color(0.16, 0.24, 0.27), 0.5, 0.3, 0.3, "rail_painted_metal")
 	_mesh(gs, _extrude_x(PackedVector2Array([Vector2(gz0, gy), Vector2(gz1, gy), Vector2(gz1, gy + 4.0), Vector2((gz0 + gz1) * 0.5, gy + 7.2), Vector2(gz0, gy + 4.0)]), -15.0, 15.0), cream)
 	_mesh(gs, _extrude_x(PackedVector2Array([Vector2(gz0 - 0.6, gy + 3.8), Vector2((gz0 + gz1) * 0.5, gy + 7.6), Vector2(gz1 + 0.6, gy + 3.8), Vector2((gz0 + gz1) * 0.5, gy + 7.1)]), -15.8, 15.8), slate)
 	for sx: float in [-1.0, 1.0]:
@@ -1024,7 +1158,7 @@ func _mk_grandstand() -> void:
 	var fi := 0
 	while fx <= x1 + 0.01:
 		_tube(gs, Vector3(fx, roof_y + 2.0, roof_back), Vector3(fx, roof_y + 7.5, roof_back), 0.06, steel, 6)
-		var fm := _shader_mat(FLAG_SHADER.replace("INSTANCE_ID_F()", "%0.1f" % (float(fi) * 1.7)), {"col_a": Color(0.1, 0.9, 1.0) if fi % 2 == 0 else Color(1.0, 0.85, 0.2), "col_b": Color(1.0, 0.1, 0.8) if fi % 3 != 0 else Color(0.95, 0.95, 0.95)})
+		var fm := _shader_mat(FLAG_SHADER.replace("INSTANCE_ID_F()", "%0.1f" % (float(fi) * 1.7)), {"col_a": Color(0.1, 0.9, 1.0) if fi % 2 == 0 else Color(1.0, 0.85, 0.2), "col_b": Color(1.0, 0.1, 0.8) if fi % 3 != 0 else Color(0.95, 0.95, 0.95), "sss_boost": _flag_sss(), "rim_strength": rim_strength * 0.5 if (_kit != null and _kit.active() and rim_enabled) else 0.0, "weave": _detail_amount()})
 		_mesh(gs, flag_mesh, fm, Vector3(fx + 1.35, roof_y + 6.7, roof_back), false)
 		fx += 13.4
 		fi += 1
@@ -1158,7 +1292,11 @@ func _mk_infield() -> void:
 			st.add_vertex(p0)
 			st.set_uv(Vector2(0.5 + p1.x / (pond_rx * 2.4), 0.5 + p1.z / (pond_rx * 2.4)))
 			st.add_vertex(p1)
-		var mat: Material = _shader_mat(WATER_SHADER) if layer == 1 else _textured(Color(0.6, 0.58, 0.52), 0.8, 0.3)
+		var mat: Material = _water_mat() if layer == 1 else _textured(Color(0.6, 0.58, 0.52), 0.8, 0.3, 0.0, "grandstand_concrete")
+		if layer == 0 and _kit != null:
+			var cm: Material = _kit.caustics_material()
+			if cm != null:
+				mat.next_pass = cm
 		var pm := _mesh(inf, st.commit(), mat, pc, false)
 		if mat is StandardMaterial3D:
 			(mat as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -1201,7 +1339,7 @@ func _mk_infield() -> void:
 	# tote board facing the stands
 	var tz := free_half - 4.0
 	var tote := _group(inf, "ToteBoard", Vector3(-_hl * 0.25, 0.0, tz))
-	var frame := _paint(Color(0.08, 0.09, 0.12), 0.4, 0.7, true)
+	var frame := _paint(Color(0.08, 0.09, 0.12), 0.4, 0.7, true, "rail_painted_metal")
 	var tw := 30.0
 	for lx: float in [-tw * 0.36, tw * 0.36]:
 		_mesh(tote, HorseModel.loft([[Vector3(lx, 0.0, 0.0), 0.7, 0.5], [Vector3(lx, 2.0, 0.0), 0.5, 0.4], [Vector3(lx, 4.2, 0.0), 0.42, 0.34]], 8, {"up": Vector3.FORWARD, "cap": true}), frame)
@@ -1242,8 +1380,8 @@ func _mk_infield() -> void:
 
 func _mk_gate() -> void:
 	var gate := _group(world_root, "StartingGate", Vector3(_gate_x, 0.0, turn_radius))
-	var steel := _textured(Color(0.2, 0.42, 0.3), 0.45, 0.6, 0.5)
-	var pad := _paint(Color(0.12, 0.13, 0.15), 0.75)
+	var steel := _textured(Color(0.2, 0.42, 0.3), 0.45, 0.6, 0.5, "rail_painted_metal")
+	var pad := _paint(Color(0.12, 0.13, 0.15), 0.75, 0.0, false, "kart_rubber_tire")
 	var chrome := _paint(Color(0.85, 0.87, 0.9), 0.2, 1.0)
 	var rear := -2.0
 	var front := 2.65
@@ -1289,7 +1427,7 @@ func _mk_gate() -> void:
 	tyre.outer_radius = 0.58
 	tyre.rings = 20
 	tyre.ring_segments = 10
-	var rubber := _paint(Color(0.04, 0.04, 0.045), 0.85)
+	var rubber := _paint(Color(0.04, 0.04, 0.045), 0.85, 0.0, false, "kart_rubber_tire")
 	for wz: float in [-half - 0.75, half + 0.75]:
 		for wx: float in [rear + 0.9, front - 0.9]:
 			var wheel := _mesh(gate, tyre, rubber, Vector3(wx, 0.58, wz))
@@ -1318,8 +1456,8 @@ func _open_gate() -> void:
 
 func _mk_finish_arch() -> void:
 	var arch := _group(world_root, "FinishArch", Vector3(_finish_x, 0.0, turn_radius))
-	var steel := _textured(Color(0.84, 0.86, 0.9), 0.35, 0.5, 0.6)
-	var dark := _paint(Color(0.07, 0.08, 0.11), 0.4, 0.7)
+	var steel := _textured(Color(0.84, 0.86, 0.9), 0.35, 0.5, 0.6, "rail_painted_metal")
+	var dark := _paint(Color(0.07, 0.08, 0.11), 0.4, 0.7, false, "rail_painted_metal")
 	var za := -track_width * 0.5 - 1.5
 	var zb := track_width * 0.5 + 1.5
 	var top: Array = []
@@ -1418,8 +1556,8 @@ func _tree_mesh() -> ArrayMesh:
 					st.add_vertex(pt)
 	st.generate_normals()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
-	am.surface_set_material(0, _textured(Color(0.3, 0.21, 0.14), 0.9, 0.6))
-	var leaf := _textured(Color(0.26, 0.52, 0.2), 0.85, 0.35)
+	am.surface_set_material(0, _textured(Color(0.3, 0.21, 0.14), 0.9, 0.6, 0.0, "rail_wood"))
+	var leaf := _textured(Color(0.26, 0.52, 0.2), 0.85, 0.35, 0.0, "grass_infield")
 	leaf.vertex_color_use_as_albedo = true
 	leaf.backlight_enabled = true
 	leaf.backlight = Color(0.25, 0.4, 0.1)
@@ -1472,7 +1610,7 @@ func _mk_surroundings() -> void:
 		q3 += 2.5
 	_mesh(world_root, _extrude_along(shifted, false, back, 1.0), _paint(Color(0.08, 0.09, 0.11), 0.5, 0.5, true))
 	# flood-light masts at the four corners
-	var steel := _textured(Color(0.75, 0.77, 0.8), 0.4, 0.4, 0.6)
+	var steel := _textured(Color(0.75, 0.77, 0.8), 0.4, 0.4, 0.6, "rail_painted_metal")
 	var lamp_mat := _lit(Color(1.0, 0.97, 0.88), 1.4)
 	for cxs: float in [-1.0, 1.0]:
 		for czs: float in [-1.0, 1.0]:
@@ -1532,7 +1670,7 @@ func _build_exit() -> void:
 	var at := Vector3(_exit_x, 0.0, turn_radius + track_width * 0.5 + 2.6)
 	pivot.transform = Transform3D(Basis(Vector3.UP, PI), at) * Transform3D(Basis(), -Vector3(0.0, 0.0, EXIT_Z + 1.2))
 	# wing rails that funnel from the gap in the outer rail to the portal
-	var white := _paint(Color(0.94, 0.94, 0.91), 0.35, 0.1, true)
+	var white := _paint(Color(0.94, 0.94, 0.91), 0.35, 0.1, true, "rail_wood")
 	var zo := turn_radius + track_width * 0.5
 	for s: float in [-1.0, 1.0]:
 		var a := Vector3(_exit_x + s * exit_gap_width * 0.5, 0.0, zo)
@@ -1577,6 +1715,7 @@ func _mk_horses() -> void:
 		var node: Node3D = HorseModel.new()
 		node.name = "TechnoHorse%d" % (g + 1)
 		node.set("saddle_number", g + 1)
+		node.set("detail_kit", _kit)
 		node.set("dust_color", Color(0.76, 0.62, 0.48, 0.3))
 		var h: Dictionary = {"node": node, "gate": g, "is_player": is_player, "s": 0.0, "finished": false, "place": 0, "stride": rng.randf(), "k": 0.0, "lean": 0.0, "seed": rng.randf() * 20.0, "coast": 0.0, "v_fin": 0.0, "cross_s": 0.0}
 		if is_player:

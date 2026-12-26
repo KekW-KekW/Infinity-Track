@@ -16,6 +16,7 @@ enum Phase { COUNTDOWN, RACING, RESULT, ON_FOOT }
 const KartTrack := preload("res://scripts/kart_track.gd")
 const KartWorld := preload("res://scripts/kart_world.gd")
 const KartModels := preload("res://scripts/kart_models.gd")
+const DetailKit := preload("res://scripts/surface_detail_kit.gd")
 
 const KART_LENGTH := 3.1
 const KART_WIDTH := 1.75
@@ -135,6 +136,55 @@ class Racer:
 @export_range(0.0, 3.0, 0.05) var kart_camera_wobble: float = 1.0
 ## Strength of the drawn ink outlines (0 = off).
 @export_range(0.0, 1.0, 0.05) var ink_outline_strength: float = 0.8
+@export_group("Surface Detail")
+## Material / lighting pass from surface_detail_kit.gd (visual only). Master switch.
+@export var surface_detail_enabled: bool = true
+## 0 = off, 1 = low, 2 = high.
+@export_range(0, 2) var detail_quality_tier: int = 2
+@export var noise_scale: float = 1.0
+@export_range(1, 6) var noise_octaves: int = 4
+@export var noise_seed: int = 1337
+@export_range(0.0, 1.0, 0.01) var albedo_variation_strength: float = 0.25
+@export var normal_bump_strength: float = 1.0
+@export_range(0.0, 1.0, 0.01) var roughness_base: float = 0.6
+@export_range(0.0, 1.0, 0.01) var roughness_variation: float = 0.25
+## Clear-coat roughness of the kart bodywork (the gloss shader).
+@export_range(0.0, 1.0, 0.01) var kart_paint_roughness: float = 0.3
+@export_range(0.0, 1.0, 0.01) var ao_texture_strength: float = 0.6
+@export var ssao_enabled: bool = true
+@export var ssao_radius: float = 1.2
+## The circuit's own SSAO was 2.0, kept here.
+@export var ssao_intensity: float = 2.0
+@export var sun_shadow_enabled: bool = true
+## The circuit's own shadow reach was 130 m, kept here.
+@export var shadow_max_distance: float = 130.0
+@export var shadow_blur: float = 1.5
+@export var sun_angular_distance: float = 0.6
+@export_range(1, 4) var shadow_split_count: int = 4
+## The circuit has no water or puddles, so these only matter if a pond is added later.
+@export var caustics_enabled: bool = true
+@export var caustics_speed: float = 0.15
+@export var caustics_strength: float = 0.5
+@export var caustics_scale: float = 1.0
+@export var rim_enabled: bool = true
+@export var rim_power: float = 3.0
+@export_range(0.0, 1.0, 0.01) var rim_strength: float = 0.6
+@export var emission_energy_scale: float = 1.5
+@export var glow_enabled: bool = true
+@export var glow_intensity: float = 0.8
+@export var glow_bloom: float = 0.15
+@export var glow_hdr_threshold: float = 1.0
+@export var tonemap_aces_enabled: bool = true
+## Multiplier on the circuit's own exposure (1.2), so 1.0 keeps the grade it already had.
+@export var tonemap_exposure: float = 1.0
+@export var tonemap_white: float = 6.0
+@export var sss_enabled: bool = true
+@export_range(0.0, 1.0, 0.01) var sss_strength: float = 0.35
+@export_range(0.0, 1.0, 0.01) var sss_transmittance_boost: float = 0.25
+@export_range(0.0, 1.0, 0.01) var horse_coat_dapple_strength: float = 0.3
+@export_range(0.0, 1.0, 0.01) var track_rut_depth: float = 0.6
+## How much of the kart bodywork is scuffed (duller, paler patches).
+@export_range(0.0, 1.0, 0.01) var kart_scuff_amount: float = 0.4
 @export_group("Testing")
 ## When true the player's kart is driven by the AI on rails (headless tests); player_autopilot_speed_scale multiplies its pace.
 @export var autopilot_player: bool = false
@@ -180,6 +230,7 @@ var hazards: Array = []      # [s, d, kind] actually on the road this race
 var rival_rush: float = 1.0  # current pace multiplier of the rivals (rival_first_place_speed_mult while the Nomad leads)
 var _cam_dir := Vector2.ZERO
 var _wrong_way: bool = false
+var _kit = null  ## DetailKit (surface_detail_kit.gd)
 
 func _init() -> void:
 	car_element = "Fire"
@@ -191,6 +242,9 @@ func _init_theme() -> void:
 	accent = Color(2.4, 0.62, 0.22)
 	hit_text_color = Color(1.0, 0.8, 0.3)
 	has_ceiling = false
+	_kit = DetailKit.new()
+	_kit.configure_from(self)
+	KartWorld.Mats.set_kit(_kit)
 	track = KartTrack.new()
 	_plan_hazards()
 
@@ -213,6 +267,8 @@ func _build_environment() -> void:
 			sun = c as DirectionalLight3D
 	if env != null:
 		KartWorld.dress_environment(env, sun)
+		if _kit != null:
+			_kit.tune_environment(env, sun)
 
 func _build_world() -> void:
 	circuit = KartWorld.new(track, world_root, project_font)

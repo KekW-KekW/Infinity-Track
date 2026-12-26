@@ -55,6 +55,11 @@ extends Node3D
 @export var mane_length: float = 0.74
 @export var tail_length: float = 1.35
 
+const DetailKit := preload("res://scripts/surface_detail_kit.gd")
+## Shared surface-detail helper. horse_car_1.gd hands its own kit over before add_child (so the car's exported values apply);
+## a horse placed on its own gets a default kit.
+var detail_kit = null
+
 const SEG_NECK := 5
 const NECK_LEN := 0.19
 const FRONT_UPPER := 0.56
@@ -251,6 +256,8 @@ static func P(f: float, y: float, x: float = 0.0) -> Vector3:
 	return Vector3(x, y, -f)
 
 func _make_materials() -> void:
+	if detail_kit == null:
+		detail_kit = DetailKit.new()
 	if _glow_shader == null:
 		_glow_shader = Shader.new()
 		_glow_shader.code = GLOW_SHADER
@@ -298,6 +305,7 @@ func _make_materials() -> void:
 	_m_armor.rim_enabled = true
 	_m_armor.rim = 0.25
 	_m_armor.rim_tint = 0.4
+	detail_kit.apply_pbr_detail(_m_armor, "horse_coat")
 	_m_chassis = StandardMaterial3D.new()
 	_m_chassis.albedo_color = chassis_color
 	_m_chassis.metallic = 0.75
@@ -305,17 +313,19 @@ func _make_materials() -> void:
 	_m_chassis.roughness_texture = _noise_rough
 	_m_chassis.uv1_triplanar = true
 	_m_chassis.uv1_scale = Vector3(4.0, 4.0, 4.0)
+	detail_kit.apply_pbr_detail(_m_chassis, "rail_painted_metal")
 	_m_chrome = StandardMaterial3D.new()
 	_m_chrome.albedo_color = Color(0.86, 0.88, 0.92)
 	_m_chrome.metallic = 1.0
 	_m_chrome.roughness = 0.14
+	detail_kit.apply_pbr_detail(_m_chrome, "rail_painted_metal", {"alb": 0.0, "bump": 0.4})
 	_m_glow_a = _glow_mat(glow_a)
 	_m_glow_b = _glow_mat(glow_b)
 	_m_mane = ShaderMaterial.new()
 	_m_mane.shader = _mane_shader
 	_m_mane.set_shader_parameter("col_a", glow_a)
 	_m_mane.set_shader_parameter("col_b", glow_b)
-	_m_mane.set_shader_parameter("energy", mane_energy)
+	_m_mane.set_shader_parameter("energy", mane_energy * detail_kit.emission_scale())
 	_m_mane.set_shader_parameter("wave_amp", mane_wave_amount)
 	_m_mane.set_shader_parameter("wave_speed", mane_wave_speed)
 
@@ -323,14 +333,16 @@ func _glow_mat(c: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = _glow_shader
 	m.set_shader_parameter("col", c)
-	m.set_shader_parameter("energy", glow_energy)
+	m.set_shader_parameter("energy", glow_energy * detail_kit.emission_scale())
 	return m
 
-func _flat(c: Color, rough: float, metal: float = 0.0) -> StandardMaterial3D:
+func _flat(c: Color, rough: float, metal: float = 0.0, preset: String = "") -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
 	m.roughness = rough
 	m.metallic = metal
+	if preset != "" and detail_kit != null:
+		detail_kit.apply_pbr_detail(m, preset)
 	return m
 
 func _mi(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3 = Vector3.ZERO, shadow: bool = true) -> MeshInstance3D:
@@ -652,9 +664,9 @@ func _build_barrel() -> void:
 
 func _build_saddle() -> void:
 	var b := _barrel
-	var cloth := _flat(saddle_cloth_color, 0.82)
-	var trim := _flat(saddle_cloth_color.lightened(0.55), 0.6, 0.3)
-	var leather := _flat(Color(0.07, 0.06, 0.07), 0.5, 0.1)
+	var cloth := _flat(saddle_cloth_color, 0.82, 0.0, "rider_cloth")
+	var trim := _flat(saddle_cloth_color.lightened(0.55), 0.6, 0.3, "rider_cloth")
+	var leather := _flat(Color(0.07, 0.06, 0.07), 0.5, 0.1, "leather_tack")
 	leather.clearcoat_enabled = true
 	leather.clearcoat = 0.4
 	_mi(_body, loft(b, 14, {"u0": u_at_f(b, -0.32), "u1": u_at_f(b, 0.44), "a0": -1.16, "a1": 1.16, "grow": 0.03, "lip": 0.012}), cloth)
@@ -946,12 +958,12 @@ func _limb(parent: Node3D, a: Vector3, b: Vector3, r0: float, r1: float, mat: Ma
 
 func _build_jockey() -> void:
 	_jockey = _node(_body, Vector3.ZERO, "Jockey")
-	var silk := _flat(jockey_primary, 0.42, 0.15)
+	var silk := _flat(jockey_primary, 0.42, 0.15, "rider_cloth")
 	silk.clearcoat_enabled = true
 	silk.clearcoat = 0.3
-	var silk2 := _flat(jockey_secondary, 0.42, 0.15)
-	var white := _flat(Color(0.9, 0.9, 0.93), 0.6)
-	var boot := _flat(Color(0.04, 0.04, 0.05), 0.35, 0.3)
+	var silk2 := _flat(jockey_secondary, 0.42, 0.15, "rider_cloth")
+	var white := _flat(Color(0.9, 0.9, 0.93), 0.6, 0.0, "rider_cloth")
+	var boot := _flat(Color(0.04, 0.04, 0.05), 0.35, 0.3, "leather_tack")
 	var pelvis := P(0.02, 1.86)
 	var chest := P(0.4, 2.1)
 	# torso crouched low over the withers
@@ -1086,7 +1098,7 @@ func _build_reins() -> void:
 		# riderless (the player's horse): the reins run back to where a rider's hands sit
 		for s: float in [-1.0, 1.0]:
 			_rein_hands.append(_node(_body, P(0.5, 1.84, s * 0.1), "ReinHand"))
-	var strap := _flat(Color(0.05, 0.05, 0.06), 0.5, 0.2)
+	var strap := _flat(Color(0.05, 0.05, 0.06), 0.5, 0.2, "leather_tack")
 	for i in 2:
 		var r := _node(_rig, Vector3.ZERO, "Rein")
 		var c := _cyl(r, 0.008, 0.008, 1.0, strap, Vector3(0.0, 0.0, -0.5), 6)
