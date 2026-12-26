@@ -106,7 +106,8 @@ const BOSS_TUNABLES: PackedStringArray = ["stand_offset", "intro_stand_time", "i
 @export var dialogue_outline_color: Color = Color(0.04, 0.22, 0.32)
 
 @export_group("Station Dressing")
-@export var dressing_enabled: bool = true
+## false = the hub station exactly as the hub scene builds it (its own shelter, bench, terminal). true = my redesigned dressing.
+@export var dressing_enabled: bool = false
 @export var station_name_text: String = "INFINITY TRACK"
 @export var station_sub_text: String = "PLATFORM 9  //  LAST DEPARTURE"
 @export var canopy_height: float = 3.95
