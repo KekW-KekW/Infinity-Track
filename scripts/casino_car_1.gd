@@ -44,6 +44,7 @@ extends "res://scripts/car_base.gd"
 ## Seconds after entering when every gambler stands silently and collapses (replaces the despair scene; 0 = off, keeps the despair scene).
 @export var gambler_collapse_time: float = 0.0
 
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const CheatState := preload("res://scripts/cheats.gd")
 const Parlor := preload("res://scripts/casino_parlor.gd")
 const Tables := preload("res://scripts/casino_tables.gd")
@@ -104,6 +105,22 @@ var prints: Prints
 var exit_title: Label3D
 var _sign_font: Font
 var _neon_lights: Array = [] # [light, base energy]
+
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the whole Graphics Pass on this car (graphics_kit.gd).
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var procedural_detail_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.01) var enemy_sss_strength: float = 0.3
+@export_range(0.5, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 1.0, 0.01) var enemy_particle_amount: float = 0.5
+@export_range(0.0, 1.5, 0.05) var bloom_cap_on_telegraphs: float = 0.4
 
 func _init() -> void:
 	car_element = "None"
@@ -294,6 +311,7 @@ func _post_build() -> void:
 	crowd.player_busy = func() -> bool: return ui_open
 	crowd.start(tables, parlor, hall, casino_npc_count, despair_gambler_trigger_time, gambler_collapse_time)
 	_finish_prints()
+	_graphics_pass.call_deferred()
 
 ## The printed felt, wheel and cards are drawn into viewports on the first frame, then kept as plain textures.
 func _finish_prints() -> void:
@@ -769,3 +787,75 @@ func _input(event: InputEvent) -> void:
 	if ui_open and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		close_table()
 		get_viewport().set_input_as_handled()
+
+func _gp_env_and_sun() -> Array:
+	var we: WorldEnvironment = null
+	var key: DirectionalLight3D = null
+	for ch in get_children():
+		if ch is WorldEnvironment:
+			we = ch
+		elif ch is DirectionalLight3D:
+			key = ch
+	return [we.environment if we != null else null, key]
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+## Rail-parlor look: warm crimson/amber grade, a thin warm haze with moonlight shafts through the skylights, PBR upgrade of the
+## wood / brass / leather / carpet, drifting smoke and gold dust, scattered dropped chips and cards on the carpet, and PBR + rim +
+## SSS on the dealer, croupier and gamblers. Visual only: no tables, wagers, exit or despair-scene logic is touched.
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree():
+		return
+	var es := _gp_env_and_sun()
+	var env: Environment = es[0]
+	var sun_l: DirectionalLight3D = es[1]
+	if env != null and int(c["graphics_quality_tier"]) >= 2 and GKit.SDK.forward_plus():
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = 0.010
+		env.volumetric_fog_albedo = Color(1.0, 0.82, 0.74)
+		env.volumetric_fog_length = 40.0
+		env.volumetric_fog_anisotropy = 0.5
+	GKit.apply_world(self, c, env, sun_l, {
+		"brightness": 1.03, "contrast": 1.1, "saturation": 1.1, "shadow": Color(1.0, 0.86, 0.92), "high": Color(1.08, 1.0, 0.88),
+		"god_ray": 2.5, "glow_cap": 8.0, "fog_mul": 1.0, "fog_emission": Color(0.35, 0.12, 0.2), "fog_emission_energy": 0.25})
+	GKit.dress_meshes(self, c, hall, PackedStringArray(["Tables", "Crowd", "Player"]), 70)
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPSmoke", "amount": 90, "extents": Vector3(7, 2.4, 9), "size": 0.9, "lifetime": 12.0,
+			"color": Color(0.8, 0.6, 0.62, 0.05), "velocity": Vector3(0.03, 0.02, 0.0), "turbulence": 0.4, "additive": false})
+		GKit.ambient_particles(player, c, {"name": "GPGoldDust", "amount": 70, "extents": Vector3(8, 2.6, 9), "size": 0.045, "lifetime": 9.0,
+			"color": Color(1.0, 0.82, 0.4, 0.5), "velocity": Vector3(0.0, 0.015, 0.0), "turbulence": 0.6})
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or hall == null:
+		return
+	var seed_ := int(c["procedural_seed"])
+	var chip := CylinderMesh.new()
+	chip.top_radius = 0.06
+	chip.bottom_radius = 0.06
+	chip.height = 0.02
+	chip.radial_segments = 10
+	chip.rings = 1
+	var chip_mat := StandardMaterial3D.new()
+	chip_mat.albedo_color = Color(0.8, 0.1, 0.12)
+	chip_mat.metallic = 0.1
+	chip_mat.roughness = 0.35
+	var card := QuadMesh.new()
+	card.size = Vector2(0.06, 0.09)
+	card.orientation = PlaneMesh.FACE_Y
+	var card_mat := StandardMaterial3D.new()
+	card_mat.albedo_color = Color(0.9, 0.88, 0.82)
+	card_mat.roughness = 0.5
+	card_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var area := Rect2(-6.2, -9.8, 12.4, 19.6)
+	var keep_clear := func(lp: Vector3) -> bool:
+		return absf(lp.x) > 0.5 or lp.z > 4.0 or lp.z < -9.0
+	GKit.scatter(hall, c, chip, chip_mat, area, 70, seed_ + 21, 4.0, 8.0, Vector2(0.8, 1.2), keep_clear, false, 0.0)
+	GKit.scatter(hall, c, card, card_mat, area, 110, seed_ + 22, 4.0, 8.0, Vector2(0.8, 1.3), keep_clear, false, 0.0)
+	# people: dealer (robot) cyber, everyone else skin / cloth with a magenta-gold rim
+	if crowd != null:
+		for n in crowd.everyone:
+			if is_instance_valid(n):
+				var robot: bool = n == crowd.dealer
+				GKit.apply_enemy_look(n, c, "enemy_cyber" if robot else "npc_skin", Color(1.0, 0.45, 0.8) if robot else Color(1.0, 0.75, 0.5))
