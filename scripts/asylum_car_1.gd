@@ -16,6 +16,7 @@ extends "res://scripts/car_base.gd"
 const Court := preload("res://scripts/asylum_courtyard.gd")
 const Undead := preload("res://scripts/asylum_undead.gd")
 const DemonEvent := preload("res://scripts/asylum_demon_event.gd")
+const AsylumGfx := preload("res://scripts/graphics_kit/asylum_gfx.gd")
 const SIGN_FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf"
 
 ## Spots in hall metres (x, z); y comes from the floor. Crossbow spots carry their facing (yaw) too.
@@ -195,6 +196,30 @@ const CROSSBOW_SPOTS := [
 @export var dive_breaks_vault: bool = true
 ## Vault stones that fall when it does.
 @export_range(0, 120) var dive_rubble_count: int = 46
+
+@export_group("Graphics Pass")
+## Graphics Pass (scripts/graphics_kit/asylum_gfx.gd): visual-only extras. Off = the car looks exactly as before.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0, 2) var particle_quality: int = 2
+@export_range(0.0, 3.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 3.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var foliage_wind_strength: float = 0.4
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+@export_range(0.0, 2.0, 0.05) var glow_intensity: float = 0.6
+@export_range(0.0, 4.0, 0.05) var glow_hdr_threshold: float = 1.1
+@export_range(0.0, 1.0, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+@export var enemy_pbr_enabled: bool = true
+@export_range(0.0, 1.0, 0.05) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.05) var enemy_sss_strength: float = 0.3
+@export_range(0.0, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 2.0, 0.05) var enemy_particle_amount: float = 0.5
+## Height scale of the decorative noise-displaced layers (ash drifts); the physics floor stays flat.
+@export_range(0.0, 1.0, 0.05) var displace_strength: float = 0.35
+@export var procedural_seed: int = 1337
 
 var court: Court
 var hall: Node3D
@@ -580,6 +605,7 @@ func _post_build() -> void:
 			"enemy_element": crossbow_element,
 		})
 		_spawn_enemy(Undead, props, pos, sp.w, "enemy_asylum_crossbow")
+	AsylumGfx.apply(self) # Graphics Pass (visual only)
 
 ## Every landed hit drains OVER CHARGE; a knight's blow drains more on top.
 func _after_player_hit(source: Node3D) -> void:

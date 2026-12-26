@@ -14,7 +14,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 - [ ] **treasure_car_1** (pair 2) - Treasure car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [x] **casino_car_1** (pair 3) - Casino | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X  (tier 2; N skipped: plush carpet/wood floor is flat and collision-matched; W skipped: no water; F = scattered dropped chips/cards; X = NPC/dealer PBR+rim via apply_enemy_look; fake_glow not added, neon already has its own lights)
 - [x] **ikea_car_1** (pair 3) - IKEA store | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [ ]E [x]A [x]G [x]X  (tier 2; N skipped: polished concrete floor must match collision; W skipped: no water, slush decals only; E skipped: lamps/signs already emissive; F = slush + cardboard scrap scatter; bump kept gentle via normal_bump_strength 0.3; mannequins get enemy_cloth look)
-- [ ] **asylum_car_1** (pair 4) - Undead Asylum arena (first visit) | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **asylum_car_1** (pair 4) - Undead Asylum arena (first visit) | [x]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X
+  - tier 2; ash drifts (noise displaced), weeds/moss/rock MultiMesh, volumetric haze + god rays, ACES grade, dust+ember motes, torch embers, enemy PBR/rim; first-visit arena only, return-visit boss car not touched; water skipped (dry)
 - [ ] **mario_car_1** (pair 4) - Warp Pipe side-scroller | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **hivemind_car_1** (pair 5) - Hivemind | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **cat_car_1** (pair 5) - Cat car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
