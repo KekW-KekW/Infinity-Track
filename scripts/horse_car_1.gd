@@ -129,6 +129,22 @@ const SR := 22050.0
 @export_range(0.0, 1.0, 0.01) var hoof_pitch_variation: float = 0.12
 @export_range(0.0, 1.0, 0.01) var hoof_volume_variation: float = 0.22
 @export_range(0.0, 2.0, 0.01) var ui_volume: float = 0.7
+@export_group("Race Music")
+## Play the Suno race song from GO! and pace the race, the 15 prompts and the track progress to its cues. The default car ambient song is silenced in this car.
+@export var music_sync: bool = true
+@export_file("*.mp3") var music_path: String = "res://songs/Photo-Finish Derby.mp3"
+@export_range(-30.0, 6.0, 0.5) var music_volume_db: float = -4.0
+## Song time (s) when the player's horse crosses the line with every prompt hit (the brass finale starts here).
+@export var music_finish_time: float = 57.2
+## Song cues in seconds (0:11.3 backstretch riser, 0:28.5 solo + snare build, 0:40.2 climax drop) and the race progress (0..1) the horse has reached at each.
+@export var music_cue_times: PackedFloat32Array = PackedFloat32Array([0.0, 11.3, 28.5, 40.2, 57.2])
+@export var music_cue_progress: PackedFloat32Array = PackedFloat32Array([0.0, 0.20, 0.50, 0.72, 1.0])
+## Song time of each of the 15 prompts: 1-3 gate launch, 4-9 backstretch, 10-12 snare build into the final turn, 13-15 climax (15 lands in the 0:51.5 laser-arpeggio sprint).
+@export var music_qte_times: PackedFloat32Array = PackedFloat32Array([2.6, 6.0, 9.0, 12.7, 15.6, 18.4, 21.3, 24.2, 27.0, 30.4, 34.3, 38.2, 42.9, 48.0, 53.1])
+@export_range(0.0, 0.5, 0.01) var music_qte_jitter: float = 0.15
+## Playback-rate nudge that keeps the song's build-up and finish locked to distance: misses slow the song, kicks speed it up, never beyond this.
+@export_range(0.0, 0.2, 0.005) var music_max_rate_change: float = 0.06
+@export var music_rate_gain: float = 0.15
 
 const RIVAL_LOOKS: Array = [
 	# armor, glow a, glow b, saddle cloth, silks, silks trim
@@ -356,6 +372,8 @@ var _horses: Array[Dictionary] = []
 var _player_horse: Dictionary = {}
 var _kicks: PackedFloat32Array = PackedFloat32Array()
 var _qte_times: PackedFloat32Array = PackedFloat32Array()
+var _music: AudioStreamPlayer
+var _music_t: float = 0.0
 var _qte_index: int = 0
 var _qte_active: bool = false
 var _qte_key: String = ""
@@ -1586,7 +1604,13 @@ func _mk_horses() -> void:
 	_plan_race()
 
 ## Works out every rival's finishing time and when the prompts pop up.
+func _music_available() -> bool:
+	return music_sync and (ResourceLoader.exists(music_path) or FileAccess.file_exists(music_path))
+
 func _plan_race() -> void:
+	if _music_available():
+		# every prompt hit = the line is crossed at music_finish_time (the sprint is 90 m of kicks, the rest is the base speed)
+		race_base_speed = (_finish_s - float(qte_count) * kick_boost_distance) / maxf(music_finish_time - launch_time, 1.0)
 	var best_tw := (_finish_s - float(qte_count) * kick_boost_distance) / race_base_speed
 	for h: Dictionary in _horses:
 		if not bool(h["is_player"]):
@@ -1598,6 +1622,10 @@ func _plan_race() -> void:
 	for i in qte_count:
 		var edge := i == 0 or i == qte_count - 1
 		_qte_times.append(qte_first_delay + gap * float(i) + (0.0 if edge else randf_range(-jit, jit)))
+	if _music_available() and music_qte_times.size() == qte_count:
+		_qte_times.clear()
+		for t: float in music_qte_times:
+			_qte_times.append(t + randf_range(-music_qte_jitter, music_qte_jitter))
 
 func _place_horse(h: Dictionary, delta: float) -> void:
 	var s: float = h["s"]
@@ -1813,6 +1841,7 @@ func _process_car(delta: float) -> void:
 		_blend_camera_back(delta)
 	else:
 		_update_camera(delta)
+	_update_music(delta)
 	# crowd: louder near the line and on every kick
 	var near := 0.0
 	if _phase == Phase.RACING:
@@ -1867,10 +1896,65 @@ func _start_race() -> void:
 	_race_t = 0.0
 	_tw = 0.0
 	_open_gate()
+	_start_music()
 	_show_big("GO!", "KICK ON EVERY PROMPT", Color(0.4, 1.0, 0.5), 1.1)
 	_play(_snd_bell, 1.0)
 	_cheer_spike = 0.6
 	_update_counter()
+
+## Song clock while the race song plays (so the prompts follow the music), else the race clock.
+func _qte_now() -> float:
+	return _music_t if _music != null else _race_t
+
+## Song time at which the cues say the horse should be at race progress p (0..1).
+func _music_time_for(p: float) -> float:
+	var n := mini(music_cue_times.size(), music_cue_progress.size())
+	if n < 2:
+		return p * music_finish_time
+	for i in range(1, n):
+		if p <= music_cue_progress[i]:
+			var a := music_cue_progress[i - 1]
+			var u := clampf((p - a) / maxf(music_cue_progress[i] - a, 0.0001), 0.0, 1.0)
+			return lerpf(music_cue_times[i - 1], music_cue_times[i], u)
+	return music_cue_times[n - 1]
+
+func _start_music() -> void:
+	if not music_sync or _music != null:
+		return
+	var stream: AudioStreamMP3 = null
+	if ResourceLoader.exists(music_path):
+		stream = load(music_path) as AudioStreamMP3
+	if stream == null and FileAccess.file_exists(music_path):
+		var raw := FileAccess.get_file_as_bytes(music_path)
+		if raw.size() > 0:
+			stream = AudioStreamMP3.new()
+			stream.data = raw
+	if stream == null:
+		push_warning("HorseCar: race song not found: " + music_path)
+		return
+	stream.loop = false
+	_music = AudioStreamPlayer.new()
+	_music.name = "RaceMusic"
+	_music.stream = stream
+	_music.bus = &"Music" if AudioServer.get_bus_index("Music") != -1 else &"Master"
+	_music.volume_db = music_volume_db
+	add_child(_music)
+	_music_t = 0.0
+	_music.play()
+
+## Silences the default car song (CarAmbientMusic adds it to this scene) and keeps the race song locked to distance.
+func _update_music(delta: float) -> void:
+	var amb := get_node_or_null("AmbientCarMusic")
+	if amb != null:
+		amb.queue_free()
+	if _music == null or not is_instance_valid(_music):
+		return
+	var rate := 1.0
+	if _phase == Phase.RACING:
+		var p := clampf(float(_player_horse["s"]) / maxf(_finish_s, 1.0), 0.0, 1.0)
+		rate = clampf(1.0 + (_music_time_for(p) - _music_t) * music_rate_gain, 1.0 - music_max_rate_change, 1.0 + music_max_rate_change)
+	_music.pitch_scale = lerpf(_music.pitch_scale, rate, clampf(delta * 3.0, 0.0, 1.0))
+	_music_t += delta * _music.pitch_scale
 
 func _update_qte(delta: float) -> void:
 	if _qte_active:
@@ -1880,7 +1964,7 @@ func _update_qte(delta: float) -> void:
 		_qte_bar.color = Color(0.2, 1.0, 1.0).lerp(Color(1.0, 0.15, 0.3), 1.0 - f)
 		if _qte_left <= 0.0:
 			_resolve_qte(false, "TOO SLOW")
-	elif _qte_index < _qte_times.size() and _race_t >= _qte_times[_qte_index]:
+	elif _qte_index < _qte_times.size() and _qte_now() >= _qte_times[_qte_index]:
 		_qte_active = true
 		_qte_left = qte_window
 		var pick := _qte_key
