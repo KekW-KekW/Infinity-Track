@@ -13,6 +13,7 @@ const PirateBossScript := preload("res://scripts/pirate_boss.gd")
 ## Pirate Boss Moveset exports pushed into pirate_boss.gd by name.
 const PIRATE_MOVESET_VARS := ["auto_bind_best_available_animations", "show_attack_destination_indicators", "pirate_tracking_turn_rate", "track_lock_lead", "pirate_flurry_swings_per_set", "pirate_flurry_repeat_count", "pirate_flurry_swing_interval", "pirate_flurry_cycle_pause", "pirate_flurry_reach", "pirate_flurry_hit_fraction", "pirate_flurry_advance_speed", "pirate_rage_hp_threshold", "pirate_rage_recovery_multiplier", "pirate_arc_speed", "pirate_arc_range", "pirate_arc_fraction", "harpoon_speed", "harpoon_range", "harpoon_reel_speed", "harpoon_fraction", "slam_leap_air_time", "slam_impact_radius", "shockwave_speed", "canister_flight_time", "hazard_radius", "hazard_time", "hazard_tick", "hazard_fraction"]
 const CheatState := preload("res://scripts/cheats.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const IslandEnemyScript := preload("res://scripts/island_enemy.gd")
 const CrewScript := preload("res://scripts/pirate_crew_enemy.gd")
 const World := preload("res://scripts/pirate_world.gd")
@@ -224,6 +225,20 @@ const PirateCinematics := preload("res://scripts/pirate_boss_cinematics.gd")
 ## Seconds the light takes to pour up the arch from the floor when EXIT unlocks.
 @export_range(0.2, 6.0, 0.1) var exit_light_fade_in: float = 1.8
 
+@export_group("Graphics Pass")
+## Visual-only graphics pass (graphics_kit.gd): grade, soft shadows + SSAO, PBR detail, sea glints, crew / crab / serpent / captain PBR + rim.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.0, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+@export_range(0.0, 2.0, 0.05) var emissive_fake_light_strength: float = 0.5
+@export_range(0.0, 3.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0, 2) var particle_quality: int = 2
+@export_range(0.0, 1.0, 0.05) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.05) var enemy_sss_strength: float = 0.3
+@export_range(0.0, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 2.0, 0.05) var enemy_particle_amount: float = 0.5
 @export_group("Performance")
 ## 3D resolution in this car (1.0 = full screen resolution). Below 1 the 3D view is drawn smaller and sharpened back up with AMD FSR, so
 ## the GPU shades fewer pixels; the HUD and text stay at full resolution. Restored when the car is left.
@@ -322,6 +337,9 @@ func _build_environment() -> void:
 		elif c is DirectionalLight3D:
 			sun = c
 	World.dress_environment(env, sun)
+	var gc := GKit.cfg(self)
+	GKit.apply_world(self, gc, env, sun, {"brightness": 1.0, "contrast": 1.05, "saturation": 1.08,
+		"shadow": Color(0.84, 0.96, 1.08), "high": Color(1.07, 1.0, 0.9), "glow_cap": 6.0})
 
 func _start_prompt() -> String:
 	if _intro_active:
@@ -696,6 +714,36 @@ func _post_build() -> void:
 			_cast.append(ResourceLoader.load_threaded_get(path))
 	_spawn_lagoon_crews(rng)
 	_spawn_serpents()
+	_apply_graphics_pass()
+
+# ---------------------------------------------------------------- Graphics Pass (visual only)
+
+func _apply_graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	GKit.dress_meshes(self, c, world_root, PackedStringArray(["LagoonWater", "Sea", "Horizon", "Sky"]), 60)
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPSunMotes", "amount": 130, "extents": Vector3(14.0, 4.0, 14.0), "size": 0.05, "lifetime": 10.0,
+			"color": Color(1.0, 0.92, 0.75, 0.3), "velocity": Vector3(0.04, 0.03, 0.02), "turbulence": 0.5, "range": 45.0})
+		GKit.ambient_particles(player, c, {"name": "GPSeaSpray", "amount": 60, "extents": Vector3(16.0, 1.2, 16.0), "size": 0.07, "lifetime": 5.0,
+			"color": Color(0.85, 1.0, 1.0, 0.25), "velocity": Vector3(0.1, 0.12, 0.0), "turbulence": 0.7, "range": 35.0})
+	for e: Node3D in enemies:
+		if e == null or not is_instance_valid(e):
+			continue
+		var nm := String(e.name)
+		if nm.begins_with("enemy_tide_crab"):
+			GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.3, 1.0, 0.95), {"kind": "bubbles", "color": Color(0.7, 1.0, 1.0), "height": 0.6, "amount": 0.6})
+		elif nm.begins_with("enemy_lagoon_serpent"):
+			GKit.apply_enemy_look(e, c, "enemy_slime", Color(0.3, 1.0, 0.9), {"kind": "drips", "color": Color(0.6, 1.0, 1.0), "height": 1.0})
+		else:
+			GKit.apply_enemy_look(e, c, "enemy_cloth", Color(1.0, 0.75, 0.45))
+
+func _apply_boss_graphics() -> void:
+	var c := GKit.cfg(self)
+	if boss != null and GKit.enabled(c):
+		GKit.apply_enemy_look(boss, c, "enemy_cyber", Color(0.3, 0.95, 1.0), {"kind": "sparks", "color": Color(0.5, 1.0, 1.0), "height": 2.2})
 
 func _crew_props(role: int, look: int, pose: StringName) -> Dictionary:
 	return {
@@ -912,6 +960,7 @@ func _spawn_pirate_boss() -> void:
 	else:
 		boss.set("deck_start", center)
 	add_child(boss)
+	_apply_boss_graphics()
 	boss.connect("defeated", _on_boss_defeated)
 	boss.connect("hit_player", _on_boss_hit_player)
 	boss.connect("hp_changed", _on_boss_hp_changed)

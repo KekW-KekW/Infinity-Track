@@ -38,8 +38,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 
 ## Boss cars
 
-- [ ] **reactor_car_1** (pair 13) - Reactor / Surge | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **island_car_1** (pair 13) - Pirate Captain | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **reactor_car_1** (pair 13) - Reactor / Surge | [-]N [-]P [-]F [x]M [x]S [-]W [x]V [x]E [x]A [x]G [x]X  (tier 2; hall already had dense procedural detail, so N/P/F skipped, no water; added PBR dress_meshes, PSSM soft shadows+SSAO, volumetric fog + god rays, teal/amber grade, bloom cap 6, core fake glow, dust+ember motes, boss armor PBR+rim+sparks; compile-checked only, not rendered)
+- [x] **island_car_1** (pair 13) - Pirate Captain | [-]N [-]P [-]F [x]M [x]S [-]W [-]V [-]E [x]A [x]G [x]X  (tier 2; car already has its own sea shader, terrain, flora, props: kept; added grade, shadows+SSAO via apply_world, PBR dress_meshes, sun motes + sea spray, crew/crab/serpent/captain PBR+rim; no volumetric fog on open sea; compile-checked only, not rendered)
 - [ ] **frost_car_1** (pair 14) - Lord of Snow | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **conductor_car_1** (pair 14) - Conductor / Cindermaw | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **knight_car_1** (pair 15) - Black Knight Hall | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X

@@ -18,6 +18,7 @@ const TechnoSurfaces := preload("res://scripts/techno_surfaces.gd")
 const DataChips := preload("res://scripts/data_chips.gd")
 const BossScript := preload("res://scripts/reactor_boss.gd")
 const HallDetail := preload("res://scripts/reactor_hall_detail.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 ## Boss Moveset exports pushed into reactor_boss.gd by name.
 const BOSS_MOVESET_VARS := ["auto_bind_best_available_animations", "boss_tracking_turn_rate", "track_lock_lead", "show_attack_indicators", "bull_rush_chain_count", "bull_rush_retrack_delay", "bull_rush_overshoot", "bull_rush_steer", "slam_impact_radius", "shockwave_max_radius", "shockwave_speed", "rage_hp_threshold", "rage_slam_chain_count", "rage_recovery_multiplier", "rage_windup_multiplier", "rage_slams_always_chain", "leap_air_time", "leap_max_distance", "quick_laser_charge_time", "quick_laser_beam_time", "heavy_laser_charge_time", "heavy_laser_damage_multiplier", "heavy_laser_track_rate", "torso_laser_offset", "meteor_air_time", "meteor_lead", "burn_patch_radius", "burn_patch_time", "burn_tick", "burn_damage_multiplier", "saw_speed", "saw_max_distance", "saw_return_speed", "slag_glob_count", "slag_warning_time", "slag_spread", "slag_geyser_radius", "feint_hits", "feint_window", "feint_cooldown", "feint_dash_distance", "pulse_speed", "vacuum_time", "vacuum_pull_speed", "vacuum_range", "vacuum_heat_radius", "crossbeam_start_angle", "crossbeam_sweep_time", "crossbeam_safe_range"]
 const HiddenChest := preload("res://scripts/hidden_chest.gd")
@@ -166,6 +167,22 @@ const MAGENTA := Color(2.35, 0.32, 1.85)
 @export_range(0.3, 4.0, 0.05) var crossbeam_sweep_time: float = 1.3
 ## Standing this close to his chest is safe from the beams (m).
 @export_range(0.0, 6.0, 0.1) var crossbeam_safe_range: float = 2.2
+@export_group("Graphics Pass")
+## Visual-only graphics pass (graphics_kit.gd): PBR detail, soft shadows + SSAO, volumetric light shafts, grade, dust, boss PBR + rim.
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.0, 0.05) var bloom_cap_on_telegraphs: float = 0.4
+@export_range(0.0, 2.0, 0.05) var emissive_fake_light_strength: float = 0.5
+@export_range(0.0, 3.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0, 2) var particle_quality: int = 2
+@export_range(0.0, 1.0, 0.05) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.05) var enemy_sss_strength: float = 0.3
+@export_range(0.0, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 2.0, 0.05) var enemy_particle_amount: float = 0.5
 @export_group("Rewards")
 @export var boss_chip_reward_min: int = 15
 @export var boss_chip_reward_max: int = 25
@@ -299,6 +316,7 @@ func _ready() -> void:
 		if player.has_method("set_controls_enabled"):
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
 	_spawn_boss()
+	_apply_graphics_pass()
 	HiddenChest.spawn(self, Vector3(5.6, 0.0, 16.4), -2.4, Rect2(-5.0, -26.5, 10.0, 43.0)) # small hidden chest tucked in the entrance corner
 	create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8).set_delay(0.6 + (intro_duration if intro_cutscene_enabled else 0.0))
 	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE REACTOR GUARDIAN"))
@@ -512,6 +530,37 @@ func _unlock_exit() -> void:
 		exit_sub_label.text = "NEXT CAR // HIVE CAR" if _resolve_next_level_path() != "" else "RETURN TO STATION"
 	_set_prompt("WALK INTO THE EXIT PORTAL")
 	_show_banner("EXIT UNLOCKED")
+
+
+# ---------------------------------------------------------------- Graphics Pass (visual only)
+
+## Volumetric light shafts + teal grade + PBR + dust + boss look through graphics_kit.gd. Never touches collision, timing or telegraph cues.
+func _apply_graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or _env == null:
+		return
+	if GKit.SDK.forward_plus():
+		_env.volumetric_fog_enabled = true
+		_env.volumetric_fog_density = 0.011
+		_env.volumetric_fog_albedo = Color(0.55, 0.72, 0.85)
+		_env.volumetric_fog_length = 70.0
+		_env.volumetric_fog_anisotropy = 0.5
+		_env.volumetric_fog_temporal_reprojection_enabled = true
+	GKit.apply_world(self, c, _env, _key_light, {
+		"brightness": 1.02, "contrast": 1.07, "saturation": 1.06,
+		"shadow": Color(0.82, 0.94, 1.08), "high": Color(1.08, 1.0, 0.94),
+		"fog_emission": Color(0.12, 0.3, 0.42), "fog_emission_energy": 0.25, "god_ray": 2.2, "glow_cap": 6.0})
+	GKit.dress_meshes(self, c, self, PackedStringArray(["Player", "enemy_", "HUD", "HealthHUD"]), 70)
+	GKit.cap_shadowed_lights(c, self)
+	if _core_light != null:
+		GKit.fake_glow(self, c, _core_light.global_position + Vector3(0.0, -1.5, 0.0), Color(1.0, 0.45, 0.2), 1.2, 9.0, 0.35)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPDust", "amount": 160, "extents": Vector3(9.0, 3.5, 12.0), "size": 0.05, "lifetime": 9.0,
+			"color": Color(0.7, 0.9, 1.0, 0.35), "velocity": Vector3(0.0, 0.02, 0.05), "turbulence": 0.6, "range": 40.0})
+		GKit.ambient_particles(player, c, {"name": "GPEmbers", "amount": 50, "extents": Vector3(9.0, 1.5, 12.0), "size": 0.04, "lifetime": 6.0,
+			"color": Color(1.0, 0.5, 0.2, 0.5), "velocity": Vector3(0.0, 0.25, 0.0), "turbulence": 0.8, "range": 30.0})
+	if boss != null:
+		GKit.apply_enemy_look(boss, c, "enemy_armor", Color(1.0, 0.4, 0.25), {"kind": "sparks", "color": Color(1.0, 0.5, 0.2), "height": 2.4})
 
 # ---------------------------------------------------------------- boss
 
