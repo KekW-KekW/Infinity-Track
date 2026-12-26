@@ -1225,7 +1225,7 @@ func _flash(text: String) -> void:
 ## The car's HIT marker, as its own slash shows it.
 func _on_weapon_hit(id: String, target: Node3D, damage: float, info: Dictionary) -> void:
 	# Bleed-status weapons build bleed on every hit (battleaxe / kusarigama / harpoon do it in their own code paths).
-	if damage > 0.0 and id != "battleaxe" and id != "kusarigama" and id != "harpoon":
+	if damage > 0.0 and id != "battleaxe" and id != "kusarigama" and id != "harpoon" and not BULLET_GUNS.has(id) and id != "six_shooter": # guns never bleed
 		var beq := equipped_archetype()
 		if str(beq.get("status", "")) == "bleed" and str(beq.get("archetype", "")) == id:
 			specials.call("weapon_bleed_hit", target, id, int(beq.get("rarity", 0)))

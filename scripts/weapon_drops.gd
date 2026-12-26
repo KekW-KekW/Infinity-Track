@@ -37,12 +37,12 @@ static var allowed_elements: Dictionary = {
 	"trident": ["Water", "Frozen"],
 	"battleaxe": ["Bleed", "Frozen", "Poison"],
 	"sledgehammer": ["Frozen", "Poison"], "whip": ["Frozen", "Poison"],
-	"pistol": ["Bleed"], "machine_gun": ["Bleed"], "shotgun": ["Bleed"], "sniper_rifle": ["Bleed"],
 	"throwing_club": ["Frozen", "Bleed"], "bolas": ["Frozen", "Bleed"],
 }
 ## Fixed element per item (never rolled): "" = no element, "Bleed" = base Bleed status, else that element.
 static var fixed_element: Dictionary = {"frag_grenade": "", "pipe_bomb": "", "dynamite": "", "flashbang": "", "smoke_grenade": "", "grenade_launcher": "",
-	"caltrops": "Bleed", "molotov": "Fire", "incendiary_grenade": "Fire", "six_shooter": "Bleed"}
+	"caltrops": "Bleed", "molotov": "Fire", "incendiary_grenade": "Fire", "six_shooter": "",
+	"pistol": "", "machine_gun": "", "shotgun": "", "sniper_rifle": ""} # guns: no Bleed, no element (user Dec 25)
 ## Elements that can roll at any rarity; every other element / Bleed can only roll Rare (2) and above.
 static var free_rarity_elements: Array[String] = ["Fire", "Water", "Earth"]
 static var other_element_min_rarity: int = 2
