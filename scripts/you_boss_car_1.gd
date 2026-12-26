@@ -16,7 +16,6 @@ const BladeSfx := preload("res://scripts/blade_sfx.gd")
 const BladeWall := preload("res://scripts/blade_wall.gd")
 const PlayerHealth := preload("res://scripts/player_health.gd")
 const HealthHUDScript := preload("res://scripts/health_hud.gd")
-const DataChips := preload("res://scripts/data_chips.gd")
 const YouBossScript := preload("res://scripts/you_boss.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const SLASH_HALF_ANGLE_DEG := 70.0
@@ -768,7 +767,7 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	# Skip works from _input so no UI control can swallow Space / Enter / Esc, and a click skips too.
 	if cutscene_active:
-		var key_skip := event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]
+		var key_skip: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]
 		if key_skip:
 			get_viewport().set_input_as_handled()
 			_force_end_cutscene()
@@ -1443,7 +1442,7 @@ func _build_bench(p: Vector3, yaw: float) -> void:
 		_xbox(xf, Vector3(0.05, 0.45, 0.05), Vector3(ex, 0.225, 0.2), cast)
 		_rod(xf * Vector3(ex, 0.0, -0.28), xf * Vector3(ex, 1.0, -0.4), 0.025, cast)
 		_xbox(xf, Vector3(0.05, 0.05, 0.6), Vector3(ex, 0.62, -0.05), cast)
-	_xbox(xf, Vector3(l - 0.3, 0.03, 0.12), Vector3(0.0, 1.07, -0.42), snow, Vector3.ZERO, false)
+	_xbox(xf, Vector3(l - 0.3, 0.03, 0.12), Vector3(0.0, 1.07, -0.42), snow, false)
 	_add_col(xf * Vector3(0, 0.45, -0.05), Vector3(0.9, 0.9, l) if absf(sin(yaw)) > 0.5 else Vector3(l, 0.9, 0.9))
 
 # ---------------------------------------------------------------- floor
