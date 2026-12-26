@@ -24,8 +24,8 @@ const PlayerHealth := preload("res://scripts/player_health.gd")
 ## Extra dimming of the game screen behind the pop-up.
 @export_range(0.0, 0.8, 0.01) var screen_dim_alpha: float = 0.25
 @export var map_open_anim_time: float = 0.15
-## "clean" = flat white floors, "detailed" = light grey floors with a faint 2 m grid.
-@export_enum("clean", "detailed") var map_style: String = "clean"
+## "clean" = flat white floors, "detailed" = light grey with a 2 m grid, "textured" = steel deck plating with seams, rivets, tread and grime.
+@export_enum("clean", "detailed", "textured") var map_style: String = "textured"
 ## 1 = the whole car fits on screen; higher zooms in (the view then centres on the car, or follows Space Nomad).
 @export var map_zoom: float = 1.0
 @export var map_follow_player: bool = false

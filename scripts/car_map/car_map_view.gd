@@ -139,7 +139,7 @@ func set_map(layer_data: Dictionary, state: RefCounted, aspect: float, fallback_
 		mat.set_shader_parameter("mask_tex", layer_data["mask_tex"])
 		mat.set_shader_parameter("fallback_blobs", fallback_blobs)
 		mat.set_shader_parameter("side_view", state.side_view)
-		mat.set_shader_parameter("style", 1 if str(cfg.map_style) == "detailed" else 0)
+		mat.set_shader_parameter("style", {"detailed": 1, "textured": 2}.get(str(cfg.map_style), 0))
 		mat.set_shader_parameter("texel", Vector2(1.0 / state.geo_size.x, 1.0 / state.geo_size.y))
 		meters_per_uv = state.bounds.size
 		mat.set_shader_parameter("meters_per_uv", meters_per_uv)
