@@ -26,8 +26,8 @@ Shared files (do NOT edit in parallel threads, only additive functions in the ki
 - [ ] **gravity_car_1** (pair 7) - Gravity | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **backrooms_car_1** (pair 8) - Backrooms | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **doom_car_1** (pair 8) - Doom-style shooter | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **red_light_car_1** (pair 9) - Red Light | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
-- [ ] **western_car_1** (pair 9) - Deadwood Terminal saloon | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
+- [x] **red_light_car_1** (pair 9) - Red Light | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X -- tier 2: haze + sun/skylight god-rays, per-car grade, PBR by class, pebble + dry-tuft MultiMesh scatter, dust motes, enemy/NPC look via apply_enemy_look (red light also doll fake glow). Skipped: N and W (no water; floors are collision planes, no displacement). Known: far-end haze in western, check telegraph readability at range.
+- [x] **western_car_1** (pair 9) - Deadwood Terminal saloon | [ ]N [x]P [x]F [x]M [x]S [ ]W [x]V [x]E [x]A [x]G [x]X -- tier 2: haze + sun/skylight god-rays, per-car grade, PBR by class, pebble + dry-tuft MultiMesh scatter, dust motes, enemy/NPC look via apply_enemy_look (red light also doll fake glow). Skipped: N and W (no water; floors are collision planes, no displacement). Known: far-end haze in western, check telegraph readability at range.
 - [ ] **wildgrass_car_1** (pair 10) - Wildgrass creature gauntlet | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 - [ ] **woods_car_1** (pair 10) - Woods hunting car | [ ]N [ ]P [ ]F [ ]M [ ]S [ ]W [ ]V [ ]E [ ]A [ ]G [ ]X
 

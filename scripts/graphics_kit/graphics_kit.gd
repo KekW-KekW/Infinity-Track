@@ -483,7 +483,7 @@ void fragment() {
 	vec3 col = mix(base_col, tip_col, COLOR.r);
 	ALBEDO = col;
 	ROUGHNESS = 0.75;
-	TRANSMISSION = col * 0.25;
+	BACKLIGHT = col * 0.25;
 	EMISSION = tip_col * emit * COLOR.r;
 }
 """

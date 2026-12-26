@@ -15,6 +15,7 @@ const Geo := CowboyScript.Geo
 const WeaponDrops := preload("res://scripts/weapon_drops.gd")
 const WeaponModels := preload("res://scripts/weapon_archetype_models.gd")
 const ItemPickupScript := preload("res://scripts/item_pickup.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 
 ## Hull half width (a standard car is 13) and its two ends (a standard car ends at -73).
 const HW := 26.0
@@ -96,6 +97,22 @@ const NOSE := [0.04, -0.46, 0.06, -0.58]
 @export_range(0.0, 0.6, 0.01) var light_shaft_strength: float = 0.1
 ## Half width of the dusty dirt strip down the middle of the plank street.
 @export var street_dust_half_width: float = 8.5
+@export_group("Graphics Pass")
+## Master switch for the Graphics Pass layers in this car (visual only).
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3, 1) var graphics_quality_tier: int = 2
+@export var foliage_density: float = 1.0
+@export var foliage_wind_strength: float = 0.4
+@export var ambient_particle_amount: float = 1.0
+@export var emissive_fake_light_strength: float = 0.5
+@export var god_ray_strength: float = 0.6
+@export var volumetric_fog_scale: float = 1.0
+@export var color_grade_strength: float = 0.7
+@export var enemy_rim_strength: float = 0.5
+@export var procedural_seed: int = 1337
+## Thin warm dust haze (volumetric fog) in the hull; kept low so the street and the cowboys always read.
+@export var gp_haze_density: float = 0.0028
 @export_group("Swinging Doors")
 @export var door_swing_stiffness: float = 26.0
 @export var door_swing_damping: float = 3.2
@@ -435,6 +452,7 @@ func _post_build() -> void:
 		cprops["bounds"] = rect
 		_spawn_enemy(CowboyScript, cprops,
 			Vector3(x, 0.0, z), 0.0, "RoboticCowboy%d" % (i + 1))
+	_graphics_pass()
 
 func _process_car(delta: float) -> void:
 	_update_doors(delta)
@@ -2153,3 +2171,72 @@ func _update_chest() -> void:
 	if near and e_down and not _e_was_down:
 		_open_chest()
 	_e_was_down = e_down
+
+# ================================================================= Graphics Pass (visual only)
+
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	var env: Environment = null
+	var sun: DirectionalLight3D = null
+	for ch in get_children():
+		if ch is WorldEnvironment and (ch as WorldEnvironment).environment != null:
+			env = (ch as WorldEnvironment).environment
+		elif ch is DirectionalLight3D:
+			sun = ch as DirectionalLight3D
+	if env != null:
+		if GKit.SDK.forward_plus() and int(c["graphics_quality_tier"]) >= 2:
+			env.volumetric_fog_enabled = true
+			env.volumetric_fog_density = gp_haze_density
+			env.volumetric_fog_albedo = Color(1.0, 0.84, 0.62)
+			env.volumetric_fog_emission = Color(0.9, 0.55, 0.25)
+			env.volumetric_fog_emission_energy = 0.02
+			env.volumetric_fog_length = 50.0
+			env.volumetric_fog_anisotropy = 0.55
+		GKit.apply_world(self, c, env, sun, {"brightness": 1.0, "contrast": 1.1, "saturation": 1.08,
+			"shadow": Color(0.9, 0.88, 1.0), "high": Color(1.08, 0.96, 0.82), "fog_mul": 1.0, "god_ray": 1.6, "glow_cap": 6.0})
+	GKit.cap_shadowed_lights(c, self)
+	_gp_materials(c)
+	_gp_scatter(c)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPDust", "amount": 220, "extents": Vector3(10, 3.5, 10), "size": 0.06,
+			"lifetime": 9.0, "color": Color(1.0, 0.82, 0.55, 0.3), "velocity": Vector3(0.1, 0.012, -0.05), "turbulence": 0.7, "range": 45.0})
+	for e in enemies:
+		if is_instance_valid(e):
+			var nm := String(e.name)
+			if nm.begins_with("RoboticCowboy"):
+				GKit.apply_enemy_look(e, c, "enemy_cyber", Color(0.5, 0.85, 1.0), {"kind": "sparks", "color": Color(1.0, 0.7, 0.3), "amount": 0.5, "height": 1.4})
+			else:
+				GKit.apply_enemy_look(e, c, "npc_skin", Color(1.0, 0.8, 0.55), {"kind": "steam", "color": Color(0.9, 0.85, 0.8), "amount": 0.3, "height": 1.2})
+
+## Upgrades the flat StandardMaterial3Ds in _mats to noise PBR by class (the wood / metal shader materials already are procedural).
+func _gp_materials(c: Dictionary) -> void:
+	var k := GKit.make_sdk(self, c)
+	var classes := {
+		"walnut": ["wood", {}], "oak": ["wood", {}], "barrel": ["wood", {"bump": 2.2}], "crate_d": ["wood", {}], "door": ["wood", {}],
+		"chest": ["wood", {}], "straw": ["foliage", {"sss": 0.2}], "twig": ["wood", {"bump": 2.6}],
+		"iron": ["rust_metal", {"chip": 0.35}], "pipe": ["rust_metal", {}], "copper": ["painted_metal", {"chip": 0.15, "rough": 0.38}],
+		"brass": ["painted_metal", {"chip": 0.1, "rough": 0.3}], "gold": ["painted_metal", {"chip": 0.05, "rough": 0.28}],
+		"felt": ["enemy_cloth", {"bump": 1.2}], "canvas": ["enemy_cloth", {}], "cloth_r": ["enemy_cloth", {}], "cloth_b": ["enemy_cloth", {}],
+		"rope": ["enemy_cloth", {"bump": 1.8}], "leather": ["enemy_cloth", {"rough": 0.6}], "cable": ["enemy_cloth", {"rough": 0.7}],
+		"ivory": ["stone", {"bump": 0.4, "rough": 0.4}], "paper": ["enemy_cloth", {"bump": 0.5}],
+	}
+	for key: String in classes:
+		var m = _mats.get(key)
+		if m is StandardMaterial3D and not (m as StandardMaterial3D).has_meta("sdk_done"):
+			GKit._pbr_apply(k, m, str(classes[key][0]), classes[key][1])
+
+## Pebbles and dry tufts on the dusty street (real floor, MultiMesh, wind sway); kept low so tumbleweeds and footing read as before.
+func _gp_scatter(c: Dictionary) -> void:
+	var area := Rect2(-11.0, EXIT_PORTAL_Z + 6.0, 22.0, ZA - EXIT_PORTAL_Z - 10.0)
+	var pebble_mat := _m(Color(0.5, 0.4, 0.3), 0.93, 0.0)
+	GKit._pbr_apply(GKit.make_sdk(self, c), pebble_mat, "stone", {"bump": 2.0})
+	for v in 3:
+		GKit.scatter(world_root, c, GKit.blob_mesh(procedural_seed + v, 0.08, 0.4, 0.55), pebble_mat, area, 260, procedural_seed + 10 + v, 3.0, 8.0,
+			Vector2(0.5, 1.7), Callable(), true, 0.2)
+	var tuft_mat := GKit.sway_material(c, Color(0.42, 0.33, 0.16), Color(0.78, 0.66, 0.35), 0.8)
+	var edge_only := func(p: Vector3) -> bool:
+		return absf(p.x) > 7.0
+	GKit.scatter(world_root, c, GKit.grass_mesh(procedural_seed + 50, 9, 0.45, 0.045), tuft_mat, area, 160, procedural_seed + 70, 3.0, 8.0,
+		Vector2(0.7, 1.3), edge_only, false, 0.12)

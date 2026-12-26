@@ -8,6 +8,7 @@ extends "res://scripts/car_base.gd"
 ## Gunshot sound: res://sounds/gun shot squid game.mp3. Tune everything from the Inspector ("Red Light Car").
 
 const RunnerScript := preload("res://scripts/red_light_runner.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const GUNSHOT_PATH := "res://sounds/gun shot squid game.mp3"
 const GREEN_CUE_PATH := "res://sounds/green_light.mp3"
 const RED_CUE_PATH := "res://sounds/red_light.mp3"
@@ -76,6 +77,23 @@ var _green_cue: AudioStream
 var _red_cue: AudioStream
 var _cue_player: AudioStreamPlayer
 var _cue_sent: bool = false
+
+@export_group("Graphics Pass")
+## Master switch for the Graphics Pass layers in this car (visual only).
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3, 1) var graphics_quality_tier: int = 2
+@export var foliage_density: float = 1.0
+@export var foliage_wind_strength: float = 0.4
+@export var ambient_particle_amount: float = 1.0
+@export var emissive_fake_light_strength: float = 0.5
+@export var god_ray_strength: float = 0.6
+@export var volumetric_fog_scale: float = 1.0
+@export var color_grade_strength: float = 0.7
+@export var enemy_rim_strength: float = 0.5
+@export var procedural_seed: int = 1337
+## Thin warm haze density used for the sun shafts (kept low so the doll and the runners always read).
+@export var gp_haze_density: float = 0.004
 
 var light_label: Label
 var doll_pivot: Node3D
@@ -517,6 +535,7 @@ func _post_build() -> void:
 	_slash_seen = next_slash_time_msec
 	_begin_green()
 	_play_cue(true)
+	_graphics_pass()
 
 func _spawn_runners() -> void:
 	var n := maxi(npc_count, 0)
@@ -772,3 +791,100 @@ func _play_gunshot() -> void:
 	add_child(p)
 	p.play()
 	p.finished.connect(p.queue_free)
+
+# ---------------------------------------------------------------- Graphics Pass (visual only)
+
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	var env: Environment = null
+	var sun: DirectionalLight3D = null
+	for ch in get_children():
+		if ch is WorldEnvironment and (ch as WorldEnvironment).environment != null:
+			env = (ch as WorldEnvironment).environment
+		elif ch is DirectionalLight3D:
+			sun = ch as DirectionalLight3D
+	if env != null:
+		# Thin warm haze for the low-sun shafts; Forward+ only (tune_environment handles the rest).
+		if GKit.SDK.forward_plus() and int(c["graphics_quality_tier"]) >= 2:
+			env.volumetric_fog_enabled = true
+			env.volumetric_fog_density = gp_haze_density
+			env.volumetric_fog_albedo = Color(1.0, 0.86, 0.68)
+			env.volumetric_fog_length = 90.0
+			env.volumetric_fog_anisotropy = 0.5
+		GKit.apply_world(self, c, env, sun, {"brightness": 1.04, "contrast": 1.02, "saturation": 1.1,
+			"shadow": Color(0.96, 0.97, 1.04), "high": Color(1.06, 0.98, 0.88), "fog_mul": 1.0,
+			"god_ray": 2.2, "glow_cap": 6.0})
+	GKit.cap_shadowed_lights(c, self)
+	_gp_materials(c)
+	_gp_scatter(c)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPDust", "amount": 160, "extents": Vector3(9, 2.5, 9), "size": 0.04,
+			"lifetime": 8.0, "color": Color(1.0, 0.86, 0.62, 0.2), "velocity": Vector3(0.12, 0.01, -0.04), "turbulence": 0.6, "range": 40.0})
+	GKit.fake_glow(doll_pivot, c, Vector3(0.0, 7.5, 1.4), Color(1.0, 0.7, 0.25), 0.8, 8.0, 0.6)
+	for r in runners:
+		if is_instance_valid(r):
+			GKit.apply_enemy_look(r, c, "enemy_cloth", Color(1.0, 0.8, 0.55), {"kind": "sparks", "color": Color(1.0, 0.85, 0.5), "amount": 0.5, "height": 1.2})
+
+## Named PBR classes for the courtyard: sand, bark, brass, porcelain, cloth. Materials are recognised by colour (set in this
+## script) so the car's own material code stays untouched; the generic dresser handles whatever is left.
+func _gp_materials(c: Dictionary) -> void:
+	var k := GKit.make_sdk(self, c)
+	var bark := Color(0.2, 0.15, 0.1)
+	var done: Dictionary = {}
+	for n in world_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var in_doll := doll_pivot != null and doll_pivot.is_ancestor_of(mi)
+		var count := mi.mesh.get_surface_count()
+		for i in count:
+			var m: Material = mi.get_surface_override_material(i)
+			if m == null:
+				m = mi.material_override if mi.material_override != null else mi.mesh.surface_get_material(i)
+			var sm := m as StandardMaterial3D
+			if sm == null or done.has(sm.get_instance_id()) or sm.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED or sm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+				continue
+			done[sm.get_instance_id()] = true
+			var a := sm.albedo_color
+			if sm.emission_enabled:
+				continue
+			if in_doll:
+				if sm.metallic > 0.5:
+					GKit._pbr_apply(k, sm, "painted_metal", {"chip": 0.1, "rough": 0.28, "bump": 0.5})
+				elif sm.roughness < 0.3:
+					GKit._pbr_apply(k, sm, "npc_skin", {"rough": 0.22, "bump": 0.25, "sss": 0.5})  # glazed porcelain
+				else:
+					GKit._pbr_apply(k, sm, "enemy_cloth")
+			elif a.is_equal_approx(bark):
+				GKit._pbr_apply(k, sm, "wood", {"bump": 2.6})
+			elif a.is_equal_approx(floor_color) or Vector3(a.r - floor_color.r, a.g - floor_color.g, a.b - floor_color.b).length() < 0.12 and sm.roughness > 0.9:
+				GKit._pbr_apply(k, sm, "mud", {"freq": 0.12, "bump": 1.4, "rough": 0.97})
+			elif sm.metallic > 0.5:
+				GKit._pbr_apply(k, sm, "rust_metal", {"chip": 0.25, "rough": 0.45})
+			else:
+				GKit._pbr_apply(k, sm, "stone", {"bump": 1.0, "rough": 0.8})
+	# sand under the sand patches / ground plane: shadows on, ground receives soft contact darkening
+	var g := world_root.get_node_or_null("Ground")
+	if g != null:
+		for mi2 in g.find_children("*", "MeshInstance3D", true, false):
+			(mi2 as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## Pebbles and dry tufts scattered on the real floor (MultiMesh, wind sway), away from the lane lines.
+func _gp_scatter(c: Dictionary) -> void:
+	var z_far := Z_MAX + maxf(run_start_z - RUNNER_START_Z_BASE, 0.0)
+	var area := Rect2(-CORRIDOR_HALF_WIDTH + 0.8, Z_MIN + 1.0, (CORRIDOR_HALF_WIDTH - 0.8) * 2.0, z_far - Z_MIN - 2.0)
+	var pebble_mat := _std(Color(0.62, 0.55, 0.45), 0.92, 0.0)
+	GKit._pbr_apply(GKit.make_sdk(self, c), pebble_mat, "stone", {"bump": 2.0})
+	var keep_clear := func(p: Vector3) -> bool:
+		return absf(p.z - FINISH_Z) > 1.6 and absf(p.z - (run_start_z + 0.8)) > 1.2 and absf(p.z - DOLL_Z) > 3.5
+	for v in 3:
+		GKit.scatter(world_root, c, GKit.blob_mesh(procedural_seed + v, 0.09, 0.4, 0.55), pebble_mat, area, 160, procedural_seed + 10 + v, 3.0, 8.0,
+			Vector2(0.5, 1.6), keep_clear, true, 0.2)
+	var tuft_mat := GKit.sway_material(c, Color(0.5, 0.42, 0.2), Color(0.86, 0.76, 0.42), 1.0)
+	var side_only := func(p: Vector3) -> bool:
+		return absf(p.x) > 5.5 and absf(p.z - FINISH_Z) > 1.6 and absf(p.z - DOLL_Z) > 3.5
+	for v in 2:
+		GKit.scatter(world_root, c, GKit.grass_mesh(procedural_seed + 50 + v, 9, 0.55, 0.05), tuft_mat, area, 260, procedural_seed + 70 + v, 3.0, 8.0,
+			Vector2(0.7, 1.4), side_only, false, 0.12)
