@@ -67,6 +67,9 @@ const SFX_BUS := &"SFX"
 ## Linear level of footsteps only (on top of character_foley_volume). 0.5 = half as loud as the first version; 0 = silent.
 @export_range(0.0, 2.0, 0.01) var footstep_volume: float = 0.5
 ## Seconds between steps at normal walking speed (scaled with the real speed, so slow starts step slower).
+## Distinct synthesized footstep variants built per surface (cycled round-robin), and the +/- pitch spread stepped through.
+@export_range(2, 8, 1) var footstep_variants: int = 6
+@export_range(0.0, 0.2, 0.005) var footstep_pitch_variation: float = 0.04
 @export var footstep_interval_walk: float = 0.42
 ## Seconds between steps while sprinting on Over Charge.
 @export var footstep_interval_sprint: float = 0.3
@@ -552,7 +555,7 @@ func _job_body(job: Dictionary) -> void:
 		"step":
 			var parts := nm.split("|")
 			if parts.size() == 2:
-				for v in 4:
+				for v in footstep_variants:
 					out.append(SfxSynth.footstep(parts[1], parts[0], seed + v * 131))
 	job["result"] = out
 
@@ -657,7 +660,8 @@ func _accent_streams(accent_name: String) -> Array:
 func _pick(arr: Array) -> AudioStream:
 	if arr.is_empty():
 		return null
-	return arr[_rng.randi_range(0, arr.size() - 1)] as AudioStream
+	# Round-robin per array (shuffled cycle, no back-to-back repeats) for cues / accents.
+	return arr[BladeSfx.next_round_robin(str(arr.hash()) + str(arr.size()), arr.size())] as AudioStream
 
 
 # ======================================================================================================== playback
@@ -1044,13 +1048,12 @@ func _play_footstep(surface: String, vol: float, pitch_mult: float) -> void:
 		arr = _built("step", "armored|" + surface) # the prewarmed set, while this character's builds
 	if arr.is_empty():
 		return
-	# Never the same variant twice in a row.
-	var last: int = _last_step_variant.get(surface, -1)
-	var idx := _rng.randi_range(0, arr.size() - 1)
-	if arr.size() > 1 and idx == last:
-		idx = (idx + 1) % arr.size()
+	# Round-robin: every variant plays once per cycle (shuffled), never the same one twice in a row,
+	# and the pitch also steps through a small spread so left/right steps differ.
+	var idx := BladeSfx.next_round_robin("step_" + surface, arr.size())
 	_last_step_variant[surface] = idx
-	_play_2d(arr[idx], FOLEY_BUS, _foley_db(linear_to_db(maxf(vol * footstep_volume, 0.0001)) - 6.0), _foley_pitch() * pitch_mult)
+	var step_pitch := 1.0 + BladeSfx.next_step("step_pitch", 4) * footstep_pitch_variation
+	_play_2d(arr[idx], FOLEY_BUS, _foley_db(linear_to_db(maxf(vol * footstep_volume, 0.0001)) - 6.0), _foley_pitch() * pitch_mult * step_pitch)
 
 func _play_foley_cue(cue_name: String, db: float) -> void:
 	var st := _pick(_cue_streams(cue_name))

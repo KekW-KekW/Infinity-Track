@@ -169,6 +169,9 @@ const GUNSHOT_SOUNDS := {
 	"sniper_rifle": "res://sounds/gunshots/sniper_rifle.ogg",
 }
 @export var gunshot_volume_db: float = 0.0
+## Round-robin variation per gun: pitch spread (+/-, 0 = off) and volume spread in dB.
+@export_range(0.0, 0.3, 0.005) var gunshot_pitch_variation: float = 0.05
+@export_range(0.0, 4.0, 0.1) var gunshot_volume_variation_db: float = 0.8
 ## Extra level for the machine gun only (-3.1 dB = 30% quieter).
 @export var machine_gun_volume_db: float = -3.1
 var _gunshot_cache: Dictionary = {}
@@ -517,6 +520,9 @@ func _play_gunshot(id: String) -> void:
 	var sp := AudioStreamPlayer.new()
 	sp.stream = stream
 	sp.volume_db = gunshot_volume_db + (machine_gun_volume_db if id == "machine_gun" else 0.0)
+	# Round-robin pitch/volume per gun so back-to-back shots never sound identical.
+	sp.pitch_scale = 1.0 + BladeSfx.next_step("shot_" + id) * gunshot_pitch_variation
+	sp.volume_db += BladeSfx.next_step("shot_vol_" + id, 3) * gunshot_volume_variation_db
 	sp.finished.connect(sp.queue_free)
 	add_child(sp)
 	sp.play()
