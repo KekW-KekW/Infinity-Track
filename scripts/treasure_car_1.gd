@@ -28,6 +28,7 @@ const VaultMaterials := preload("res://scripts/vault_car_materials.gd")
 const LockerScript := preload("res://scripts/vault_mini_locker.gd")
 const FONT_PATH := "res://fonts/frosty_ui.tres"
 const CHEST_MODEL_PATH := "res://assets/items/treasure_chest.glb"
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 
 const SLASH_HALF_ANGLE_DEG := 70.0
 const GOLD := Color(2.3, 1.6, 0.4)
@@ -162,6 +163,7 @@ func _ready() -> void:
 		player.set("jump_enabled", true)
 		if player.has_method("set_controls_enabled"):
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
+	_gfx_pass()
 	_update_counter()
 	_set_prompt("LEFT CLICK TO SLASH // E OPENS THE VAULT CACHE AND THE MINI LOCKERS")
 	entry_flash.color = Color(1.0, 0.95, 0.8, 1.0)
@@ -697,6 +699,7 @@ func _spawn_mimic(pos: Vector3, inward: Vector3) -> Node3D:
 	e.connect("defeated", _on_enemy_defeated)
 	e.connect("hit_player", _on_enemy_hit_player)
 	enemies.append(e)
+	_gfx_mimic(e)
 	return e
 
 func _spawn_chip_burst(origin: Vector3, count: int) -> void:
@@ -1198,3 +1201,100 @@ func _exit_text_tick() -> void:
 	_exit_was_near = near
 	_exit_text_timer = maxf(_exit_text_timer - get_process_delta_time(), 0.0)
 	counter_label.modulate.a = clampf(_exit_text_timer / maxf(exit_locked_text_fade, 0.01), 0.0, 1.0)
+
+# ---------------------------------------------------------------- Graphics Pass (visual only)
+
+@export_group("Graphics Pass")
+## Master switch for every Graphics Pass layer in this car (tier 0 = off as well).
+@export var graphics_pass_enabled: bool = true
+## 0 off, 1 low, 2 medium, 3 high.
+@export_range(0, 3) var graphics_quality_tier: int = 2
+## Strength of the per-car colour grade (cool shadows, gold highlights).
+@export_range(0.0, 1.0, 0.05) var color_grade_strength: float = 0.7
+## Multiplier for the dais spotlight shaft and lantern light cones.
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+## Multiplier for glow lights cast by emissive trims and the vault door.
+@export_range(0.0, 2.0, 0.05) var emissive_fake_light_strength: float = 0.5
+## Multiplier for the gold-dust particle layer.
+@export_range(0.0, 3.0, 0.05) var ambient_particle_amount: float = 1.0
+## Multiplier for spilled coins and other procedural floor detail.
+@export_range(0.0, 3.0, 0.05) var procedural_detail_density: float = 1.0
+## Volumetric haze in the vault hall (Forward+ only): lets the dais spotlight and lantern cones read as light shafts.
+@export_range(0.0, 0.05, 0.0005) var vault_fog_density: float = 0.007
+## Seed for the coin scatter.
+@export var procedural_seed: int = 1337
+## Enemy look strength (Treasure Mimic): rim light and emissive scale.
+@export_range(0.0, 2.0, 0.05) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+
+func _gfx_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	var env: Environment = null
+	var key: DirectionalLight3D = null
+	for n in get_children():
+		if n is WorldEnvironment:
+			env = (n as WorldEnvironment).environment
+		elif n is DirectionalLight3D and key == null:
+			key = n as DirectionalLight3D
+	if env != null and GKit.SDK.forward_plus() and vault_fog_density > 0.0:
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = vault_fog_density
+		env.volumetric_fog_albedo = Color(0.92, 0.84, 0.68)
+		env.volumetric_fog_anisotropy = 0.6
+		env.volumetric_fog_length = 70.0
+		env.volumetric_fog_ambient_inject = 0.15
+	GKit.apply_world(self, c, env, key, {
+		"brightness": 1.0, "contrast": 1.1, "saturation": 1.1,
+		"shadow": Color(0.8, 0.92, 1.12), "high": Color(1.1, 1.0, 0.84),
+		"glow_cap": 6.0, "god_ray": 1.3, "fog_mul": 1.0})
+	if env != null:
+		env.glow_intensity = minf(env.glow_intensity, 0.6)
+		env.glow_hdr_threshold = maxf(env.glow_hdr_threshold, 1.2)
+	# The shaft over the dais keeps its shadow (cone through the haze); extra local lights lose theirs past the budget.
+	GKit.cap_shadowed_lights(c, self)
+	# Dais, chest and consoles outside the shader-built hall: PBR layers (the hall already has its own plate-steel / brass maps).
+	GKit.dress_meshes(self, c, self, PackedStringArray(["VaultHall"]), 40)
+	# Gold dust drifting in the lantern light (an addition to the existing dust motes).
+	GKit.ambient_particles(player, c, {"name": "GPGoldDust", "amount": 140, "extents": Vector3(6.0, 3.0, 10.0),
+		"size": 0.028, "lifetime": 10.0, "color": Color(1.0, 0.84, 0.5, 0.5), "additive": true,
+		"velocity": Vector3(0.0, 0.02, 0.0), "turbulence": 0.3, "range": 35.0})
+	if exit_trigger != null and is_instance_valid(exit_trigger) and exit_trigger.is_inside_tree():
+		GKit.fake_glow(self, c, exit_trigger.global_position + Vector3(0.0, 1.4, 1.6), Color(0.3, 0.92, 1.0), 0.8, 5.0, 0.3)
+	_gfx_coins(c)
+
+## Spilled gold coins along the deposit-box walls (one MultiMesh, visual only, kept off the dais, the aisle and the exit).
+func _gfx_coins(c: Dictionary) -> void:
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree():
+		return
+	var s := vault_car_scale
+	var k := GKit.make_sdk(self, c)
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color(0.82, 0.6, 0.2)
+	gold.metallic = 1.0
+	gold.roughness = 0.38
+	GKit._pbr_apply(k, gold, "painted_metal", {"uv": 4.0, "alb": 0.3, "bump": 0.3, "chip": 0.0, "ao": 0.0, "rough": 0.38})
+	var coin := CylinderMesh.new()
+	coin.top_radius = 0.032
+	coin.bottom_radius = 0.032
+	coin.height = 0.006
+	coin.radial_segments = 14
+	coin.rings = 1
+	var hw := VaultBuilder.HW * s
+	var area := Rect2(-hw + 0.8, (VaultBuilder.Z_MIN + 3.5) * s, hw * 2.0 - 1.6, (VaultBuilder.Z_MAX - VaultBuilder.Z_MIN - 7.0) * s)
+	var dais_c := Vector2(_vault_center.x, _vault_center.z)
+	var keep := func(lp: Vector3) -> bool:
+		return absf(lp.x) > 3.4 * s and Vector2(lp.x, lp.z).distance_to(dais_c) > 5.0 * s
+	var mm := GKit.scatter(self, c, coin, gold, area, 70, procedural_seed + 5, 1.0, 2.0, Vector2(0.8, 1.2), keep, false, 0.25)
+	if mm != null:
+		mm.name = "GPSpilledCoins"
+
+## Treasure Mimic: plated-armor PBR, gold rim light, hotter emissive eyes/seams, a few capped gold sparks.
+func _gfx_mimic(e: Node3D) -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c):
+		return
+	GKit.apply_enemy_look(e, c, "enemy_armor", Color(1.0, 0.78, 0.3), {"kind": "sparks", "color": Color(1.0, 0.8, 0.3)})
