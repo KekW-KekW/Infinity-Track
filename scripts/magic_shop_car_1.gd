@@ -16,6 +16,7 @@ const RemedyStims := preload("res://scripts/stim_packs.gd")
 const RemedySfx := preload("res://scripts/shop_purchase_sfx.gd")
 const TentPass := preload("res://scripts/magic_shop_tent.gd") # medieval pavilion pass: canopy, hoops, valance, drapes, tapestry
 const MixamoModel := preload("res://scripts/mixamo_model.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 const RelicDefs := preload("res://scripts/relics_poc/relic_defs.gd")
 const FONT_PATH := "res://fonts/Jet brain mono/ttf/JetBrainsMono-Bold.ttf" # same plain sign font as the other shops
 const FURNITURE := "res://assets/furniture/"
@@ -38,6 +39,25 @@ const COUNTER_TOP := 1.0
 @export var next_level_scene: String = ""
 @export var exit_transition_delay: float = 0.65
 @export var player_start: Vector3 = Vector3(0.0, 0.05, 11.0)
+
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the whole Graphics Pass on this car (graphics_kit.gd).
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+@export_range(0.0, 1.5, 0.05) var god_ray_strength: float = 0.6
+## Scales the soft violet light-shaft haze (volumetric fog, Forward+ only). 0 = none.
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var procedural_detail_density: float = 1.0
+@export_range(0, 99999) var procedural_seed: int = 1337
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 2.0, 0.05) var emissive_fake_light_strength: float = 0.5
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.01) var enemy_sss_strength: float = 0.3
+@export_range(0.5, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 1.0, 0.01) var enemy_particle_amount: float = 0.5
+@export_range(0.0, 1.5, 0.05) var bloom_cap_on_telegraphs: float = 0.4
 
 @export_group("Lighting")
 @export var ambient_color: Color = Color(0.42, 0.36, 0.5)
@@ -202,8 +222,78 @@ func _ready() -> void:
 		player.global_position = player_start
 		if player.has_method("set_controls_enabled"):
 			player.call("set_controls_enabled", true, DisplayServer.get_name() != "headless")
+	_graphics_pass(root)
 	entry_flash.color = Color(0.03, 0.0, 0.05, 1.0)
 	create_tween().tween_property(entry_flash, "color:a", 0.0, 0.7)
+
+# ---------------------------------------------------------------- graphics pass (visual only)
+
+## Arcane-bazaar look: violet haze with amber lantern shafts, warm/violet split grade, PBR noise on the plain wood / steel / stone
+## surfaces (textured and emissive ones are left alone), drifting dust and arcane motes, a pulsing glow under the rune ring,
+## scattered crystal grit and chips on the deck, and a rim + soft accent on the merchant. Nothing here touches collision or stock.
+func _graphics_pass(root: Node3D) -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree():
+		return
+	var we: WorldEnvironment = null
+	for ch in get_children():
+		if ch is WorldEnvironment:
+			we = ch
+	var env: Environment = we.environment if we != null else null
+	if env != null and GKit._tier(c) >= 2 and float(c["volumetric_fog_scale"]) > 0.0 and ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus") == "forward_plus":
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = 0.011
+		env.volumetric_fog_albedo = Color(0.78, 0.7, 1.0)
+		env.volumetric_fog_emission = Color(0.02, 0.012, 0.035)
+		env.volumetric_fog_emission_energy = 1.0
+		env.volumetric_fog_anisotropy = 0.55
+		env.volumetric_fog_length = 40.0
+	GKit.apply_world(self, c, env, null, {
+		"brightness": 1.1, "contrast": 1.04, "saturation": 1.1, "shadow": Color(0.96, 0.92, 1.06), "high": Color(1.08, 1.0, 0.88),
+		"glow_cap": 8.0, "fog_mul": 1.0})
+	# emissive / unlit surfaces keep their exact look: mark them done before the PBR walk
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var m: Material = mi.get_surface_override_material(i)
+			if m == null:
+				m = mi.material_override if mi.material_override != null else mi.mesh.surface_get_material(i)
+			if m is StandardMaterial3D and ((m as StandardMaterial3D).emission_enabled or (m as StandardMaterial3D).albedo_texture != null):
+				m.set_meta("sdk_done", true)
+	GKit.dress_meshes(self, c, root, PackedStringArray(["MagicMerchant"]), 160)
+	GKit.cap_shadowed_lights(c, self)
+	for l in find_children("*", "OmniLight3D", true, false):
+		(l as OmniLight3D).light_volumetric_fog_energy = 1.4
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPDust", "amount": 110, "extents": Vector3(4.5, 2.2, 8.0), "size": 0.045, "lifetime": 9.0,
+			"color": Color(1.0, 0.85, 0.6, 0.3), "velocity": Vector3(0.02, 0.015, 0.0), "turbulence": 0.35})
+		GKit.ambient_particles(player, c, {"name": "GPMotes", "amount": 24, "extents": Vector3(4.5, 1.8, 8.0), "size": 0.05, "lifetime": 7.0,
+			"color": Color(rune_color.r, rune_color.g, rune_color.b, 0.5), "velocity": Vector3(0.0, 0.05, 0.0), "turbulence": 0.7})
+	GKit.fake_glow(root, c, rune_ring_position + Vector3(0.0, -0.5, 0.0), rune_color, 0.8, 5.0, 0.35)
+	if _keeper != null:
+		GKit.apply_enemy_look(_keeper, c, "enemy_cloth", rune_color, {"kind": "sparks", "color": Color(rune_color.r, rune_color.g, rune_color.b, 0.7), "height": 1.5, "amount": 0.6})
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree():
+		return
+	var seed_: int = int(c["procedural_seed"])
+	var grit := StandardMaterial3D.new()
+	grit.albedo_color = Color(0.32, 0.3, 0.34)
+	grit.roughness = 0.9
+	GKit.make_sdk(self, c).apply_pbr_detail(grit, "grandstand_concrete", GKit.PBR["stone"][1])
+	var shard := StandardMaterial3D.new()
+	shard.albedo_color = Color(0.1, 0.2, 0.26)
+	shard.emission_enabled = true
+	shard.emission = rune_color
+	shard.emission_energy_multiplier = 1.6
+	shard.roughness = 0.2
+	var area := Rect2(-HALF_W + 0.3, Z_MIN + 1.0, HALF_W * 2.0 - 0.6, Z_MAX - Z_MIN - 2.0)
+	var keep_counter := func(lp: Vector3) -> bool:
+		return not (lp.x > COUNTER_X - 1.4 and absf(lp.z - COUNTER_Z) < 3.6)
+	GKit.scatter(root, c, GKit.blob_mesh(seed_ + 9, 0.05, 0.4, 0.55, 6, 8), grit, area, 200, seed_ + 3, 1.0, 3.0, Vector2(0.4, 1.0), keep_counter, true, 0.2)
+	GKit.scatter(root, c, GKit.blob_mesh(seed_ + 21, 0.03, 0.55, 0.9, 5, 6), shard, Rect2(-1.9, -1.9, 3.8, 3.8), 40, seed_ + 5, 1.0, 3.0, Vector2(0.6, 1.3), Callable(), false, 0.2)
 
 # ---------------------------------------------------------------- textures (procedural)
 

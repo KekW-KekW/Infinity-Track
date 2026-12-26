@@ -22,6 +22,7 @@ const RitualAudio := preload("res://scripts/ritual_audio.gd")
 const Blessing := preload("res://scripts/ritual_blessing.gd")
 const BloodStain := preload("res://scripts/ritual_blood_stain.gd")
 const CharacterRoster := preload("res://scripts/character_roster.gd")
+const GKit := preload("res://scripts/graphics_kit/graphics_kit.gd")
 
 @export_group("Offering")
 @export var creature_scale: float = 1.3
@@ -51,6 +52,24 @@ const CharacterRoster := preload("res://scripts/character_roster.gd")
 @export var prompt_color: Color = Color(1.0, 0.88, 0.74)
 @export var prompt_outline_color: Color = Color(0.1, 0.0, 0.0)
 @export var prompt_font_size: int = 30
+
+@export_group("Graphics Pass")
+## Master switch and quality tier (0 off, 1 low, 2 medium, 3 high) for the whole Graphics Pass on this car (graphics_kit.gd).
+@export var graphics_pass_enabled: bool = true
+@export_range(0, 3) var graphics_quality_tier: int = 2
+@export_range(0.0, 1.0, 0.01) var color_grade_strength: float = 0.7
+## Scales the hall's existing volumetric haze (it already breathes with the idol's heartbeat). 1 = as before.
+@export_range(0.0, 3.0, 0.05) var volumetric_fog_scale: float = 1.0
+@export_range(0.0, 2.0, 0.05) var foliage_density: float = 1.0
+@export_range(0.0, 2.0, 0.05) var procedural_detail_density: float = 1.0
+@export_range(0, 99999) var procedural_seed: int = 1337
+@export_range(0.0, 2.0, 0.05) var ambient_particle_amount: float = 1.0
+@export_range(0.0, 2.0, 0.05) var emissive_fake_light_strength: float = 0.5
+@export_range(0.0, 1.0, 0.01) var enemy_rim_strength: float = 0.5
+@export_range(0.0, 1.0, 0.01) var enemy_sss_strength: float = 0.3
+@export_range(0.5, 3.0, 0.05) var enemy_emissive_scale: float = 1.3
+@export_range(0.0, 1.0, 0.01) var enemy_particle_amount: float = 0.5
+@export_range(0.0, 1.5, 0.05) var bloom_cap_on_telegraphs: float = 0.4
 
 enum Phase { ARRIVE, OFFER, RITE, CHOICE, DONE }
 
@@ -226,6 +245,7 @@ func _post_build() -> void:
 	rite.setup(self, hall, gore, audio)
 	rite.finished.connect(_on_rite_finished)
 	_set_prompt("THE IDOL WAITS AT THE ALTAR")
+	_graphics_pass()
 	if pals.is_empty():
 		# nothing to ask for: the way on is open
 		exit_locked = false
@@ -234,6 +254,64 @@ func _post_build() -> void:
 			exit_blocker = null
 		_open_gate(0.0)
 		phase = Phase.DONE
+
+# ---------------------------------------------------------------------------------------------------- graphics pass
+
+## Visual only. Blood-vault look: deeper crimson shadows with warm candle highs, PBR noise on the plain stone / iron surfaces
+## (textured and emissive ones are left as built), drifting ash and blood-dust, scattered chips and bone grit on the floor, a
+## faint glow in the gate passage, and shadow / rim on the creatures. Never touches collision, the rite, the gate or the prompts.
+@export_group("Graphics Pass")
+## Multiplies the hall environment exposure after the grade so the crimson floor stays readable.
+@export var graphics_exposure_lift: float = 1.6
+
+func _graphics_pass() -> void:
+	var c := GKit.cfg(self)
+	if not GKit.enabled(c) or not is_inside_tree() or hall == null:
+		return
+	GKit.apply_world(self, c, hall.env, null, {
+		"brightness": 1.14, "contrast": 1.03, "saturation": 1.08, "shadow": Color(1.04, 0.93, 0.94), "high": Color(1.08, 0.98, 0.88),
+		"glow_cap": 9.0, "fog_mul": 1.0})
+	hall.env.tonemap_exposure *= graphics_exposure_lift
+	for n in world_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var m: Material = mi.get_surface_override_material(i)
+			if m == null:
+				m = mi.material_override if mi.material_override != null else mi.mesh.surface_get_material(i)
+			if m is StandardMaterial3D and ((m as StandardMaterial3D).emission_enabled or (m as StandardMaterial3D).albedo_texture != null):
+				m.set_meta("sdk_done", true)
+	GKit.dress_meshes(self, c, world_root, PackedStringArray(), 120)
+	GKit.cap_shadowed_lights(c, self)
+	if player != null:
+		GKit.ambient_particles(player, c, {"name": "GPAsh", "amount": 130, "extents": Vector3(9.0, 4.0, 10.0), "size": 0.05, "lifetime": 9.0,
+			"color": Color(0.8, 0.62, 0.58, 0.28), "velocity": Vector3(0.02, -0.03, 0.0), "turbulence": 0.45})
+		GKit.ambient_particles(player, c, {"name": "GPBloodDust", "amount": 40, "extents": Vector3(9.0, 3.0, 10.0), "size": 0.08, "lifetime": 7.0,
+			"color": Color(1.0, 0.16, 0.1, 0.5), "velocity": Vector3(0.0, 0.04, 0.0), "turbulence": 0.6})
+	GKit.fake_glow(world_root, c, Vector3(0.0, 2.2, Chamber.GATE_Z + 2.5), Color(1.0, 0.2, 0.12), 1.0, 7.0, 0.5)
+	for pal: Dictionary in pals:
+		var cn: Node3D = pal["node"]
+		if is_instance_valid(cn):
+			GKit.apply_enemy_look(cn, c, "enemy_flesh", Color(1.0, 0.4, 0.3), {"kind": "embers", "color": Color(1.0, 0.45, 0.2, 0.6), "height": 1.0, "amount": 0.5})
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_inside_tree() or world_root == null:
+		return
+	var seed_: int = int(c["procedural_seed"])
+	var chips := StandardMaterial3D.new()
+	chips.albedo_color = Color(0.5, 0.36, 0.34)
+	chips.roughness = 0.92
+	GKit.make_sdk(self, c).apply_pbr_detail(chips, "grandstand_concrete", GKit.PBR["stone"][1])
+	var bone := StandardMaterial3D.new()
+	bone.albedo_color = Color(0.62, 0.55, 0.46)
+	bone.roughness = 0.75
+	GKit.make_sdk(self, c).apply_pbr_detail(bone, "rider_skin", {"bump": 0.5, "sss": 0.0, "rim": 0.0})
+	var area := Rect2(-Chamber.HALF_W + 0.6, Chamber.Z_N + 3.0, Chamber.HALF_W * 2.0 - 1.2, Chamber.Z_S - Chamber.Z_N - 4.0)
+	var clear := func(lp: Vector3) -> bool:
+		return Vector2(lp.x, lp.z).distance_to(Vector2(Chamber.ALTAR.x, Chamber.ALTAR.z)) > 6.6 and lp.z > Chamber.GATE_Z + 1.5
+	GKit.scatter(world_root, c, GKit.blob_mesh(seed_ + 4, 0.09, 0.45, 0.55, 6, 8), chips, area, 340, seed_ + 1, 3.0, 8.0, Vector2(0.6, 2.0), clear, true, 0.25)
+	GKit.scatter(world_root, c, GKit.blob_mesh(seed_ + 12, 0.035, 0.5, 1.4, 5, 6), bone, area, 90, seed_ + 2, 3.0, 8.0, Vector2(0.6, 1.4), clear, false, 0.4)
 
 ## The kinds Space Nomad owns as totems, in the order of the creature list.
 func _owned_kinds() -> Array[String]:
