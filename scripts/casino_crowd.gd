@@ -15,6 +15,13 @@ const Prints := preload("res://scripts/casino_prints.gd")
 const Kit := preload("res://scripts/pirate_kit.gd")
 const M := preload("res://scripts/casino_materials.gd")
 const GUNSHOT := "res://sounds/gun shot squid game.mp3"
+const FONT_PATH := "res://fonts/frosty_ui.tres"
+## The despair gambler's spoken line: typed out letter by letter, floating this far above his head (1 ft = 0.3048 m).
+@export var despair_line_text: String = "this can't be"
+@export var despair_line_height: float = 0.3048
+@export var despair_line_char_time: float = 0.09
+@export var despair_line_pixel_size: float = 0.004
+@export var despair_line_font_size: int = 64
 
 ## Patron slots in fill order: [character, place, index, height, tint]. Joe (the despair gambler) is always first.
 ## place: "rl" = roulette seat, "bj" = blackjack stool, "booth" / "lounge" = parlor seats, "stand" = STANDS entry.
@@ -71,6 +78,7 @@ var _raise_time := 4.3
 ## The draw starts this far into the "raise" clip (its first seconds are a slow lift).
 var _raise_from := 0.0
 var _gun_follow := false
+var _line: Label3D
 var _accessories: Array = [] # [node, npc, bone, world offset fn]
 
 func start(t: Tables, p: Parlor, hall_node: Node3D, count: int, trigger: float, collapse: float = 60.0) -> void:
@@ -94,6 +102,8 @@ func _process(delta: float) -> void:
 		_collapse()
 	if _gun_follow and is_instance_valid(_gun) and joe != null:
 		_aim_gun()
+	if _line != null and is_instance_valid(joe):
+		_line.global_position = joe.bone_global("Head").origin + Vector3.UP * despair_line_height
 
 ## A one-shot Timer child: freed with the crowd, so a wait never resumes after the car is gone.
 func _wait(sec: float) -> void:
@@ -583,10 +593,12 @@ func _despair() -> void:
 	var h0 := joe.hip_start(&"defeated")
 	joe.position += joe.transform.basis * Vector3(he.x - h0.x, 0, he.z - h0.z)
 	joe.play(&"defeated", 0.0)
+	_say_despair_line()
 	# turns away from the table, toward the aisle
 	var tw2 := create_tween()
 	tw2.tween_property(joe, "rotation:y", joe.rotation.y + PI, 2.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await _wait(3.6)
+	_clear_despair_line()
 	# the gun comes out
 	_gun = _make_pistol()
 	hall.add_child(_gun)
@@ -615,6 +627,35 @@ func _despair() -> void:
 	if croupier != null:
 		croupier.locked = false
 		croupier.set_base(&"idle", 1.0)
+
+## Joe's line, typed out one letter at a time 1 ft above his head (only him, only in the despair scene).
+func _say_despair_line() -> void:
+	_line = Label3D.new()
+	_line.top_level = true
+	_line.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_line.no_depth_test = true
+	_line.fixed_size = false
+	_line.pixel_size = despair_line_pixel_size
+	_line.font_size = despair_line_font_size
+	_line.outline_size = 12
+	_line.modulate = Color(0.9, 0.98, 1.0)
+	_line.outline_modulate = Color(0.05, 0.1, 0.2)
+	if ResourceLoader.exists(FONT_PATH):
+		_line.font = load(FONT_PATH) as Font
+	_line.text = despair_line_text
+	_line.visible_characters = 0
+	add_child(_line)
+	_line.global_position = joe.bone_global("Head").origin + Vector3.UP * despair_line_height
+	create_tween().tween_property(_line, "visible_characters", despair_line_text.length(), despair_line_char_time * despair_line_text.length())
+
+func _clear_despair_line() -> void:
+	if _line == null:
+		return
+	var l := _line
+	_line = null
+	var tw := create_tween()
+	tw.tween_property(l, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(l.queue_free)
 
 func _react_to_shot() -> void:
 	var jp := joe.global_position
