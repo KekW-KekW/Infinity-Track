@@ -82,25 +82,74 @@ static func level_text(n: int) -> String:
 	return LEVELS[clampi(n, 1, MAX_LEVEL) - 1]
 
 # ---------------------------------------------------------------- save data
+## Dec 26: stars + chosen levels are kept PER SAVE PROFILE (sections stars_<slot> / selected_<slot>) so deleting a profile erases them.
+## An old file with plain "stars" / "selected" sections counts as Save 1 until it is next written.
+const DATA_CHIPS_PATH := "res://scripts/data_chips.gd" # loaded at runtime: data_chips.gd preloads this file (circular otherwise)
+static var _slot: int = 1
+
+## Called by DataChips when the active save slot is loaded / switched.
+static func set_slot(slot: int) -> void:
+	_slot = slot
+	_stars.clear()
+	_selected.clear()
+	_loaded = false
+
 static func _load() -> void:
 	if _loaded:
 		return
+	var dc: Variant = load(DATA_CHIPS_PATH)
+	if dc != null:
+		dc.init_profiles() # makes DataChips call set_slot() with the real active slot
 	_loaded = true
 	var cf := ConfigFile.new()
 	if cf.load(SAVE_PATH) != OK:
 		return
-	for k in cf.get_section_keys("stars"):
-		_stars[k] = clampi(int(cf.get_value("stars", k, 0)), 0, MAX_LEVEL)
-	for k in cf.get_section_keys("selected"):
-		_selected[k] = int(cf.get_value("selected", k, 0))
+	_migrate_legacy(cf) # in memory only; the file is rewritten on the next save
+	var s_sec := "stars_%d" % _slot
+	var l_sec := "selected_%d" % _slot
+	if cf.has_section(s_sec):
+		for k in cf.get_section_keys(s_sec):
+			_stars[k] = clampi(int(cf.get_value(s_sec, k, 0)), 0, MAX_LEVEL)
+	if cf.has_section(l_sec):
+		for k in cf.get_section_keys(l_sec):
+			_selected[k] = int(cf.get_value(l_sec, k, 0))
 
 static func _save() -> void:
 	var cf := ConfigFile.new()
+	cf.load(SAVE_PATH)
+	_migrate_legacy(cf)
+	for sec in ["stars_%d" % _slot, "selected_%d" % _slot]:
+		if cf.has_section(sec):
+			cf.erase_section(sec)
 	for k in _stars.keys():
-		cf.set_value("stars", str(k), int(_stars[k]))
+		cf.set_value("stars_%d" % _slot, str(k), int(_stars[k]))
 	for k in _selected.keys():
-		cf.set_value("selected", str(k), int(_selected[k]))
+		cf.set_value("selected_%d" % _slot, str(k), int(_selected[k]))
 	cf.save(SAVE_PATH)
+
+## The old shared "stars" / "selected" sections belonged to Save 1: move them over, then drop them.
+static func _migrate_legacy(cf: ConfigFile) -> void:
+	for pair in [["stars", "stars_1"], ["selected", "selected_1"]]:
+		if not cf.has_section(pair[0]):
+			continue
+		if not cf.has_section(pair[1]):
+			for k in cf.get_section_keys(pair[0]):
+				cf.set_value(pair[1], k, cf.get_value(pair[0], k))
+		cf.erase_section(pair[0])
+
+## Erases one save slot's Ascension stars + chosen levels from disk (and from memory if it is the loaded slot).
+static func delete_slot(slot: int) -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SAVE_PATH) == OK:
+		_migrate_legacy(cf)
+		for sec in ["stars_%d" % slot, "selected_%d" % slot]:
+			if cf.has_section(sec):
+				cf.erase_section(sec)
+		cf.save(SAVE_PATH)
+	if slot == _slot:
+		_stars.clear()
+		_selected.clear()
+		_loaded = true
 
 static func stars_of(class_id: String) -> int:
 	_load()

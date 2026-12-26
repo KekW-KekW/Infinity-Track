@@ -1082,7 +1082,12 @@ func _refresh_save_profile_ui() -> void:
 		del.pressed.connect(func() -> void:
 			if _save_delete_armed == slot:
 				_save_delete_armed = 0
+				var was_active: bool = slot == DataChips.active_slot
 				DataChips.delete_slot(slot)
+				if was_active:
+					var relics := get_node_or_null("/root/Relics")
+					if relics != null and relics.has_method("clear_run"):
+						relics.call("clear_run") # no relics / run state carried over from the erased profile
 			else:
 				_save_delete_armed = slot
 			_refresh_save_profile_ui()

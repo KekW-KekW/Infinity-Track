@@ -69,6 +69,7 @@ static func init_profiles() -> void:
 	active_slot = clampi(int(cfg.get_value("profiles", "active_slot", 1)), 1, PROFILE_SLOT_COUNT)
 	balance = maxi(int(cfg.get_value("slot_%d" % active_slot, "chips", 0)), 0)
 	run_picked_up = 0
+	Ascension.set_slot(active_slot)
 
 static func get_slot_chips(slot: int) -> int:
 	if slot == active_slot and _profiles_loaded:
@@ -85,16 +86,29 @@ static func set_active_slot(slot: int) -> void:
 	cfg.load(PROFILE_SAVE_PATH)
 	balance = maxi(int(cfg.get_value("slot_%d" % active_slot, "chips", 0)), 0)
 	run_picked_up = 0
+	Ascension.set_slot(active_slot)
 	cfg.set_value("profiles", "active_slot", active_slot)
 	cfg.save(PROFILE_SAVE_PATH)
 
-## Wipes a save slot (and zeroes the balance if it is the active one).
+## Save file holding the per-slot unlock flags (character_roster.gd WIN_SAVE_PATH, same path; not preloaded here, that would be circular).
+const UNLOCKS_SAVE_PATH := "user://class_unlocks.cfg"
+
+## Erases EVERYTHING tied to a save slot: chips, class unlocks / win flag / miniboss counter, Ascension stars + chosen levels.
+## If it is the active slot the in-memory state is cleared too (balance, Ascension cache, relics of the run in progress).
 static func delete_slot(slot: int) -> void:
 	init_profiles()
+	var section := "slot_%d" % slot
 	var cfg := ConfigFile.new()
 	cfg.load(PROFILE_SAVE_PATH)
-	cfg.set_value("slot_%d" % slot, "chips", 0)
+	if cfg.has_section(section):
+		cfg.erase_section(section)
 	cfg.save(PROFILE_SAVE_PATH)
+	var unlocks := ConfigFile.new()
+	if unlocks.load(UNLOCKS_SAVE_PATH) == OK:
+		if unlocks.has_section(section):
+			unlocks.erase_section(section)
+		unlocks.save(UNLOCKS_SAVE_PATH)
+	Ascension.delete_slot(slot)
 	if slot == active_slot:
 		balance = 0
 		run_picked_up = 0
