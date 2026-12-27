@@ -499,16 +499,14 @@ func damage_of(id: String) -> float:
 	return float(_def(id).get("damage", 1.0)) * weapon_damage_multiplier * _rscale(rarity_damage_scale, active_rarity)
 
 ## Dec 26: thrown weapons need no crosshair. On throw they pick the closest living enemy in front / in range and steer toward it
-## (no enemy in range = a straight throw where the player faces). Boomerang and Caltrops keep their own behaviour.
+## (no enemy in range = the normal throw where the player faces). Speeds, ranges and arc shapes are unchanged: a lock only aims them.
 @export var thrown_auto_track: bool = true
 @export var auto_track_ids: PackedStringArray = PackedStringArray(["throwing_knife", "dart", "shuriken", "kunai", "tomahawk", "chakram", "pilum", "javelin",
-	"throwing_club", "bolas", "frag_grenade", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "pipe_bomb", "dynamite"])
-## How fast the flying weapon turns toward its target (radians / second).
+	"throwing_club", "bolas", "frag_grenade", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "pipe_bomb", "dynamite", "caltrops", "boomerang"])
+## How fast a straight, locked-on throw turns toward its target (radians / second).
 @export var homing_turn_rate: float = 7.0
-## Targets farther than this (m) are ignored.
-@export var homing_range: float = 45.0
-## A homing bolt flies at least this fast (m/s), so a short quick-tap throw still reaches the target.
-@export var homing_min_speed: float = 24.0
+## Lock-on reach = the throw's own range (knife 6.1 m ... javelin 12.2 m, grenades their own range) + this many metres.
+@export var homing_range_tolerance: float = 1.5
 
 func auto_tracks(id: String) -> bool:
 	return thrown_auto_track and auto_track_ids.has(id)

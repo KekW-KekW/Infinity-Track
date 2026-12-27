@@ -81,6 +81,12 @@ var _home: Node3D
 var _home_speed: float = 0.0
 var _home_gravity: float = 0.0
 var _home_straight: float = -1.0
+var _home_limit: float = 0.0
+var _arc_mode: bool = false
+var _lock_g: float = 0.0
+var _lock_init: bool = false
+var _lock_sh: float = 1.0
+var _lock_t0: float = 1.0
 
 func _ready() -> void:
 	if manager != null:
@@ -101,14 +107,11 @@ func _ready() -> void:
 	_range = float(overrides.get("range", _range))
 	lob_distance = float(overrides.get("lob_distance", lob_distance)) # charged throws land where the arc preview showed
 	speed = float(overrides.get("speed", speed))
-	if kind == "lob" and manager != null and not launched and bool(manager.call("auto_tracks", weapon_id)):
-		var h := _find_home(direction)
-		if h != null:
-			var to: Vector3 = (h.call("get_hit_center") as Vector3) - _spawn_point()
-			var flat := Vector3(to.x, 0.0, to.z)
-			if flat.length() > 0.5:
-				direction = flat.normalized()
-				lob_distance = clampf(flat.length(), 2.0, float(manager.get("homing_range")))
+	if manager != null and not launched and bool(manager.call("auto_tracks", weapon_id)) and (kind == "lob" or kind == "scatter" or kind == "boomerang"):
+		var reach := float(def.get("range", 10.0))
+		var dist_to := _lock_direction(reach)
+		if dist_to > 0.0 and kind != "boomerang":
+			lob_distance = clampf(dist_to, 2.0, reach) # same lob arc, landing on the locked enemy
 	match kind:
 		"bolt":
 			_gravity = float(overrides.get("gravity", def.get("gravity", 0.0)))
@@ -243,10 +246,10 @@ func _spawn_point() -> Vector3:
 	var th := thrower as Node3D
 	return th.global_position + Vector3(0.0, 1.25, 0.0) if th != null and is_instance_valid(th) else global_position
 
-## Closest living enemy within manager.homing_range, in front of `fwd` preferred (behind costs extra distance).
-func _find_home(fwd: Vector3) -> Node3D:
+## Closest living enemy within `reach` (+ manager.homing_range_tolerance) of the thrower; in front of `fwd` preferred (behind costs extra distance).
+func _find_home(fwd: Vector3, reach: float) -> Node3D:
 	var from := _spawn_point()
-	var rng := float(manager.get("homing_range"))
+	var rng := reach + float(manager.get("homing_range_tolerance"))
 	var f := Vector3(fwd.x, 0.0, fwd.z)
 	f = f.normalized() if f.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
 	var best: Node3D = null
@@ -266,27 +269,79 @@ func _find_home(fwd: Vector3) -> Node3D:
 			best = t
 	return best
 
-## Bolt throws: aim straight at the target and fly there (no gravity) until it is gone, then fall back to the normal flight.
+## Lock-on for aimed-at-launch throws (grenades, caltrops, boomerang): turns `direction` toward the closest enemy in reach.
+## Returns the flat distance to it, or -1 when nothing is locked.
+func _lock_direction(reach: float) -> float:
+	var h := _find_home(direction, reach)
+	if h == null:
+		return -1.0
+	var to: Vector3 = (h.call("get_hit_center") as Vector3) - _spawn_point()
+	var flat := Vector3(to.x, 0.0, to.z)
+	if flat.length() < 0.5:
+		return -1.0
+	direction = flat.normalized()
+	_fwd = direction
+	return flat.length()
+
+## Bolt throws (the 10 melee throwables): lock onto the closest enemy within the throw's own range. Straight throws fly at it at
+## their normal speed; arced throws (tomahawk, javelin, bolas) keep their arc and are re-aimed every frame so it lands on the target.
 func _start_homing() -> void:
-	_home = _find_home(_vel)
+	var reach := float(overrides.get("dist", _range))
+	_home = _find_home(_vel, reach)
 	if _home == null:
 		return
-	_home_speed = maxf(_vel.length(), float(manager.get("homing_min_speed")))
+	_home_limit = reach + float(manager.get("homing_range_tolerance")) * 2.0
 	_home_gravity = _gravity
 	_home_straight = _straight_until
-	_gravity = 0.0
-	_straight_until = -1.0
-	_vel = (((_home.call("get_hit_center") as Vector3) - _spawn_point()).normalized()) * _home_speed
+	var sh := Vector2(_vel.x, _vel.z).length()
+	_home_speed = _vel.length() # same flight speed as the un-locked throw
+	if _gravity > 0.0 and _straight_until < 0.0 and bool(overrides.get("t7", false)):
+		_arc_mode = true
+		_lock_g = _gravity
+		_lock_sh = maxf(sh, 0.1)
+		_lock_t0 = maxf(float(overrides.get("time", 0.65)), 0.05)
+		_steer_arc(_spawn_point()) # not placed yet during _ready
+	else:
+		_gravity = 0.0
+		_straight_until = -1.0
+		_vel = ((_home.call("get_hit_center") as Vector3) - _spawn_point()).normalized() * _home_speed
+
+## Arc lock: constant horizontal speed, same arc height as the un-locked throw (gravity scaled with flight time), velocity solved
+## every frame so the arc ends on the target.
+func _steer_arc(from: Vector3) -> void:
+	var to: Vector3 = (_home.call("get_hit_center") as Vector3) - from
+	var flat := Vector3(to.x, 0.0, to.z)
+	var d := flat.length()
+	if d < 0.9: # too close to re-aim: let it finish the arc it is on
+		return
+	var t := maxf(d / _lock_sh, 0.08)
+	if not _lock_init: # arc height is fixed at launch (gravity scaled with the launch flight time); later frames only re-aim
+		_lock_init = true
+		_lock_g = _lock_g * (_lock_t0 / t) * (_lock_t0 / t)
+	_gravity = _lock_g
+	var hv := flat.normalized() * _lock_sh
+	_vel = Vector3(hv.x, to.y / t + 0.5 * _gravity * t, hv.z)
+
+func _drop_home() -> void:
+	_home = null
+	_arc_mode = false
+	_gravity = _home_gravity
+	_straight_until = _home_straight
 
 func _steer_home(delta: float) -> void:
 	if _home == null:
 		return
+	if _travel >= _home_limit: # missed: no more steering, it finishes the plain flight
+		_drop_home()
+		return
 	if not is_instance_valid(_home) or _home.get("alive") == false or _hit_ids.has(_home.get_instance_id()):
-		_home = _find_home(_vel)
-		if _home == null: # nothing left: back to the plain throw
-			_gravity = _home_gravity
-			_straight_until = _home_straight
+		_home = _find_home(_vel, _home_limit - _travel)
+		if _home == null:
+			_drop_home()
 			return
+	if _arc_mode:
+		_steer_arc(global_position)
+		return
 	var cur := _vel.normalized()
 	var want := ((_home.call("get_hit_center") as Vector3) - global_position).normalized()
 	var ang := cur.angle_to(want)
@@ -297,9 +352,6 @@ func _steer_home(delta: float) -> void:
 
 func _process_bolt(delta: float) -> void:
 	_steer_home(delta)
-	if _home != null and _travel >= float(manager.get("homing_range")) * 1.6: # homing never flies on forever
-		_fade_out()
-		return
 	var prev := global_position
 	_vel.y -= _gravity * delta
 	var next := prev + _vel * delta

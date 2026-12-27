@@ -70,9 +70,15 @@ static var launcher_ammo: Array[String] = ["frag_grenade", "pipe_bomb", "dynamit
 ## Explosives stack in one inventory slot up to this many (item key "count"; no key = 1).
 static var explosive_stack_max: int = 6
 ## Category 7 throwing weapons stack per slot up to these caps (7.1 = 10, 7.2 = 5, 7.3 = 3) and each throw uses one.
-static var throwable_stack_max: Dictionary = {"throwing_knife": 10, "dart": 10, "shuriken": 10, "kunai": 10,
+## Dec 26: every source of Throwing Knives (class start, drops, vending / shop full stacks, stack cap) gives this many times the old amount.
+static var throwing_knife_amount_scale: int = 5
+static var throwable_stack_max: Dictionary = {"throwing_knife": 10 * throwing_knife_amount_scale, "dart": 10, "shuriken": 10, "kunai": 10,
 	"tomahawk": 5, "chakram": 5, "pilum": 5, "javelin": 3, "throwing_club": 3, "bolas": 3}
 const STATUS_LABEL := {"bleed": "Bleed", "poison": "Poison", "chill": "Chill"}
+
+## `base` pieces of `arch` after the Throwing Knife amount scale (other weapons unchanged).
+static func scaled_count(arch: String, base: int) -> int:
+	return base * maxi(throwing_knife_amount_scale, 1) if arch == "throwing_knife" else base
 
 static func ammo_max(archetype_id: String) -> int:
 	return int(ammo_capacity.get(archetype_id, 0))
@@ -378,4 +384,6 @@ static func make_item(id: String, element: String = "", token: String = "-") -> 
 		var gm: Vector2i = gun_magazines[id]
 		item["mag"] = gm.x
 		item["reserve"] = gm.x * maxi(gm.y - 1, 0)
+	if id == "throwing_knife" and throwing_knife_amount_scale > 1:
+		item["count"] = throwing_knife_amount_scale # one knife pickup / purchase = this many knives
 	return item
