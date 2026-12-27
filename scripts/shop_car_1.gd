@@ -118,6 +118,7 @@ var _t: float = 0.0
 var _tex_cache: Dictionary = {}
 var _ink_mat: StandardMaterial3D
 var _flames: Array = []
+var _last_prompt_target: String = "<none>" # perf: prompt text is only rewritten when the target changes
 
 func _ready() -> void:
 	player = get_node_or_null("Player") as CharacterBody3D
@@ -1143,17 +1144,27 @@ func _process(delta: float) -> void:
 	# the nearest thing in range wins (the crate measures from the counter edge in front of it, the merchant from the counter centre)
 	_prompt_target = ""
 	var best := INF
-	for t in [["merchant", md, merchant_interact_range], ["grenade", gd, grenade_machine_interact_range], ["melee", mmd, melee_machine_interact_range], ["ammo", cd, ammo_crate_interact_range]]:
-		if float(t[1]) <= float(t[2]) and float(t[1]) < best:
-			best = float(t[1])
-			_prompt_target = str(t[0])
+	if md <= merchant_interact_range and md < best:
+		best = md
+		_prompt_target = "merchant"
+	if gd <= grenade_machine_interact_range and gd < best:
+		best = gd
+		_prompt_target = "grenade"
+	if mmd <= melee_machine_interact_range and mmd < best:
+		best = mmd
+		_prompt_target = "melee"
+	if cd <= ammo_crate_interact_range and cd < best:
+		best = cd
+		_prompt_target = "ammo"
 	var free := _shop == null and bool(player.get("controls_enabled")) and not bool(player.get("inventory_open"))
 	prompt_label.visible = _prompt_target != "" and free
-	match _prompt_target:
-		"grenade": prompt_label.text = "%s // PRESS E TO BUY" % grenade_machine_title
-		"melee": prompt_label.text = "%s // PRESS E TO BUY" % melee_machine_title
-		"ammo": prompt_label.text = "AMMO CRATE // PRESS E TO REFILL"
-		_: prompt_label.text = "SHOPKEEPER // PRESS E TO SHOP"
+	if _prompt_target != _last_prompt_target:
+		_last_prompt_target = _prompt_target
+		match _prompt_target:
+			"grenade": prompt_label.text = "%s // PRESS E TO BUY" % grenade_machine_title
+			"melee": prompt_label.text = "%s // PRESS E TO BUY" % melee_machine_title
+			"ammo": prompt_label.text = "AMMO CRATE // PRESS E TO REFILL"
+			_: prompt_label.text = "SHOPKEEPER // PRESS E TO SHOP"
 	if exit_trigger != null and exit_trigger.overlaps_body(player):
 		_leave()
 

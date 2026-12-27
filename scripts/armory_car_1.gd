@@ -189,6 +189,7 @@ var _inspect_panel: PanelContainer
 var _inspect_labels: Dictionary = {}
 var _t: float = 0.0
 var _tex_cache: Dictionary = {}
+var _last_prompt_key: String = "<none>" # perf: non-vendor prompt text is only rewritten when the target changes
 
 func _ready() -> void:
 	player = get_node_or_null("Player") as CharacterBody3D
@@ -1481,18 +1482,28 @@ func _process(delta: float) -> void:
 	var ad := INF
 	if armor_wall_menu_enabled and hanging_armor_enabled:
 		ad = pp.distance_to(Vector2(HALF_W - 1.3, clampf(pp.y, 5.0 - 3.0, 5.0 + 3.0)))
-	for t in [["vendor", vd, vendor_interact_range], ["ammo", cd, ammo_station_interact_range], ["grenade", gd, grenade_machine_interact_range], ["armor", ad, armor_wall_interact_range]]:
-		if float(t[1]) <= float(t[2]) and float(t[1]) < best:
-			best = float(t[1])
-			_prompt_target = str(t[0])
+	if vd <= vendor_interact_range and vd < best:
+		best = vd
+		_prompt_target = "vendor"
+	if cd <= ammo_station_interact_range and cd < best:
+		best = cd
+		_prompt_target = "ammo"
+	if gd <= grenade_machine_interact_range and gd < best:
+		best = gd
+		_prompt_target = "grenade"
+	if ad <= armor_wall_interact_range and ad < best:
+		best = ad
+		_prompt_target = "armor"
 	var free := _shop == null and _browse_i < 0 and not _browse_closing and bool(player.get("controls_enabled")) and not bool(player.get("inventory_open"))
 	prompt_label.visible = _prompt_target != "" and free
-	match _prompt_target:
-		"ammo": prompt_label.text = "%s // PRESS E TO REFILL" % ammo_station_title
-		"grenade": prompt_label.text = "%s // PRESS E TO BUY" % grenade_machine_title
-		"armor": prompt_label.text = "%s // PRESS E FOR ARMOR SETS + REFILL" % armor_wall_title
-		"rack": prompt_label.text = "GUN RACK // PRESS E TO INSPECT"
-		_: prompt_label.text = ("%s // PRESS E TO BROWSE THE GUNS" if _next_unsold(-1, 1) >= 0 else "%s // GUNS SOLD OUT") % vendor_title
+	if _prompt_target != _last_prompt_key or _prompt_target == "vendor":
+		_last_prompt_key = _prompt_target
+		match _prompt_target:
+			"ammo": prompt_label.text = "%s // PRESS E TO REFILL" % ammo_station_title
+			"grenade": prompt_label.text = "%s // PRESS E TO BUY" % grenade_machine_title
+			"armor": prompt_label.text = "%s // PRESS E FOR ARMOR SETS + REFILL" % armor_wall_title
+			"rack": prompt_label.text = "GUN RACK // PRESS E TO INSPECT"
+			_: prompt_label.text = ("%s // PRESS E TO BROWSE THE GUNS" if _next_unsold(-1, 1) >= 0 else "%s // GUNS SOLD OUT") % vendor_title
 	if exit_trigger != null and exit_trigger.overlaps_body(player):
 		_leave()
 
