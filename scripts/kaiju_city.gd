@@ -1329,7 +1329,7 @@ func _process(delta: float) -> void:
 					fx.call("flash", hit, 2.8, Color(1.0, 0.7, 0.3), 0.2, 3.0)
 					fx.call("sparks", hit, 10, Color(1.0, 0.7, 0.3), 9.0, 0.5))
 	for p: Dictionary in props:
-		if p["light"] != null and String(p["kind"]) == "car":
+		if p["kind"] == "car" and p["light"] != null:
 			var l: OmniLight3D = p["light"]
 			var ph2 := fposmod(_time * 2.4 + float(l.get_meta("phase", 0.0)), 1.0)
 			l.light_color = Color(1.0, 0.12, 0.15) if ph2 < 0.5 else Color(0.15, 0.3, 1.0)

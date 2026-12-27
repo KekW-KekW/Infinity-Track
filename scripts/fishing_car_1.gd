@@ -129,6 +129,7 @@ var _wild_t: float = 2.0
 var _fish_mesh: ArrayMesh
 var _jumpers: Array = [] # {node, from, to, t, dur, h}
 var _storm: float = 0.0
+var _storm_sent: float = -1.0
 var _storm_to: float = 0.0
 var _cut_t: float = 0.0
 var _cut_step: int = 0
@@ -525,8 +526,12 @@ func _process(delta: float) -> void:
 	_update_line(delta)
 	_step_jumpers(delta)
 	_storm = move_toward(_storm, _storm_to, delta * 0.7)
-	hangar.call("set_storm", _storm)
-	hangar.call("storm_pulse", _storm, pulse_time)
+	# the storm state only touches shader/env parameters when it changes; the flicker only runs while a storm is up
+	if _storm != _storm_sent:
+		_storm_sent = _storm
+		hangar.call("set_storm", _storm)
+	if _storm > 0.0:
+		hangar.call("storm_pulse", _storm, pulse_time)
 
 func _process_car(delta: float) -> void:
 	match phase:

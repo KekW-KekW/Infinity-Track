@@ -150,6 +150,7 @@ func die() -> void:
 	alive = false
 	flinching = false
 	shot_scheduled = false
+	set_process(false) # perf: a downed runner has nothing left to update (the fall tween runs on its own)
 	if _anim != null:
 		_anim.pause()
 	var tw := create_tween().set_parallel(true)

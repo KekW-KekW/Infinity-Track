@@ -77,6 +77,13 @@ var _green_cue: AudioStream
 var _red_cue: AudioStream
 var _cue_player: AudioStreamPlayer
 var _cue_sent: bool = false
+# Perf: pooled gunshot flash light, shared tracer material, one MultiMesh for the sand patches, label-change cache.
+var _flash_light: OmniLight3D
+var _flash_t: float = 0.0
+var _tracer_mat: Material
+var _sand_patch_mat: StandardMaterial3D
+var _lt_text: String = ""
+var _lt_col: Color = Color(0, 0, 0, 0)
 
 @export_group("Graphics Pass")
 ## Master switch for the Graphics Pass layers in this car (visual only).
@@ -204,10 +211,35 @@ func _build_sand_patches(z_far: float) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
 	var n := int(70.0 * (z_far - Z_MIN) / (Z_MAX - Z_MIN))
+	if n <= 0:
+		return
+	# Perf: one MultiMesh (1 draw call) instead of one MeshInstance + material per patch; same placement and shade variation.
+	_sand_patch_mat = _std(floor_color, 1.0, 0.0)
+	_sand_patch_mat.vertex_color_use_as_albedo = true
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.0
+	cm.bottom_radius = 1.0
+	cm.height = 0.012
+	cm.radial_segments = 24
+	cm.rings = 1
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = cm
+	mm.instance_count = n
 	for i in n:
-		var c := floor_color * rng.randf_range(0.88, 1.08)
-		c.a = 1.0
-		_add_cyl(world_root, Vector3(rng.randf_range(-CORRIDOR_HALF_WIDTH + 1.0, CORRIDOR_HALF_WIDTH - 1.0), 0.006, rng.randf_range(Z_MIN + 1.0, z_far - 1.0)), rng.randf_range(0.8, 2.6), 0.012, _std(c, 1.0, 0.0), false)
+		var shade := rng.randf_range(0.88, 1.08)
+		var px := rng.randf_range(-CORRIDOR_HALF_WIDTH + 1.0, CORRIDOR_HALF_WIDTH - 1.0)
+		var pz := rng.randf_range(Z_MIN + 1.0, z_far - 1.0)
+		var r := rng.randf_range(0.8, 2.6)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(r, 1.0, r)), Vector3(px, 0.006, pz)))
+		mm.set_instance_color(i, Color(shade, shade, shade, 1.0))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "SandPatches"
+	mmi.multimesh = mm
+	mmi.material_override = _sand_patch_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world_root.add_child(mmi)
 
 ## Distance posts along both edges of the run lane (metres to the finish line).
 func _build_markers() -> void:
@@ -531,6 +563,9 @@ func _post_build() -> void:
 	_cue_player.name = "LightCue"
 	_cue_player.bus = _sfx_bus()
 	add_child(_cue_player)
+	_flash_light = _add_light(self, Vector3.ZERO, Color(1.0, 0.75, 0.35), 6.0, 10.0)
+	_flash_light.visible = false
+	_tracer_mat = _neon(Color(2.5, 1.8, 0.6))
 	_spawn_runners()
 	_slash_seen = next_slash_time_msec
 	_begin_green()
@@ -600,12 +635,20 @@ func _begin_red() -> void:
 func _set_light_text(text: String, col: Color) -> void:
 	if light_label == null:
 		return
+	if text == _lt_text and col == _lt_col:
+		return # perf: the blink calls this every frame; only touch the Label when it actually changes
+	_lt_text = text
+	_lt_col = col
 	light_label.text = text
 	light_label.add_theme_color_override("font_color", col)
 	light_label.add_theme_color_override("font_outline_color", col * 0.2)
 
 func _process_car(delta: float) -> void:
 	_update_statue(delta)
+	if _flash_t > 0.0:
+		_flash_t -= delta
+		if _flash_t <= 0.0 and _flash_light != null:
+			_flash_light.visible = false
 	if player_shot_cd > 0.0:
 		player_shot_cd -= delta
 	var slashed := next_slash_time_msec != _slash_seen
@@ -728,15 +771,17 @@ func _fire_shot(target: Vector3) -> void:
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.07, 0.07, dist)
 	tr.mesh = bm
-	tr.material_override = _neon(Color(2.5, 1.8, 0.6))
+	tr.material_override = _tracer_mat if _tracer_mat != null else _neon(Color(2.5, 1.8, 0.6))
 	tr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tr)
 	tr.global_position = (src + target) * 0.5
 	if src.distance_to(target) > 0.2:
 		tr.look_at(target, Vector3.UP if absf((target - src).normalized().y) < 0.99 else Vector3.RIGHT)
-	var flash := _add_light(self, src, Color(1.0, 0.75, 0.35), 6.0, 10.0)
+	if _flash_light != null:
+		_flash_light.position = src
+		_flash_light.visible = true
+		_flash_t = 0.12
 	get_tree().create_timer(0.09).timeout.connect(tr.queue_free)
-	get_tree().create_timer(0.12).timeout.connect(flash.queue_free)
 
 func _pick_shooter(target: Vector3) -> Vector3:
 	var options: Array = turret_pos.duplicate()
@@ -833,6 +878,8 @@ func _gp_materials(c: Dictionary) -> void:
 	var k := GKit.make_sdk(self, c)
 	var bark := Color(0.2, 0.15, 0.1)
 	var done: Dictionary = {}
+	if _sand_patch_mat != null:
+		GKit._pbr_apply(k, _sand_patch_mat, "mud", {"freq": 0.12, "bump": 1.4, "rough": 0.97})
 	for n in world_root.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		if mi.mesh == null:

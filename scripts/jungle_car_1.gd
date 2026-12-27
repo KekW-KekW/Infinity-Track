@@ -341,7 +341,7 @@ func _on_enemy_hit_player(source: Node3D) -> void:
 	_after_player_hit(source)
 
 ## Tech Ticks run on flat code-driven paths: keep them on the forest floor, out of trunks and boulders, and at ground height.
-func _process_car(_delta: float) -> void:
+func _process_car(delta: float) -> void:
 	for e in _jungle:
 		if not is_instance_valid(e) or not bool(e.get("alive")):
 			continue
@@ -351,7 +351,7 @@ func _process_car(_delta: float) -> void:
 				var c := Vector3(0.0, p.y, L.zc())
 				var inward := (c - p)
 				inward.y = 0.0
-				p += inward.normalized() * 0.12
+				p += inward.normalized() * 0.12 * (delta * 60.0) # was 0.12 per frame: now frame-rate independent (same speed at 60 fps)
 			for s: Array in props.solids:
 				var sc: Vector3 = s[0]
 				var d := Vector2(p.x - sc.x, p.z - sc.z)
