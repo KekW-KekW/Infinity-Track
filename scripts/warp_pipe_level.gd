@@ -117,16 +117,26 @@ static func solid(parent: Node, u0: float, y0: float, u1: float, y1: float, body
 	return sb
 
 ## A camera-facing textured panel: lower-left corner at (u, y), size in metres. Local +x of the mesh runs down the line (screen right).
+static var _sprite_meshes: Dictionary = {}
+static var _sprite_mats: Dictionary = {}
+
 static func sprite(parent: Node, t: Texture2D, u: float, y: float, x: float, w: float = -1.0, h: float = -1.0, cutout: bool = true) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var qm := QuadMesh.new()
 	if w <= 0.0:
 		w = float(t.get_width()) / float(Art.PX)
 	if h <= 0.0:
 		h = float(t.get_height()) / float(Art.PX)
-	qm.size = Vector2(w, h)
-	mi.mesh = qm
-	mi.material_override = Art.mat(t, cutout)
+	# Sprites with the same texture / size share one quad mesh and one material (never changed afterwards): fewer resources and state changes.
+	var mk := "%d_%s_%s" % [t.get_instance_id(), str(snappedf(w, 0.0001)), str(snappedf(h, 0.0001))]
+	if not _sprite_meshes.has(mk):
+		var qm := QuadMesh.new()
+		qm.size = Vector2(w, h)
+		_sprite_meshes[mk] = qm
+	mi.mesh = _sprite_meshes[mk]
+	var tk := "%d_%s" % [t.get_instance_id(), str(cutout)]
+	if not _sprite_mats.has(tk):
+		_sprite_mats[tk] = Art.mat(t, cutout)
+	mi.material_override = _sprite_mats[tk]
 	mi.rotation.y = PI * 0.5
 	mi.position = pos(u + w * 0.5, y + h * 0.5, x)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

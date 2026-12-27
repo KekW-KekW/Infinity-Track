@@ -124,6 +124,7 @@ var _layers: Array = []
 var _time: float = 0.0
 var _pixel_mat: ShaderMaterial
 var _wobble_arm: Node3D
+var _pivot_cache: Node3D
 
 var _pipes: Array = []
 var _plants: Array = [] # each: {"e": enemy, "top": float, "u": float, "travel": float, "state": int, "t": float}
@@ -502,9 +503,12 @@ func _update_plants(delta: float) -> void:
 		var move := maxf(plant_move_time, 0.05)
 		match int(st["state"]):
 			0: # hidden
-				_set_plant_out(st, 0.0)
+				if not bool(st.get("hid", false)): # nothing changes while it stays hidden, so apply it once
+					_set_plant_out(st, 0.0)
+					st["hid"] = true
 				if float(st["t"]) <= 0.0 and absf(pu - float(st["u"])) > plant_safe_distance:
 					st["state"] = 1
+					st["hid"] = false
 					st["t"] = move
 			1: # rising
 				_set_plant_out(st, 1.0 - clampf(float(st["t"]) / move, 0.0, 1.0))
@@ -567,7 +571,9 @@ func _physics_process(delta: float) -> void:
 	if absf(p.global_position.x - Level.LANE_X) > 0.0001:
 		p.global_position.x = Level.LANE_X
 	p.velocity.x = 0.0
-	var pivot := p.get_node_or_null("CameraPivot") as Node3D
+	if _pivot_cache == null or not is_instance_valid(_pivot_cache):
+		_pivot_cache = p.get_node_or_null("CameraPivot") as Node3D
+	var pivot := _pivot_cache
 	if pivot == null or is_exiting or PlayerHealth.is_dead or not bool(p.get("controls_enabled")):
 		p.set_physics_process(true)
 		return
