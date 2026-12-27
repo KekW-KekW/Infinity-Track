@@ -271,6 +271,7 @@ func _ready() -> void:
 	_spawn_peasants()
 	GPKnight.apply(self) # Graphics Pass (visual only)
 	_spawn_cinematics()
+	_warm_up_slash_arc()
 	var chest_at := hall.hidden_chest_area.get_center()
 	HiddenChest.spawn(self, Vector3(chest_at.x, 0.0, chest_at.y), 0.6, hall.hidden_chest_area) # one hidden chest, random spot
 	_set_prompt("APPROACH THE THRONE")
@@ -559,9 +560,10 @@ func _spawn_chip_reward(origin: Vector3) -> void:
 	var lo := mini(knight_boss_chip_reward_min, knight_boss_chip_reward_max)
 	var hi := maxi(knight_boss_chip_reward_min, knight_boss_chip_reward_max)
 	var count := randi_range(lo, hi)
+	var chip_script: Script = load(DataChips.PICKUP_SCRIPT_PATH) # once per burst, not once per chip
 	for i in count:
 		var chip := Node3D.new()
-		chip.set_script(load(DataChips.PICKUP_SCRIPT_PATH))
+		chip.set_script(chip_script)
 		chip.set("magnet_radius", DataChips.chip_magnet_radius)
 		chip.set("is_magenta", i % 2 == 1)
 		add_child(chip)
@@ -883,6 +885,27 @@ func _resolve_slash_hits() -> void:
 		hit_label.modulate.a = 1.0
 		hit_tween = create_tween()
 		hit_tween.tween_property(hit_label, "modulate:a", 0.0, 0.3).set_delay(0.1)
+
+## Performance: the slash arc's shader used to compile on the first swing (a visible hitch). One tiny arc is drawn for two frames
+## behind the entry flash while the room loads, then freed. Looks and timing of real slashes are unchanged.
+func _warm_up_slash_arc() -> void:
+	if arc_shader == null or player == null:
+		return
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.05, 0.05)
+	var mat := ShaderMaterial.new()
+	mat.shader = arc_shader
+	mat.set_shader_parameter("tint", Elements.slash_tint())
+	qm.material = mat
+	mi.mesh = qm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = player.global_position + Vector3(0.0, 1.0, -0.6)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(mi):
+		mi.queue_free()
 
 func _spawn_slash_arc(dir_sign: float) -> void:
 	var facing: Vector3 = player.call("get_facing_direction")
