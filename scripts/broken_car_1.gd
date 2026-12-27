@@ -701,7 +701,13 @@ func _spawn_hidden_chest() -> void:
 		chest.position.y += maxf(_bld.snow_h(chest.position.x, chest.position.z), 0.0)
 
 ## If everything else is down, the drones still in their vents come out by themselves, so nobody has to go looking for them.
+var _drone_check_t := 0.0 ## performance: the vent check below runs 4x a second, not every frame
+
 func _release_drones() -> void:
+	_drone_check_t -= get_process_delta_time()
+	if _drone_check_t > 0.0:
+		return
+	_drone_check_t = 0.25
 	if _mobs_left() == 0:
 		return
 	var waiting: Array[Node3D] = []
