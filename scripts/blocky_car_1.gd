@@ -113,6 +113,7 @@ var _forge_base: Array[float] = []
 var _light_check: float = 0.0
 var _counter_check: float = 0.0
 var _under_f: float = 0.0
+var _env_f_applied: float = -1.0
 
 func _init() -> void:
 	car_element = "Earth"
@@ -536,7 +537,8 @@ func _process_car(delta: float) -> void:
 	var target_f := clampf((-py - 1.5) / 4.5, 0.0, 1.0)
 	_under_f = move_toward(_under_f, target_f, delta * 1.5)
 	var f := _under_f
-	if _env != null:
+	if _env != null and not is_equal_approx(f, _env_f_applied):
+		_env_f_applied = f
 		_env.ambient_light_color = Color(0.62, 0.56, 0.46).lerp(Color(0.36, 0.4, 0.55), f)
 		_env.ambient_light_energy = lerpf(0.55, 0.3, f)
 		_env.fog_light_color = Color(0.46, 0.41, 0.34).lerp(Color(0.07, 0.08, 0.11), f)
