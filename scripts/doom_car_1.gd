@@ -383,6 +383,8 @@ func _post_build() -> void:
 			_add_pickup("shells", map.cell_pos(cc), shells_per_cache)
 	_add_pickup("gem", map.cell_pos(GEM_CELL), 1)
 	_build_sounds()
+	Sprites.tex("puff") # perf: build the bolt / puff sprite sheets now, not on the first shot
+	Sprites.tex("bolts")
 	_graphics_pass()
 
 func _setup_first_person() -> void:
@@ -948,6 +950,9 @@ func _graphics_enemy(e: Node3D, c: Dictionary) -> void:
 		d.modulate = Color(0.0, 0.0, 0.0, enemy_contact_shadow)
 		d.upper_fade = 0.2
 		d.lower_fade = 0.6
+		d.distance_fade_enabled = true # perf: far enemies' contact shadows are not drawn
+		d.distance_fade_begin = 22.0
+		d.distance_fade_length = 6.0
 		e.add_child(d)
 	GKit.apply_enemy_look(e, c, "enemy_flesh", rim_col, {"kind": "embers", "color": ember_col, "amount": 0.7, "height": 1.0})
 

@@ -89,6 +89,8 @@ var _anim_t: float = 0.0
 var _strafe: float = 1.0
 var _strafe_t: float = 0.0
 var _flash_tw: Tween
+var _light_pos := Vector3(INF, INF, INF)
+var _room_flash_v: float = -1.0
 
 static func make_material(texture: Texture2D) -> ShaderMaterial:
 	if _shader == null:
@@ -214,8 +216,13 @@ func _move(dir: Vector3, speed: float, delta: float) -> bool:
 func _update_enemy(delta: float) -> void:
 	if car == null:
 		return
-	_smat.set_shader_parameter("light", car.map.light_at(global_position))
-	_smat.set_shader_parameter("room_flash", car.muzzle_light)
+	# Perf: the shader values only change when the enemy moved / the muzzle flash changed, so skip the per-frame uniform writes.
+	if global_position != _light_pos:
+		_light_pos = global_position
+		_smat.set_shader_parameter("light", car.map.light_at(_light_pos))
+	if car.muzzle_light != _room_flash_v:
+		_room_flash_v = car.muzzle_light
+		_smat.set_shader_parameter("room_flash", _room_flash_v)
 	_cd = maxf(_cd - delta, 0.0)
 	if hover_height > 0.0:
 		_rig.position.y = hover_height + sin(_time * 2.4) * 0.12
