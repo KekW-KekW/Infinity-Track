@@ -413,13 +413,24 @@ func _body_push(offset: Vector3) -> void:
 	p.y = position.y
 	position = p
 
+## The "hivemind_unit" group once per frame, shared by every unit (each unit used to rebuild the array itself, every frame).
+static var _units_frame: int = -1
+static var _units_cache: Array = []
+
+func _units() -> Array:
+	var f := Engine.get_process_frames()
+	if f != _units_frame:
+		_units_frame = f
+		_units_cache = get_tree().get_nodes_in_group("hivemind_unit")
+	return _units_cache
+
 ## Moves over the floor with the map, at the surface height, body tilted to the slope under it.
 func _walk(step: Vector3, delta: float) -> void:
 	var old := position
 	var p := position + step
 	if nav != null:
 		p = nav.slide(position, p)
-	for n in get_tree().get_nodes_in_group("hivemind_unit"): # do not pile up
+	for n in _units(): # do not pile up
 		if n != self and n.kind == Kind.CREATURE and n.alive and n.wall_side == 0.0:
 			var d: Vector3 = p - n.position
 			d.y = 0.0
@@ -608,7 +619,7 @@ func _leg(g: Dictionary, hip: Vector3, foot: Vector3, pole: Vector3) -> void:
 func _fly(target: Vector3, top_speed: float, accel: float, delta: float) -> void:
 	var to := target - position
 	var want := to.normalized() * minf(top_speed, to.length() * 3.5)
-	for n in get_tree().get_nodes_in_group("hivemind_unit"):
+	for n in _units():
 		if n == self or not n.alive:
 			continue
 		var d: Vector3 = position - n.position
