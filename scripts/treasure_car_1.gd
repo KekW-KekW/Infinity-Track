@@ -1121,6 +1121,8 @@ func _resolve_slash_hits() -> void:
 		hit_tween.tween_property(hit_label, "modulate:a", 0.0, 0.3).set_delay(0.1)
 	_update_counter()
 
+var _arc_quad: QuadMesh # shared by every slash arc (perf: no per-swing mesh allocation)
+
 func _spawn_slash_arc(dir_sign: float) -> void:
 	var facing: Vector3 = player.call("get_facing_direction")
 	var pivot := Node3D.new()
@@ -1129,15 +1131,16 @@ func _spawn_slash_arc(dir_sign: float) -> void:
 	pivot.rotation.y = atan2(-facing.x, -facing.z)
 	pivot.rotation.z = float(player.call("get_slash_arc_roll"))
 	var mi := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(4.4, 4.4)
+	if _arc_quad == null:
+		_arc_quad = QuadMesh.new()
+		_arc_quad.size = Vector2(4.4, 4.4)
 	var mat := ShaderMaterial.new()
 	mat.shader = arc_shader
 	mat.set_shader_parameter("dir", dir_sign)
 	mat.set_shader_parameter("tint", Elements.slash_tint())
 	mat.set_shader_parameter("progress", 0.0)
-	qm.material = mat
-	mi.mesh = qm
+	mi.mesh = _arc_quad
+	mi.material_override = mat
 	mi.rotation.x = -PI * 0.5
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pivot.add_child(mi)

@@ -351,7 +351,8 @@ func _set_glow(k: float) -> void:
 	if _mouth_light != null:
 		_mouth_light.light_energy = 0.9 + 1.6 * k
 
-func _animate_legs(walking: bool) -> void:
+func _animate_legs(walking: bool, delta: float = 1.0 / 60.0) -> void:
+	var ease_k := 1.0 - pow(0.7, delta * 60.0) # was a fixed 0.3 per frame: now the same easing at any frame rate
 	for l in _legs:
 		var n := l["node"] as Node3D
 		if walking:
@@ -359,8 +360,8 @@ func _animate_legs(walking: bool) -> void:
 			n.rotation.y = w * 0.3
 			n.position.y = 0.5 + maxf(0.0, w) * 0.07
 		else:
-			n.rotation.y = lerpf(n.rotation.y, 0.0, 0.3)
-			n.position.y = lerpf(n.position.y, 0.5, 0.3)
+			n.rotation.y = lerpf(n.rotation.y, 0.0, ease_k)
+			n.position.y = lerpf(n.position.y, 0.5, ease_k)
 
 func _process(delta: float) -> void:
 	if not alive:
@@ -378,7 +379,7 @@ func _process(delta: float) -> void:
 			# Skitter on the legs + chomp while moving; the tongue wags.
 			_rig.position.y = absf(sin(_time * 9.0)) * 0.07
 			_set_lid(48.0 + 14.0 * sin(_time * 7.0))
-			_animate_legs(true)
+			_animate_legs(true, delta)
 			_set_glow(0.0)
 			if _tongue != null:
 				_tongue.rotation.x = 0.1 * sin(_time * 5.0)
@@ -391,7 +392,7 @@ func _process(delta: float) -> void:
 			var k := minf(_t / 0.5, 1.0)
 			_rig.scale = Vector3(1.0 + 0.1 * _t, 1.0 - 0.18 * k, 1.0 + 0.1 * _t)
 			_set_lid(48.0 + 30.0 * k)
-			_animate_legs(false)
+			_animate_legs(false, delta)
 			_set_glow(k)
 			if _tongue != null:
 				_tongue.rotation.x = -0.2 * k
@@ -414,7 +415,7 @@ func _process(delta: float) -> void:
 				_rig.position.y = 0.0
 		State.RECOVER:
 			_set_lid(36.0)
-			_animate_legs(false)
+			_animate_legs(false, delta)
 			_set_glow(0.0)
 			if _t >= 0.9:
 				state = State.CHASE
@@ -451,6 +452,8 @@ func _apply_flash(v: float) -> void:
 		m.emission = base_c.lerp(Color(1.0, 1.0, 1.0), v)
 		m.emission_energy_multiplier = base_e + v * 3.0
 
+static var _spark_mesh: BoxMesh # shared by every burst (perf: no per-hit mesh/material allocation)
+
 func _spark_burst(big: bool) -> void:
 	var p := CPUParticles3D.new()
 	p.emitting = false
@@ -463,13 +466,14 @@ func _spark_burst(big: bool) -> void:
 	p.initial_velocity_min = 2.0
 	p.initial_velocity_max = 5.5 if big else 3.5
 	p.gravity = Vector3(0.0, -7.0, 0.0)
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.08, 0.08, 0.08)
-	var mm := StandardMaterial3D.new()
-	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mm.albedo_color = GOLD
-	bm.material = mm
-	p.mesh = bm
+	if _spark_mesh == null:
+		_spark_mesh = BoxMesh.new()
+		_spark_mesh.size = Vector3(0.08, 0.08, 0.08)
+		var mm := StandardMaterial3D.new()
+		mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mm.albedo_color = GOLD
+		_spark_mesh.material = mm
+	p.mesh = _spark_mesh
 	get_parent().add_child(p)
 	p.global_position = get_hit_center()
 	p.emitting = true

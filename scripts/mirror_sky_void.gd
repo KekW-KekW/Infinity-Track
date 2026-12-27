@@ -36,6 +36,8 @@ var door_mirror: Node3D
 var _door_lights: Array[StandardMaterial3D] = []
 var _refl: Node3D
 var _refl_skel: Skeleton3D
+var _src_vis: Node3D # cached player Visual + its skeleton (perf: no per-frame recursive find_child)
+var _src_skel: Skeleton3D
 var _stress: float = 0.0
 var _time: float = 0.0
 
@@ -291,6 +293,8 @@ func setup_reflection() -> void:
 	var vis := player.get_node_or_null("Visual") as Node3D
 	if vis == null:
 		return
+	_src_vis = null
+	_src_skel = null
 	_refl = vis.duplicate(0) as Node3D # no scripts, signals or groups: a pure picture of the model
 	for n in _refl.find_children("*", "AnimationPlayer", true, false):
 		n.free()
@@ -312,12 +316,17 @@ func setup_reflection() -> void:
 func update_reflection() -> void:
 	if _refl == null or not is_instance_valid(_refl) or player == null:
 		return
-	var vis := player.get_node_or_null("Visual") as Node3D
+	if _src_vis == null or not is_instance_valid(_src_vis):
+		_src_vis = player.get_node_or_null("Visual") as Node3D
+		_src_skel = null
+	var vis := _src_vis
 	if vis == null:
 		return
 	var flip := Transform3D(Basis.from_scale(Vector3(1.0, -1.0, 1.0)), Vector3.ZERO)
 	_refl.global_transform = flip * vis.global_transform
-	var src := vis.find_child("Skeleton3D", true, false) as Skeleton3D
+	if _src_skel == null or not is_instance_valid(_src_skel):
+		_src_skel = vis.find_child("Skeleton3D", true, false) as Skeleton3D
+	var src := _src_skel
 	if src == null or _refl_skel == null:
 		return
 	for i in mini(src.get_bone_count(), _refl_skel.get_bone_count()):
