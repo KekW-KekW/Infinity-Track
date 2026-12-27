@@ -832,6 +832,7 @@ func _start_gameplay_from_menu() -> void:
 	play_cam_start_xform = intro_camera.global_transform
 	play_cam_start_fov = intro_camera.fov
 	play_trans_elapsed = 0.0
+	player.set("early_inventory_ok", true) # Tab opens the inventory during the stand-up glide too
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _update_play_camera_glide(delta: float) -> void:
@@ -851,8 +852,12 @@ func _update_play_camera_glide(delta: float) -> void:
 		if p_cam != null:
 			p_cam.current = true
 		intro_camera.current = false
+		player.set("early_inventory_ok", false)
+		var inv_was_open := bool(player.get("inventory_open"))
 		if player.has_method("set_controls_enabled"):
 			player.call("set_controls_enabled", true, true)
+		if inv_was_open and player.has_method("_set_inventory_open"):
+			player.call("_set_inventory_open", true) # opened during the glide: keep it open (set_controls_enabled closes it)
 
 func _build_intro_and_menu_ui() -> void:
 	intro_ui_root = Control.new()

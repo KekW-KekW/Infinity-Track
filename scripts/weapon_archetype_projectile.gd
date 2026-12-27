@@ -76,6 +76,11 @@ var _returning: bool = false
 var _bounces: int = 0
 var _bounce_hit: bool = false
 var _last_bounced: int = 0
+# Dec 26: auto-track (manager.thrown_auto_track): the closest living enemy this throw steers toward
+var _home: Node3D
+var _home_speed: float = 0.0
+var _home_gravity: float = 0.0
+var _home_straight: float = -1.0
 
 func _ready() -> void:
 	if manager != null:
@@ -96,6 +101,14 @@ func _ready() -> void:
 	_range = float(overrides.get("range", _range))
 	lob_distance = float(overrides.get("lob_distance", lob_distance)) # charged throws land where the arc preview showed
 	speed = float(overrides.get("speed", speed))
+	if kind == "lob" and manager != null and not launched and bool(manager.call("auto_tracks", weapon_id)):
+		var h := _find_home(direction)
+		if h != null:
+			var to: Vector3 = (h.call("get_hit_center") as Vector3) - _spawn_point()
+			var flat := Vector3(to.x, 0.0, to.z)
+			if flat.length() > 0.5:
+				direction = flat.normalized()
+				lob_distance = clampf(flat.length(), 2.0, float(manager.get("homing_range")))
 	match kind:
 		"bolt":
 			_gravity = float(overrides.get("gravity", def.get("gravity", 0.0)))
@@ -105,6 +118,8 @@ func _ready() -> void:
 			elif _gravity > 0.0 and not bool(overrides.get("no_loft", false)): # loft it so the arc comes back down to launch height at the aimed distance
 				var d := lob_distance if lob_distance > 0.0 else minf(_range, 12.0)
 				_vel.y = 0.5 * _gravity * (d / maxf(speed, 0.1))
+			if manager != null and bool(manager.call("auto_tracks", weapon_id)):
+				_start_homing()
 		"boomerang":
 			_duration = maxf(float(def.get("curve_time", 1.0)), 0.1)
 			_leg_fwd = direction
@@ -112,7 +127,7 @@ func _ready() -> void:
 			var dist := lob_distance if lob_distance > 0.0 else _range
 			var ang := deg_to_rad(float(def.get("lob_angle", 38.0)))
 			var v := sqrt(maxf(dist, 1.0) * LOB_GRAVITY / maxf(sin(2.0 * ang), 0.1))
-			var pm: float = manager.get("projectile_speed_multiplier") if manager != null else 1.0
+			var pm: float = float(manager.get("projectile_speed_multiplier")) * float(manager.call("thrown_scale_of", weapon_id)) if manager != null else 1.0
 			_gravity = LOB_GRAVITY * pm * pm # faster projectiles keep the same arc, just flown quicker
 			_vel = (direction * cos(ang) + Vector3.UP * sin(ang)) * v * pm
 			_fuse = float(manager.call("fuse_of", weapon_id)) if manager != null else 1.6
@@ -223,7 +238,68 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- bolt
 
+## Spawn point used before the manager has placed the projectile (it sets global_position after _ready).
+func _spawn_point() -> Vector3:
+	var th := thrower as Node3D
+	return th.global_position + Vector3(0.0, 1.25, 0.0) if th != null and is_instance_valid(th) else global_position
+
+## Closest living enemy within manager.homing_range, in front of `fwd` preferred (behind costs extra distance).
+func _find_home(fwd: Vector3) -> Node3D:
+	var from := _spawn_point()
+	var rng := float(manager.get("homing_range"))
+	var f := Vector3(fwd.x, 0.0, fwd.z)
+	f = f.normalized() if f.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+	var best: Node3D = null
+	var best_score := INF
+	for n in get_tree().get_nodes_in_group("blade_target"):
+		var t := n as Node3D
+		if t == null or t == thrower or not is_instance_valid(t) or t.get("alive") == false or not t.has_method("get_hit_center") or _hit_ids.has(t.get_instance_id()):
+			continue
+		var d: Vector3 = (t.call("get_hit_center") as Vector3) - from
+		var dist := d.length()
+		if dist > rng or dist < 0.05:
+			continue
+		var ahead := Vector3(d.x, 0.0, d.z).normalized().dot(f)
+		var score := dist + (1.0 - ahead) * 4.0
+		if score < best_score:
+			best_score = score
+			best = t
+	return best
+
+## Bolt throws: aim straight at the target and fly there (no gravity) until it is gone, then fall back to the normal flight.
+func _start_homing() -> void:
+	_home = _find_home(_vel)
+	if _home == null:
+		return
+	_home_speed = maxf(_vel.length(), float(manager.get("homing_min_speed")))
+	_home_gravity = _gravity
+	_home_straight = _straight_until
+	_gravity = 0.0
+	_straight_until = -1.0
+	_vel = (((_home.call("get_hit_center") as Vector3) - _spawn_point()).normalized()) * _home_speed
+
+func _steer_home(delta: float) -> void:
+	if _home == null:
+		return
+	if not is_instance_valid(_home) or _home.get("alive") == false or _hit_ids.has(_home.get_instance_id()):
+		_home = _find_home(_vel)
+		if _home == null: # nothing left: back to the plain throw
+			_gravity = _home_gravity
+			_straight_until = _home_straight
+			return
+	var cur := _vel.normalized()
+	var want := ((_home.call("get_hit_center") as Vector3) - global_position).normalized()
+	var ang := cur.angle_to(want)
+	var axis := cur.cross(want)
+	if ang > 0.001 and axis.length_squared() > 0.000001:
+		cur = cur.rotated(axis.normalized(), minf(ang, float(manager.get("homing_turn_rate")) * delta))
+	_vel = cur * _home_speed
+
 func _process_bolt(delta: float) -> void:
+	_steer_home(delta)
+	if _home != null and _travel >= float(manager.get("homing_range")) * 1.6: # homing never flies on forever
+		_fade_out()
+		return
 	var prev := global_position
 	_vel.y -= _gravity * delta
 	var next := prev + _vel * delta

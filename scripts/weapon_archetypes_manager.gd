@@ -76,6 +76,9 @@ const ICE := Color(0.65, 0.92, 1.0)
 @export var weapon_speed_multiplier: float = 1.0
 ## Multiplies every projectile's flight speed.
 @export var projectile_speed_multiplier: float = 1.0
+## Dec 26: flight speed of every THROWN weapon (throwing knife, dart, shuriken, kunai, tomahawk, chakram, pilum, javelin, throwing club,
+## bolas, grenades / explosives / caltrops). Same distance and arc, flown this many times faster. Throw cooldown is not tied to it.
+@export var thrown_speed_scale: float = 2.0
 ## Base fuse of timed grenades in seconds (each grenade scales it: flashbang shorter, dynamite longer).
 @export var grenade_fuse_time: float = 1.6
 ## Neon light strips / energy accents on the weapon models and their trails.
@@ -494,6 +497,25 @@ func _cut(cost: float) -> float:
 
 func damage_of(id: String) -> float:
 	return float(_def(id).get("damage", 1.0)) * weapon_damage_multiplier * _rscale(rarity_damage_scale, active_rarity)
+
+## Dec 26: thrown weapons need no crosshair. On throw they pick the closest living enemy in front / in range and steer toward it
+## (no enemy in range = a straight throw where the player faces). Boomerang and Caltrops keep their own behaviour.
+@export var thrown_auto_track: bool = true
+@export var auto_track_ids: PackedStringArray = PackedStringArray(["throwing_knife", "dart", "shuriken", "kunai", "tomahawk", "chakram", "pilum", "javelin",
+	"throwing_club", "bolas", "frag_grenade", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "pipe_bomb", "dynamite"])
+## How fast the flying weapon turns toward its target (radians / second).
+@export var homing_turn_rate: float = 7.0
+## Targets farther than this (m) are ignored.
+@export var homing_range: float = 28.0
+## A homing bolt flies at least this fast (m/s), so a short quick-tap throw still reaches the target.
+@export var homing_min_speed: float = 24.0
+
+func auto_tracks(id: String) -> bool:
+	return thrown_auto_track and auto_track_ids.has(id)
+
+## Flight-speed scale of a thrown weapon (1.0 for everything that is not thrown, e.g. grenade launcher shells).
+func thrown_scale_of(id: String) -> float:
+	return maxf(thrown_speed_scale, 0.1) if id != "grenade_launcher" else 1.0
 
 func projectile_speed_of(id: String) -> float:
 	return float(_def(id).get("speed", 20.0)) * projectile_speed_multiplier

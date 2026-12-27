@@ -216,7 +216,6 @@ func _ready() -> void:
 	if ResourceLoader.exists(FONT_PATH):
 		project_font = load(FONT_PATH) as Font
 	arc_shader = _make_arc_shader()
-	_warm_up_arc()
 	# ---- the hub station, built by the hub's own functions, with a platform station_size_multiplier times as long
 	_setup_audio_buses_and_music()
 	_place_boarding_doorway()
@@ -824,7 +823,7 @@ func _process(delta: float) -> void:
 	if cutscene_active:
 		_step_cutscene(delta)
 		return
-	if int(boss.get("state")) == 0 and player.global_position.distance_squared_to(boss.global_position) <= intro_trigger_distance * intro_trigger_distance:
+	if int(boss.get("state")) == 0 and player.global_position.distance_to(boss.global_position) <= intro_trigger_distance:
 		_start_intro()
 	if not exit_locked and boarding_trigger != null and boarding_trigger.overlaps_body(player):
 		_complete_car()
@@ -964,29 +963,6 @@ func _resolve_slash_hits() -> void:
 		hit_tween = create_tween()
 		hit_tween.tween_property(hit_label, "modulate:a", 0.0, 0.3).set_delay(0.1)
 
-var _arc_quad: QuadMesh
-
-## One shared quad for every slash arc (was a new mesh per swing).
-func _arc_mesh() -> QuadMesh:
-	if _arc_quad == null:
-		_arc_quad = QuadMesh.new()
-		_arc_quad.size = Vector2(4.4, 4.4)
-	return _arc_quad
-
-## Compiles the arc shader at room load (hidden, far below the floor) so the first swing does not stutter.
-func _warm_up_arc() -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = _arc_mesh()
-	var mat := ShaderMaterial.new()
-	mat.shader = arc_shader
-	mat.set_shader_parameter("progress", 0.0)
-	mi.material_override = mat
-	mi.position = Vector3(0.0, -80.0, 0.0)
-	mi.extra_cull_margin = 16384.0
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
-	get_tree().create_timer(0.5).timeout.connect(mi.queue_free)
-
 ## His Laser Light Blade swings draw the same arc as the player's.
 func _spawn_arc_at(origin: Vector3, facing: Vector3, dir_sign: float) -> void:
 	BladeSfx.play_slash(self)
@@ -999,13 +975,15 @@ func _spawn_arc(origin: Vector3, facing: Vector3, dir_sign: float, roll: float, 
 	pivot.rotation.y = atan2(-facing.x, -facing.z)
 	pivot.rotation.z = roll
 	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(4.4, 4.4)
 	var mat := ShaderMaterial.new()
 	mat.shader = arc_shader
 	mat.set_shader_parameter("dir", dir_sign)
 	mat.set_shader_parameter("tint", tint)
 	mat.set_shader_parameter("progress", 0.0)
-	mi.mesh = _arc_mesh()
-	mi.material_override = mat
+	qm.material = mat
+	mi.mesh = qm
 	mi.rotation.x = -PI * 0.5
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pivot.add_child(mi)

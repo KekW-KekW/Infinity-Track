@@ -142,6 +142,9 @@ var sit_anim: StringName = &""
 var jump_anim: StringName = &""
 var action_clip_until_msec: int = 0
 var controls_enabled: bool = false
+## Dec 26: the hub sets this during the stand-up glide after PLAY, so the inventory (Tab / Esc) works from the very first moment
+## even though movement and attacks are still locked.
+var early_inventory_ok: bool = false
 var is_sitting: bool = false
 var click_target: Vector3 = Vector3.ZERO
 var has_click_target: bool = false
@@ -660,7 +663,7 @@ func _setup_inventory_ui() -> void:
 	add_child(inventory_ui)
 	inventory_ui.connect("loadout_changed", _on_inventory_loadout_changed)
 	inventory_ui.connect("close_requested", func() -> void:
-		if controls_enabled and not is_sitting:
+		if (controls_enabled and not is_sitting) or early_inventory_ok:
 			_set_inventory_open(false, DisplayServer.get_name() != "headless")
 	)
 
@@ -781,6 +784,11 @@ func _load_land_roll_clip() -> void:
 	_land_roll_clip = &"nomad/roll"
 
 func _input(event: InputEvent) -> void:
+	if early_inventory_ok and not controls_enabled and event is InputEventKey and event.pressed and not event.echo:
+		if _is_inventory_toggle_event(event) or (inventory_open and event.keycode == KEY_ESCAPE):
+			_set_inventory_open(not inventory_open, DisplayServer.get_name() != "headless")
+			get_viewport().set_input_as_handled()
+		return
 	if not controls_enabled or is_sitting:
 		return
 	if not inventory_open and spell_system != null and bool(spell_system.call("handle_input", event)):

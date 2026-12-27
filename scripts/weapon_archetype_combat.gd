@@ -442,6 +442,14 @@ func _process(delta: float) -> void:
 	if id != "" and id != "chainsaw" and bool(mgr.call("is_auto", id)):
 		try_attack()
 
+## Dec 26: mgr.thrown_speed_scale = same throw distance and arc, flown that many times faster (time / s, gravity * s^2).
+func _scaled_throw_plan(plan: Dictionary) -> Dictionary:
+	var s := maxf(float(mgr.get("thrown_speed_scale")), 0.1) # (t7 plans are only thrown weapons)
+	plan["time"] = maxf(float(plan["time"]) / s, 0.02)
+	plan["gravity"] = float(plan["gravity"]) * s * s
+	plan["drop_gravity"] = float(plan["drop_gravity"]) * s * s
+	return plan
+
 func _target_within(dist: float) -> bool:
 	var player := _player()
 	for n in get_tree().get_nodes_in_group("blade_target"):
@@ -477,7 +485,7 @@ func _resolve(id: String, swing: int, extra: Dictionary = {}) -> void:
 		if extra.has("bow"):
 			mgr.set("next_projectile_overrides", specials.call("bow_shot", float(extra["bow"])))
 		if extra.has("t7"):
-			var plan: Dictionary = specials.call("throw7_plan", id, float(extra["t7"]))
+			var plan: Dictionary = _scaled_throw_plan(specials.call("throw7_plan", id, float(extra["t7"])))
 			plan["t7"] = true
 			mgr.set("next_projectile_overrides", plan)
 		if extra.has("throw"):
@@ -1013,7 +1021,7 @@ func _step_arc() -> void:
 	var player := _player()
 	var id := _sync(equipped_archetype()) if player != null else ""
 	var t7 := _is_t7(id)
-	var show := bool(specials.get("show_throw_arc")) and (_is_throwable(id) or (t7 and _charge_id == id)) and _can_act(player)
+	var show := bool(specials.get("show_throw_arc")) and not bool(mgr.call("auto_tracks", id)) and (_is_throwable(id) or (t7 and _charge_id == id)) and _can_act(player)
 	if not show:
 		if _arc != null:
 			_arc.visible = false
@@ -1029,14 +1037,14 @@ func _step_arc() -> void:
 	fwd = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
 	var d: Dictionary = mgr.call("get_archetype", id)
 	var ang := deg_to_rad(float(d.get("lob_angle", 38.0)))
-	var pm := float(mgr.get("projectile_speed_multiplier"))
+	var pm := float(mgr.get("projectile_speed_multiplier")) * float(mgr.call("thrown_scale_of", id))
 	var g := 14.0 * pm * pm # = weapon_archetype_projectile.gd LOB_GRAVITY
 	var v := sqrt(maxf(dist, 1.0) * 14.0 / maxf(sin(2.0 * ang), 0.1)) * pm
 	var vel := (fwd * cos(ang) + Vector3.UP * sin(ang)) * v
 	var straight_until := -1.0
 	var drop_g := 0.0
 	if t7: # same flight as weapon_archetype_projectile.gd _setup_throw7
-		var plan: Dictionary = specials.call("throw7_plan", id, held)
+		var plan: Dictionary = _scaled_throw_plan(specials.call("throw7_plan", id, held))
 		var tt := float(plan["time"])
 		g = float(plan["gravity"])
 		vel = fwd * (float(plan["dist"]) / tt)
@@ -1167,7 +1175,7 @@ func _step_crosshair() -> void:
 	var player := _player()
 	var id := str(equipped_archetype().get("archetype", ""))
 	var d: Dictionary = mgr.call("get_archetype", id) if id != "" and bool(mgr.call("has_weapon", id)) else {}
-	var show := bool(specials.get("show_crosshair")) and (bool(d.get("aimed", false)) or id in FOCUS_WEAPONS) and player != null and _can_act(player)
+	var show := bool(specials.get("show_crosshair")) and not bool(mgr.call("auto_tracks", id)) and (bool(d.get("aimed", false)) or id in FOCUS_WEAPONS) and player != null and _can_act(player)
 	_crosshair.visible = show
 	if not show:
 		return
