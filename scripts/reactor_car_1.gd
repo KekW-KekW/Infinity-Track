@@ -1178,7 +1178,8 @@ func _vent_process(delta: float) -> void:
 			var flick := 0.8 + 0.2 * sin(t * 30.0)
 			(v["glow"] as StandardMaterial3D).albedo_color = HEAT_COLOR * (0.3 + 1.1 * u) * flick
 			(v["light"] as OmniLight3D).light_energy = 2.4 * u * flick
-			(v["wisp"] as CPUParticles3D).amount = 6
+			if (v["wisp"] as CPUParticles3D).amount != 6: # setting amount rebuilds the particle buffers, so only when it changes
+				(v["wisp"] as CPUParticles3D).amount = 6
 			if t >= vent_warning_time:
 				_vent_set_state(v, "jet")
 		elif st == "jet":
