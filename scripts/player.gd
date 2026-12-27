@@ -355,6 +355,15 @@ func _initialize_loadout_from_selection(force_refresh_from_profile: bool = false
 						extra["count"] = mini(left, cap)
 						left -= int(extra["count"])
 						(inv_state["items"] as Array).append(extra)
+				for xs: Variant in profile.get("starting_extra_scrolls", []): # other scrolls the staff can fire, as full bag stacks
+					var left2 := maxi(int((xs as Dictionary).get("count", 1)), 1)
+					while left2 > 0:
+						var more: Dictionary = SpellSystemScript.make_scroll_item(str((xs as Dictionary).get("scroll", "")))
+						if more.is_empty():
+							break
+						more["count"] = mini(left2, int(SpellSystemScript.scroll_stack_max))
+						left2 -= int(more["count"])
+						(inv_state["items"] as Array).append(more)
 				Engine.set_meta(INVENTORY_META_KEY, inv_state.duplicate(true))
 		elif str(sw.get("archetype", "")) != "":
 			# Bow / Zweihander classes: a real archetype weapon item (Bow comes with its full 30 arrows)

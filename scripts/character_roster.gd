@@ -137,6 +137,8 @@ const CHARACTERS: Array[Dictionary] = [
 		},
 		# Offhand scroll stack (Fire scroll = the fireball spell); count is capped by SpellSystem.scroll_stack_max
 		"starting_offhand": {"scroll": "fire", "count": 12},
+		# Dec 26: the only other scroll the Fire Staff accepts is Electricity (its sister staff): 2 full stacks of 3 in the bag
+		"starting_extra_scrolls": [{"scroll": "electricity", "count": 6}],
 		# Dec 21: spare bag item (Common Cleaver)
 		"starting_items": [{"archetype": "cleaver", "rarity": 0, "element": ""}],
 	},
