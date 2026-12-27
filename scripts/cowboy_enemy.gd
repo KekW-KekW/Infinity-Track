@@ -103,6 +103,17 @@ var _last_stagger: float = -10.0
 
 static var _shot_stream: AudioStream
 static var _shot_checked: bool = false
+static var _flash_mesh: SphereMesh
+static var _flash_mats: Dictionary = {}
+var _flash: MeshInstance3D
+var _flash_tw: Tween
+
+## Loads the gunshot once (called when a cowboy is built, so the first shot of the room does not hitch on the file load).
+static func _warm_shot() -> void:
+	if not _shot_checked:
+		_shot_checked = true
+		if ResourceLoader.exists(GUNSHOT_SOUND):
+			_shot_stream = load(GUNSHOT_SOUND) as AudioStream
 
 # ================================================================= Geo: mesh batcher (also used by western_car_1.gd)
 
@@ -383,18 +394,28 @@ class Bullet extends Node3D:
 	var car: Node
 	var target: Node3D
 	var _gone: float = 0.0
+	# Perf: meshes and materials are built once and shared by every round / spark (was: new ones per shot).
+	static var _body_mats: Dictionary = {}
+	static var _spark_mats: Dictionary = {}
+	static var _streak_mesh: CylinderMesh
+	static var _head_mesh: SphereMesh
 
 	func _ready() -> void:
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = Color(tint.r * 1.6 + 0.2, tint.g * 2.2 + 0.2, tint.b * 2.4 + 0.2)
+		var mat: StandardMaterial3D = _body_mats.get(tint)
+		if mat == null:
+			mat = StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.albedo_color = Color(tint.r * 1.6 + 0.2, tint.g * 2.2 + 0.2, tint.b * 2.4 + 0.2)
+			_body_mats[tint] = mat
 		var streak := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.012
-		cm.bottom_radius = 0.04
-		cm.height = 0.95
-		cm.radial_segments = 6
-		cm.rings = 1
+		if _streak_mesh == null:
+			_streak_mesh = CylinderMesh.new()
+			_streak_mesh.top_radius = 0.012
+			_streak_mesh.bottom_radius = 0.04
+			_streak_mesh.height = 0.95
+			_streak_mesh.radial_segments = 6
+			_streak_mesh.rings = 1
+		var cm := _streak_mesh
 		streak.mesh = cm
 		streak.material_override = mat
 		streak.rotation.x = -PI * 0.5 # the thick end leads (-Z), the thin tail trails
@@ -402,12 +423,13 @@ class Bullet extends Node3D:
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(streak)
 		var head := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.075
-		sm.height = 0.15
-		sm.radial_segments = 8
-		sm.rings = 4
-		head.mesh = sm
+		if _head_mesh == null:
+			_head_mesh = SphereMesh.new()
+			_head_mesh.radius = 0.075
+			_head_mesh.height = 0.15
+			_head_mesh.radial_segments = 8
+			_head_mesh.rings = 4
+		head.mesh = _head_mesh
 		head.material_override = mat
 		head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(head)
@@ -461,13 +483,17 @@ class Bullet extends Node3D:
 		fx.initial_velocity_min = 2.0
 		fx.initial_velocity_max = 5.0
 		fx.gravity = Vector3(0.0, -9.0, 0.0)
-		var qm := QuadMesh.new()
+		var qm: QuadMesh
+		var smat: StandardMaterial3D = _spark_mats.get(tint)
+		if smat == null:
+			smat = StandardMaterial3D.new()
+			smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			smat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			smat.albedo_color = Color(tint.r * 2.0 + 0.3, tint.g * 2.0 + 0.3, tint.b * 2.0 + 0.3)
+			_spark_mats[tint] = smat
+		qm = QuadMesh.new() # the mesh carries the material, so each tint keeps its own quad; the material is shared
 		qm.size = Vector2(0.07, 0.07)
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		mat.albedo_color = Color(tint.r * 2.0 + 0.3, tint.g * 2.0 + 0.3, tint.b * 2.0 + 0.3)
-		qm.material = mat
+		qm.material = smat
 		fx.mesh = qm
 		par.add_child(fx)
 		fx.global_position = p
@@ -478,6 +504,7 @@ class Bullet extends Node3D:
 
 ## car_enemy_base calls this when no model_path is set: here it builds the rigged robot.
 func _build_placeholder() -> void:
+	_warm_shot()
 	body_radius = 0.45
 	body_height = cowboy_height
 	_hit_offset = Vector3(0.0, cowboy_height * 0.58, 0.0)
@@ -1037,35 +1064,46 @@ func _fire() -> void:
 		var tw := _gun_cyl.create_tween()
 		tw.tween_property(_gun_cyl, "rotation:x", _gun_cyl.rotation.x + TAU / 6.0, 0.1)
 
-func _muzzle_flash(par: Node, at: Vector3) -> void:
-	var fl := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.17
-	sm.height = 0.34
-	sm.radial_segments = 8
-	sm.rings = 4
-	fl.mesh = sm
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(shell_color.r * 1.5 + 1.0, shell_color.g * 2.0 + 0.6, shell_color.b * 2.2 + 0.4)
-	fl.material_override = mat
-	fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	par.add_child(fl)
-	fl.global_position = at
-	var li := OmniLight3D.new()
-	li.light_color = shell_color.lerp(Color(1.0, 0.8, 0.5), 0.4)
-	li.light_energy = 2.4
-	li.omni_range = 6.0
-	fl.add_child(li)
-	var tw := fl.create_tween()
-	tw.tween_property(fl, "scale", Vector3.ONE * 0.1, 0.08)
-	tw.tween_callback(fl.queue_free)
+## Perf: one flash (mesh + light) per enemy is built on the first shot and re-triggered afterwards, instead of a new
+## mesh, material, OmniLight3D and tween per shot. It is top_level, so it behaves as if parented to the car, and it is
+## freed together with the enemy.
+func _muzzle_flash(_par: Node, at: Vector3) -> void:
+	if _flash == null or not is_instance_valid(_flash):
+		_flash = MeshInstance3D.new()
+		if _flash_mesh == null:
+			_flash_mesh = SphereMesh.new()
+			_flash_mesh.radius = 0.17
+			_flash_mesh.height = 0.34
+			_flash_mesh.radial_segments = 8
+			_flash_mesh.rings = 4
+		_flash.mesh = _flash_mesh
+		var mat: StandardMaterial3D = _flash_mats.get(shell_color)
+		if mat == null:
+			mat = StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.albedo_color = Color(shell_color.r * 1.5 + 1.0, shell_color.g * 2.0 + 0.6, shell_color.b * 2.2 + 0.4)
+			_flash_mats[shell_color] = mat
+		_flash.material_override = mat
+		_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_flash.top_level = true
+		_flash.visible = false
+		var li := OmniLight3D.new()
+		li.light_color = shell_color.lerp(Color(1.0, 0.8, 0.5), 0.4)
+		li.light_energy = 2.4
+		li.omni_range = 6.0
+		_flash.add_child(li)
+		add_child(_flash)
+	if _flash_tw != null and _flash_tw.is_valid():
+		_flash_tw.kill()
+	_flash.global_position = at
+	_flash.scale = Vector3.ONE
+	_flash.visible = true
+	_flash_tw = _flash.create_tween()
+	_flash_tw.tween_property(_flash, "scale", Vector3.ONE * 0.1, 0.08)
+	_flash_tw.tween_callback(_flash.hide)
 
 func _gunshot(par: Node, at: Vector3) -> void:
-	if not _shot_checked:
-		_shot_checked = true
-		if ResourceLoader.exists(GUNSHOT_SOUND):
-			_shot_stream = load(GUNSHOT_SOUND) as AudioStream
+	_warm_shot()
 	if _shot_stream == null:
 		return
 	var sp := AudioStreamPlayer3D.new()
