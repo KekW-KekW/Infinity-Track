@@ -20,6 +20,12 @@ var _travel: float = 0.0
 var _stuck: float = -1.0
 var _trail: MeshInstance3D
 var _mats: Array[StandardMaterial3D] = []
+var _rq: PhysicsRayQueryParameters3D
+## Meshes and materials are the same for every bolt and never changed, so they are built once and shared (no per-shot allocations).
+static var _shared: Array = []
+static var _trail_mesh: Mesh
+static var _trail_mat: StandardMaterial3D
+static var _spark_mesh: QuadMesh
 
 func _ready() -> void:
 	add_to_group("blade_target")
@@ -47,6 +53,17 @@ func _part(mesh: Mesh, mat: Material, pos: Vector3, rot: Vector3 = Vector3.ZERO)
 
 ## Built along -Z (look_at's forward): ash shaft, square iron head, three leather vanes, and a faint ember streak behind it.
 func _build() -> void:
+	if not _shared.is_empty():
+		for sp in _shared:
+			_part(sp[0], sp[1], sp[2], sp[3])
+		_trail = MeshInstance3D.new()
+		_trail.mesh = _trail_mesh
+		_trail.material_override = _trail_mat
+		_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_trail.position = Vector3(0, 0, 0.9)
+		_trail.rotation = Vector3(PI * 0.5, 0, 0)
+		add_child(_trail)
+		return
 	var shaft := CylinderMesh.new()
 	shaft.top_radius = 0.012
 	shaft.bottom_radius = 0.012
@@ -86,6 +103,12 @@ func _build() -> void:
 	_trail.position = Vector3(0, 0, 0.9)
 	_trail.rotation = Vector3(PI * 0.5, 0, 0)
 	add_child(_trail)
+	for ch in get_children():
+		if ch is MeshInstance3D and ch != _trail:
+			var mi3 := ch as MeshInstance3D
+			_shared.append([mi3.mesh, mi3.material_override, mi3.position, mi3.rotation])
+	_trail_mesh = tm
+	_trail_mat = trm
 
 func get_hit_center() -> Vector3:
 	return global_position
@@ -116,14 +139,15 @@ func _spark() -> void:
 	p.initial_velocity_min = 2.0
 	p.initial_velocity_max = 5.0
 	p.gravity = Vector3(0, -8.0, 0)
-	var q := QuadMesh.new()
-	q.size = Vector2(0.05, 0.05)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	m.albedo_color = Color(2.4, 1.4, 0.5)
-	q.material = m
-	p.mesh = q
+	if _spark_mesh == null:
+		_spark_mesh = QuadMesh.new()
+		_spark_mesh.size = Vector2(0.05, 0.05)
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.albedo_color = Color(2.4, 1.4, 0.5)
+		_spark_mesh.material = m
+	p.mesh = _spark_mesh
 	get_parent().add_child(p)
 	p.global_position = global_position
 	p.emitting = true
@@ -156,11 +180,14 @@ func _physics_process(delta: float) -> void:
 			return
 	# Stone: stick in it.
 	var space := get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(from, to + step.normalized() * 0.2)
-	q.collision_mask = 1
-	if player is CollisionObject3D:
-		q.exclude = [(player as CollisionObject3D).get_rid()]
-	var res := space.intersect_ray(q)
+	if _rq == null:
+		_rq = PhysicsRayQueryParameters3D.new()
+		_rq.collision_mask = 1
+		if player is CollisionObject3D:
+			_rq.exclude = [(player as CollisionObject3D).get_rid()]
+	_rq.from = from
+	_rq.to = to + step.normalized() * 0.2
+	var res := space.intersect_ray(_rq)
 	if not res.is_empty():
 		global_position = (res["position"] as Vector3) - step.normalized() * 0.12
 		_stick()

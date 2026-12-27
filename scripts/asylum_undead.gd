@@ -72,6 +72,7 @@ var _muzzle: Node3D
 var _loaded: Node3D
 var _beam: MeshInstance3D
 var _beam_mat: ShaderMaterial
+static var _beam_shader: Shader
 var _beam_light: OmniLight3D
 var _lock_dir: Vector3 = Vector3.FORWARD
 var _strafe_to: Vector3 = Vector3.ZERO
@@ -303,8 +304,9 @@ func _arm_crossbow(inst: Node3D) -> void:
 	var bm := QuadMesh.new()
 	bm.size = Vector2(1.0, 1.0)
 	_beam.mesh = bm
-	var sh := Shader.new()
-	sh.code = """shader_type spatial;
+	var sh: Shader = _beam_shader if _beam_shader != null else Shader.new() # compiled once, shared by every crossbowman
+	if sh.code == "":
+		sh.code = """shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
 uniform vec4 tint : source_color = vec4(1.0, 0.93, 0.78, 1.0);
 uniform float strength = 0.0;
@@ -333,6 +335,7 @@ void fragment() {
 	ALPHA = clamp((star + core + glow) * fade * strength, 0.0, 1.0);
 }
 """
+	_beam_shader = sh
 	_beam_mat = ShaderMaterial.new()
 	_beam_mat.shader = sh
 	_beam_mat.set_shader_parameter("strength", 0.0)
