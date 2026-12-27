@@ -816,13 +816,7 @@ func _shockwave(c: Vector3) -> void:
 	p.initial_velocity_min = 2.0
 	p.initial_velocity_max = 4.5
 	p.gravity = Vector3(0.0, -12.0, 0.0)
-	var bm := BoxMesh.new()
-	bm.size = Vector3.ONE * 0.09 * world_scale
-	var dm := StandardMaterial3D.new()
-	dm.albedo_color = Color(0.62, 0.58, 0.5)
-	dm.roughness = 1.0
-	bm.material = dm
-	p.mesh = bm
+	p.mesh = _fx_mesh("dust", 0.09 * world_scale)
 	par.add_child(p)
 	p.global_position = c + Vector3(0.0, 0.1, 0.0)
 	p.emitting = true
@@ -925,6 +919,26 @@ func _begin_blink(toward: bool) -> bool:
 	_blink_cd = 0.8
 	return false
 
+## Shared particle cube meshes (one per kind and size) so every slam / blink burst reuses the same mesh and material.
+static var _fx_meshes: Dictionary = {}
+
+static func _fx_mesh(kind: String, size: float) -> BoxMesh:
+	var key := "%s_%.3f" % [kind, size]
+	if _fx_meshes.has(key):
+		return _fx_meshes[key]
+	var bm := BoxMesh.new()
+	bm.size = Vector3.ONE * size
+	var m := StandardMaterial3D.new()
+	if kind == "dust":
+		m.albedo_color = Color(0.62, 0.58, 0.5)
+		m.roughness = 1.0
+	else:
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.5, 0.5, 2.4)
+	bm.material = m
+	_fx_meshes[key] = bm
+	return bm
+
 func _puff() -> void:
 	var par := get_parent()
 	if par == null:
@@ -941,13 +955,7 @@ func _puff() -> void:
 	p.initial_velocity_min = 0.6
 	p.initial_velocity_max = 1.8
 	p.gravity = Vector3.ZERO
-	var bm := BoxMesh.new()
-	bm.size = Vector3.ONE * 0.06 * world_scale
-	var mm := StandardMaterial3D.new()
-	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mm.albedo_color = Color(1.5, 0.5, 2.4)
-	bm.material = mm
-	p.mesh = bm
+	p.mesh = _fx_mesh("puff", 0.06 * world_scale)
 	par.add_child(p)
 	p.global_position = global_position + Vector3(0.0, 1.3 * world_scale, 0.0)
 	p.emitting = true

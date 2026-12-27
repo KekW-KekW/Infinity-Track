@@ -466,25 +466,46 @@ func _update_fiend(delta: float) -> void:
 			if _st >= 0.5:
 				_enter("idle")
 
+## Fireball resources are built once and shared by every fireball (a throw used to allocate a new mesh, material, gradient and curve).
+static var _fb_mesh: SphereMesh
+static var _fb_mat: StandardMaterial3D
+static var _fb_trail_mesh: QuadMesh
+static var _fb_ramp: Gradient
+static var _fb_curve: Curve
+
+static func _fb_shared() -> void:
+	if _fb_mesh != null:
+		return
+	_fb_mesh = SphereMesh.new()
+	_fb_mesh.radius = 0.2
+	_fb_mesh.height = 0.4
+	_fb_mat = StandardMaterial3D.new()
+	_fb_mat.albedo_color = Color(1.0, 0.6, 0.15)
+	_fb_mat.emission_enabled = true
+	_fb_mat.emission = Color(1.0, 0.55, 0.12)
+	_fb_mat.emission_energy_multiplier = 6.0
+	_fb_mat.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+	_fb_mat.emission_texture = LavaMaterials.vein_tex()
+	_fb_mat.uv1_triplanar = true
+	_fb_mat.uv1_scale = Vector3.ONE * 3.0
+	_fb_curve = Curve.new()
+	_fb_curve.add_point(Vector2(0.0, 1.0))
+	_fb_curve.add_point(Vector2(1.0, 0.0))
+	_fb_ramp = Gradient.new()
+	_fb_ramp.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	_fb_ramp.colors = PackedColorArray([Color(1.0, 0.85, 0.4, 1.0), Color(1.0, 0.4, 0.08, 0.8), Color(0.3, 0.05, 0.02, 0.0)])
+	_fb_trail_mesh = QuadMesh.new()
+	_fb_trail_mesh.size = Vector2(0.22, 0.22)
+	_fb_trail_mesh.material = LavaMaterials.particle_material(Color(2.0, 1.0, 0.35), true)
+
 func _make_fireball() -> Node3D:
+	_fb_shared()
 	var root := Node3D.new()
 	root.top_level = true
 	add_child(root)
 	var core := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.2
-	sm.height = 0.4
-	core.mesh = sm
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.6, 0.15)
-	m.emission_enabled = true
-	m.emission = Color(1.0, 0.55, 0.12)
-	m.emission_energy_multiplier = 6.0
-	m.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-	m.emission_texture = LavaMaterials.vein_tex()
-	m.uv1_triplanar = true
-	m.uv1_scale = Vector3.ONE * 3.0
-	core.material_override = m
+	core.mesh = _fb_mesh
+	core.material_override = _fb_mat
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(core)
 	var l := OmniLight3D.new()
@@ -501,17 +522,9 @@ func _make_fireball() -> Node3D:
 	trail.initial_velocity_min = 0.2
 	trail.initial_velocity_max = 0.8
 	trail.gravity = Vector3(0.0, 1.0, 0.0)
-	trail.scale_amount_curve = Curve.new()
-	trail.scale_amount_curve.add_point(Vector2(0.0, 1.0))
-	trail.scale_amount_curve.add_point(Vector2(1.0, 0.0))
-	var g := Gradient.new()
-	g.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-	g.colors = PackedColorArray([Color(1.0, 0.85, 0.4, 1.0), Color(1.0, 0.4, 0.08, 0.8), Color(0.3, 0.05, 0.02, 0.0)])
-	trail.color_ramp = g
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.22, 0.22)
-	qm.material = LavaMaterials.particle_material(Color(2.0, 1.0, 0.35), true)
-	trail.mesh = qm
+	trail.scale_amount_curve = _fb_curve
+	trail.color_ramp = _fb_ramp
+	trail.mesh = _fb_trail_mesh
 	root.add_child(trail)
 	return root
 
