@@ -38,6 +38,7 @@ var eye_scale: float = 1.0
 var iris_color: Color = Color(0.2, 1.6, 2.4)
 ## Set every frame by gravity_car_1.gd: true during a gravity surge, so the unit drops to the deck.
 var gravity_normal: bool = false
+static var _perf_ring_mesh: TorusMesh
 ## Seconds a unit is stunned (yellow stars, no attacks, no contact damage) after it hits the deck. 0 = no stun.
 var fall_stun_seconds: float = 1.0
 var stun_left: float = 0.0
@@ -595,12 +596,14 @@ func _shock_ring(at: Vector3, radius: float) -> void:
 	if parent == null:
 		return
 	var mi := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.86
-	tm.outer_radius = 1.0
-	tm.rings = 40
-	tm.ring_segments = 6
-	mi.mesh = tm
+	if _perf_ring_mesh == null: # one torus shared by every slam
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.86
+		tm.outer_radius = 1.0
+		tm.rings = 40
+		tm.ring_segments = 6
+		_perf_ring_mesh = tm
+	mi.mesh = _perf_ring_mesh
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

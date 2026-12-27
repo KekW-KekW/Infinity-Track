@@ -20,9 +20,15 @@ var _age: float = 0.0
 var _star: MeshInstance3D
 var _done: bool = false
 
-func _ready() -> void:
-	_star = MeshInstance3D.new()
-	_star.mesh = _make_star_mesh(star_size)
+static var _perf_assets: Dictionary = {}
+
+## Mesh, materials and shader are built once per star colour and size, then shared by every star that is fired.
+func _assets() -> Dictionary:
+	var key := "%s|%s" % [star_color, star_size]
+	if _perf_assets.has(key):
+		return _perf_assets[key]
+	var a := {}
+	a["mesh"] = _make_star_mesh(star_size)
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(clampf(star_color.r, 0.0, 1.0), clampf(star_color.g, 0.0, 1.0), clampf(star_color.b, 0.0, 1.0))
 	m.metallic = 0.6
@@ -30,7 +36,42 @@ func _ready() -> void:
 	m.emission_enabled = true
 	m.emission = star_color
 	m.emission_energy_multiplier = 2.2
-	_star.material_override = m
+	a["mat"] = m
+	var qm := QuadMesh.new()
+	qm.size = Vector2.ONE * star_size * 9.0
+	a["halo_mesh"] = qm
+	a["halo_mat"] = Mats.halo(star_color, 1.3)
+	var pm := QuadMesh.new()
+	pm.size = Vector2.ONE * star_size * 0.7
+	var pmat := StandardMaterial3D.new()
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pmat.vertex_color_use_as_albedo = true
+	pmat.albedo_color = star_color
+	pm.material = pmat
+	a["trail_mesh"] = pm
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1.0, 1.0, 1.0, 0.9))
+	ramp.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	a["ramp"] = ramp
+	var bq := QuadMesh.new()
+	bq.size = Vector2.ONE * star_size * 0.6
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	bmat.albedo_color = star_color
+	bq.material = bmat
+	a["burst_mesh"] = bq
+	_perf_assets[key] = a
+	return a
+
+func _ready() -> void:
+	var assets := _assets()
+	_star = MeshInstance3D.new()
+	_star.mesh = assets["mesh"]
+	_star.material_override = assets["mat"]
 	_star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_star)
 	if velocity.length_squared() > 0.0001:
@@ -38,10 +79,8 @@ func _ready() -> void:
 		var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
 		_star.basis = Basis.looking_at(dir, up)
 	var halo := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2.ONE * star_size * 9.0
-	halo.mesh = qm
-	halo.material_override = Mats.halo(star_color, 1.3)
+	halo.mesh = assets["halo_mesh"]
+	halo.material_override = assets["halo_mat"]
 	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(halo)
 	var trail := CPUParticles3D.new()
@@ -55,21 +94,8 @@ func _ready() -> void:
 	trail.gravity = Vector3.ZERO
 	trail.scale_amount_min = 0.4
 	trail.scale_amount_max = 1.0
-	var pm := QuadMesh.new()
-	pm.size = Vector2.ONE * star_size * 0.7
-	var pmat := StandardMaterial3D.new()
-	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	pmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	pmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	pmat.vertex_color_use_as_albedo = true
-	pmat.albedo_color = star_color
-	pm.material = pmat
-	trail.mesh = pm
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(1.0, 1.0, 1.0, 0.9))
-	ramp.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
-	trail.color_ramp = ramp
+	trail.mesh = assets["trail_mesh"]
+	trail.color_ramp = assets["ramp"]
 	add_child(trail)
 	var l := OmniLight3D.new()
 	l.light_color = Color(clampf(star_color.r, 0.0, 1.0), clampf(star_color.g, 0.0, 1.0), clampf(star_color.b, 0.0, 1.0))
@@ -120,14 +146,7 @@ func _burst() -> void:
 		p.initial_velocity_min = 1.5
 		p.initial_velocity_max = 3.5
 		p.gravity = Vector3.ZERO
-		var qm := QuadMesh.new()
-		qm.size = Vector2.ONE * star_size * 0.6
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		mat.albedo_color = star_color
-		qm.material = mat
-		p.mesh = qm
+		p.mesh = _assets()["burst_mesh"]
 		parent.add_child(p)
 		p.global_position = global_position
 		p.emitting = true

@@ -566,6 +566,9 @@ func _unlock_exit() -> void:
 # ---------------------------------------------------------------- enemies
 
 func _post_build() -> void:
+	# first-use stutter: the tank rattle and shatter sounds are synthesised on first use, so build them now while the room loads
+	TankScript._rattle()
+	TankScript._shatter_sound()
 	# Data Chips per kill (HealthHUD set its own defaults in its _ready, which ran first)
 	DataChips.min_data_chips_drop = mini(cryo_chip_reward_min, cryo_chip_reward_max)
 	DataChips.max_data_chips_drop = maxi(cryo_chip_reward_min, cryo_chip_reward_max)
@@ -607,8 +610,15 @@ func _post_build() -> void:
 ## True on a black-ice patch (Space Nomad and the Cryo-Ticks lose grip there).
 func is_on_ice(p: Vector3) -> bool:
 	var q := Vector2(p.x, p.z)
-	for poly: PackedVector2Array in _bld.ice_polys:
-		if Geometry2D.is_point_in_polygon(q, poly):
+	if _perf_ice_bounds.size() != _bld.ice_polys.size(): # bounding boxes built once: most queries (player + every tick, every frame) skip the polygon test
+		_perf_ice_bounds.clear()
+		for poly: PackedVector2Array in _bld.ice_polys:
+			var r := Rect2(poly[0], Vector2.ZERO) if poly.size() > 0 else Rect2()
+			for v: Vector2 in poly:
+				r = r.expand(v)
+			_perf_ice_bounds.append(r.grow(0.01))
+	for i in _bld.ice_polys.size():
+		if _perf_ice_bounds[i].has_point(q) and Geometry2D.is_point_in_polygon(q, _bld.ice_polys[i]):
 			return true
 	return false
 
@@ -748,6 +758,7 @@ func _hidden_chest_material() -> Material:
 # ---------------------------------------------------------------- graphics pass (visual only)
 
 var _gp_cfg: Dictionary = {}
+var _perf_ice_bounds: Array[Rect2] = []
 var _gp_shadow_t: float = 0.0
 
 ## Cold cryo-bay look: teal-steel grade with warm heater highlights, ACES + soft SSAO, diamond dust and frost glints around Space

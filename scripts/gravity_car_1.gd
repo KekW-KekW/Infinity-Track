@@ -159,6 +159,10 @@ var _surge_left: float = 0.0
 var _calm_t: float = 0.0
 var _warned: bool = false
 var _surge_vis: float = 0.0
+var _perf_last_surge: bool = false
+var _perf_enemy_n: int = -1
+var _perf_look_mix: float = -1.0
+var _perf_status_text: String = ""
 var _hgt: float = 14.0
 var _m: Dictionary = {}
 var _rib_z: Array = []
@@ -716,9 +720,12 @@ func _process_car(delta: float) -> void:
 		if _calm_t >= gravity_cycle_interval:
 			_start_surge(null)
 	var surging := _surging()
-	for e in enemies:
-		if is_instance_valid(e):
-			e.set("gravity_normal", surging)
+	if surging != _perf_last_surge or enemies.size() != _perf_enemy_n: # only push the flag when it changed
+		_perf_last_surge = surging
+		_perf_enemy_n = enemies.size()
+		for e in enemies:
+			if is_instance_valid(e):
+				e.set("gravity_normal", surging)
 	_scale_now = move_toward(_scale_now, _target_scale(), gravity_blend_speed * delta)
 	player.set("gravity", _base_gravity * _scale_now)
 	_update_lift(delta, surging)
@@ -751,17 +758,20 @@ func _update_look(delta: float, surging: bool) -> void:
 	if _warned and not surging: # warning blink before an automatic surge
 		mix = maxf(mix, 0.5 + 0.5 * sin(pulse_time * 16.0))
 	var col := CALM.lerp(SURGE, mix)
-	(_m["deck"] as ShaderMaterial).set_shader_parameter("surge", mix)
-	var strip := _m["strip"] as StandardMaterial3D
-	strip.emission = col
-	strip.emission_energy_multiplier = 2.2 + 1.2 * mix
-	var coil := _m["coil"] as StandardMaterial3D
-	coil.emission = col
-	coil.emission_energy_multiplier = 3.0 + (2.0 + 1.5 * sin(pulse_time * 14.0)) * mix
-	var lamp_col := Color(0.8, 0.86, 1.0).lerp(Color(1.0, 0.78, 0.55), mix)
-	for i in _lamps.size():
-		_lamps[i].light_color = lamp_col
-		_lamps[i].light_energy = 1.5 + 0.5 * mix * sin(pulse_time * 11.0 + float(i))
+	var look_changed := mix > 0.0 or mix != _perf_look_mix # steady zero G: nothing to update on the deck, strips, coils or lamps
+	if look_changed:
+		_perf_look_mix = mix
+		(_m["deck"] as ShaderMaterial).set_shader_parameter("surge", mix)
+		var strip := _m["strip"] as StandardMaterial3D
+		strip.emission = col
+		strip.emission_energy_multiplier = 2.2 + 1.2 * mix
+		var coil := _m["coil"] as StandardMaterial3D
+		coil.emission = col
+		coil.emission_energy_multiplier = 3.0 + (2.0 + 1.5 * sin(pulse_time * 14.0)) * mix
+		var lamp_col := Color(0.8, 0.86, 1.0).lerp(Color(1.0, 0.78, 0.55), mix)
+		for i in _lamps.size():
+			_lamps[i].light_color = lamp_col
+			_lamps[i].light_energy = 1.5 + 0.5 * mix * sin(pulse_time * 11.0 + float(i))
 	for f in _floaters:
 		var n := f["node"] as Node3D
 		var ph: float = f["phase"]
@@ -769,8 +779,12 @@ func _update_look(delta: float, surging: bool) -> void:
 		var spin: Vector3 = f["spin"]
 		n.rotation += spin * delta * (1.0 - _surge_vis)
 	if _status_label != null:
-		_status_label.text = ("GRAVITY SURGE" if surging else "ZERO G") + "  x%.2f" % _scale_now
-		_status_label.modulate = Color(col.r, col.g, col.b).clamp().lightened(0.3)
+		var status := ("GRAVITY SURGE" if surging else "ZERO G") + "  x%.2f" % _scale_now
+		if status != _perf_status_text: # Label3D text only when it changes
+			_perf_status_text = status
+			_status_label.text = status
+		if look_changed:
+			_status_label.modulate = Color(col.r, col.g, col.b).clamp().lightened(0.3)
 	_gp_pulse(col)
 
 func _update_caches(delta: float) -> void:
