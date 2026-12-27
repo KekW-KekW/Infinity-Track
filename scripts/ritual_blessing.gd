@@ -41,7 +41,7 @@ const SPECIALTIES: Array[Dictionary] = [
 	{"id": "heavy", "title": "HEAVY WEAPONS", "note": "Tier 3 & 4 melee, Chainsaw"},
 	{"id": "bow_thrown", "title": "BOW & THROWN", "note": "Bow, Whip, Kusarigama, Harpoon, Boomerang, thrown weapons"},
 	{"id": "thrown", "title": "THROWN ITEMS", "note": "Knives, Darts, Shuriken, Kunai, Tomahawk, Javelin, Chakram, Bolas"},
-	{"id": "guns", "title": "GUNS", "note": "Pistol, Six-Shooter, Machine Gun, Sniper Rifle, Grenade Launcher"},
+	{"id": "guns", "title": "GUNS", "note": "Pistol, Six-Shooter, Machine Gun, Shotgun, Sniper Rifle, Grenade Launcher"},
 	{"id": "staves_scrolls", "title": "STAVES & SCROLLS", "note": "All Staves and Scrolls"},
 ]
 

@@ -172,16 +172,16 @@ var bosses_defeated: int = 0
 @export var post_boss_popup_pauses: bool = true
 @export var post_boss_popup_font_size: int = 26
 ## Category ids -> button titles / what each one covers (weapon_archetype_combat.gd category_of decides membership).
-const SPEC_CATEGORIES: Array[String] = ["light", "heavy", "ranged", "automatic"]
-const SPEC_TITLES := {"light": "LIGHT WEAPONS", "heavy": "HEAVY WEAPONS", "ranged": "RANGED WEAPONS", "automatic": "AUTOMATIC WEAPONS"}
+const SPEC_CATEGORIES: Array[String] = ["light", "heavy", "ranged", "guns"]
+const SPEC_TITLES := {"light": "LIGHT WEAPONS", "heavy": "HEAVY WEAPONS", "ranged": "RANGED WEAPONS", "guns": "GUNS"}
 const SPEC_INFO := {
 	"light": "Tier 1 & 2 melee, Laser Light Blade",
 	"heavy": "Tier 3 & 4 melee, Chainsaw",
 	"ranged": "Bow, thrown, Whip, Staves & Scrolls",
-	"automatic": "Pistol, Machine Gun, Shotgun, Launcher, Sniper",
+	"guns": "Pistol, Six-Shooter, Machine Gun, Shotgun, Sniper Rifle, Grenade Launcher",
 }
 ## Picks this run per category (reset by _reset_progression).
-var spec_stacks: Dictionary = {"light": 0, "heavy": 0, "ranged": 0, "automatic": 0}
+var spec_stacks: Dictionary = {"light": 0, "heavy": 0, "ranged": 0, "guns": 0}
 var _spec_pending: int = 0
 var _spec_layer: CanvasLayer
 var _spec_prev_mouse: int = Input.MOUSE_MODE_VISIBLE

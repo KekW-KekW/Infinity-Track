@@ -66,16 +66,16 @@ const SPEC_BOW_THROWN := ["bow", "whip", "kusarigama", "harpoon", "boomerang", "
 	"pilum", "chakram", "bolas", "dart", "throwing_club"] # thrown non-grenades (no Caltrops)
 const SPEC_THROWN_ONLY := ["throwing_knife", "shuriken", "kunai", "tomahawk", "javelin", "pilum", "chakram", "bolas", "dart", "throwing_club"]
 const SPEC_HEAVY_EXTRA := ["chainsaw"]
-const SPEC_GUNS := ["pistol", "six_shooter", "machine_gun", "sniper_rifle", "grenade_launcher"] # Dec 22: Marine "GUNS +2"
+const SPEC_GUNS := ["pistol", "six_shooter", "machine_gun", "shotgun", "sniper_rifle", "grenade_launcher"] # every gun: Marine "GUNS +2", Ritual GUNS, post-boss GUNS pick
 const CAT_LIGHT_EXTRA := ["katar"]
 const CAT_RANGED_EXTRA := ["frag_grenade", "flashbang", "smoke_grenade", "incendiary_grenade", "molotov", "pipe_bomb", "dynamite", "caltrops"]
-const CAT_AUTOMATIC := ["pistol", "six_shooter", "machine_gun", "shotgun", "grenade_launcher", "sniper_rifle"]
+const CAT_AUTOMATIC := SPEC_GUNS # post-boss "guns" category = the same list
 
 ## Post-boss category of an archetype weapon: "light" (tier 1-2 melee), "heavy" (tier 3-4 melee + chainsaw),
-## "ranged" (bow, thrown, whip, kusarigama, harpoon, boomerang, explosives), "automatic" (guns) or "".
+## "ranged" (bow, thrown, whip, kusarigama, harpoon, boomerang, explosives), "guns" (all guns) or "".
 static func category_of(id: String) -> String:
 	if CAT_AUTOMATIC.has(id):
-		return "automatic"
+		return "guns"
 	if SPEC_BOW_THROWN.has(id) or CAT_RANGED_EXTRA.has(id):
 		return "ranged"
 	if SPEC_HEAVY_EXTRA.has(id) or (COMBO_TIER.has(id) and int(COMBO_TIER[id]) >= 2):

@@ -192,7 +192,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"hp": 110.0,
 		"overcharge": 90.0,
 		"starting_chips": 50,
-		"specialization": {"id": "guns", "label": "GUNS +2", "desc": "Pistol, Machine Gun, Sniper Rifle, Grenade Launcher", "stamina_reduction": 2.0, "damage_mult": 1.75},
+		"specialization": {"id": "guns", "label": "GUNS +2", "desc": "Pistol, Six-Shooter, Machine Gun, Shotgun, Sniper Rifle, Grenade Launcher", "stamina_reduction": 2.0, "damage_mult": 1.75},
 		"portrait_path": "res://assets/ui/class_portrait_marine.jpg",
 		"portrait_plain": true,
 		# camo = woodland camouflage over the suit (camo_a..camo_d = its four colours, camo_scale = blotch size)
