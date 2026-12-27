@@ -1473,7 +1473,7 @@ func _build_wispaw() -> void:
 
 func _process(delta: float) -> void:
 	t += delta
-	if rig == null or not animate:
+	if rig == null or not animate or not is_visible_in_tree(): # hidden (caught / knocked out / gone): nothing to animate
 		return
 	var k := 1.0 + charge * 2.2
 	for w in _wob:

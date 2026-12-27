@@ -16,6 +16,8 @@ var clearing_radius: float = 4.2
 ## Grass clumps per square metre (each clump is ten blades).
 var grass_density: float = 4.5
 var firefly_count: int = 130
+## Length (m) of each grass slice that is culled on its own.
+var cull_slice_length: float = 14.0
 var grass_mat: ShaderMaterial
 var lantern_lights: Array[OmniLight3D] = []
 var _lantern_spots: Array = []
@@ -344,20 +346,30 @@ func _grass() -> void:
 func _multi(nm: String, mesh: ArrayMesh, items: Array) -> void:
 	if items.is_empty():
 		return
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = mesh
-	mm.instance_count = items.size()
-	for i in items.size():
-		mm.set_instance_transform(i, items[i][0])
-		mm.set_instance_color(i, items[i][1])
-	var mi := MultiMeshInstance3D.new()
-	mi.name = nm
-	mi.multimesh = mm
-	mi.material_override = grass_mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(mi)
+	# One MultiMesh per slice of the hall, so the camera can cull the slices behind it and far off (same picture, fewer blades drawn).
+	var slices: Dictionary = {}
+	for it in items:
+		var key := int(floor(((it[0] as Transform3D).origin.z - ZF) / maxf(cull_slice_length, 2.0)))
+		if not slices.has(key):
+			slices[key] = []
+		(slices[key] as Array).append(it)
+	for key in slices:
+		var part: Array = slices[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh
+		mm.instance_count = part.size()
+		for i in part.size():
+			mm.set_instance_transform(i, part[i][0])
+			mm.set_instance_color(i, part[i][1])
+		var mi := MultiMeshInstance3D.new()
+		mi.name = "%s_%d" % [nm, key] if slices.size() > 1 else nm
+		mi.multimesh = mm
+		mi.material_override = grass_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 1.5 # the wind bends blades past the resting bounds
+		root.add_child(mi)
 
 ## Hands the grass shader who is standing in it: an array of up to eight [position, radius] pairs.
 func set_pushers(list: Array) -> void:

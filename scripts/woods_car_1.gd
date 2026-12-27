@@ -413,6 +413,7 @@ func _process_car(delta: float) -> void:
 # ---------------------------------------------------------------- challenge timer
 
 var _challenge_left: float = 0.0
+var _challenge_shown: int = -1 # whole seconds on the label, so the text is only rebuilt when it changes
 var _challenge_over: bool = false
 var _challenge_failed: bool = false
 var _challenge_label: Label
@@ -444,7 +445,10 @@ func _update_challenge_timer(delta: float) -> void:
 		return
 	_challenge_left -= delta
 	if _challenge_label != null:
-		_challenge_label.text = _clock_text(_challenge_left)
+		var whole := int(ceil(maxf(_challenge_left, 0.0)))
+		if whole != _challenge_shown:
+			_challenge_shown = whole
+			_challenge_label.text = _clock_text(_challenge_left)
 		if _challenge_left <= challenge_warn_time:
 			var pulse := 0.5 + 0.5 * sin(pulse_time * 9.0)
 			_challenge_label.add_theme_color_override("font_color", challenge_failed_color.lerp(Color(1.0, 0.75, 0.6), pulse * 0.45))

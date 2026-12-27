@@ -507,6 +507,8 @@ func _strike(reach: float, min_dot: float, damage: float) -> void:
 	contact_damage = damage
 	hit_player.emit(self)
 
+static var _dust_quad: QuadMesh
+
 func _dust(at: Vector3) -> void:
 	var par := get_parent()
 	if par == null:
@@ -525,15 +527,16 @@ func _dust(at: Vector3) -> void:
 	p.gravity = Vector3(0, -5.0, 0)
 	p.scale_amount_min = 0.6
 	p.scale_amount_max = 1.6
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.5, 0.5)
-	var sm := StandardMaterial3D.new()
-	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sm.albedo_color = Color(0.5, 0.42, 0.3, 0.45)
-	qm.material = sm
-	p.mesh = qm
+	if _dust_quad == null: # one shared quad + material for every slam puff
+		_dust_quad = QuadMesh.new()
+		_dust_quad.size = Vector2(0.5, 0.5)
+		var sm := StandardMaterial3D.new()
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.albedo_color = Color(0.5, 0.42, 0.3, 0.45)
+		_dust_quad.material = sm
+	p.mesh = _dust_quad
 	par.add_child(p)
 	p.global_position = at + Vector3(0, 0.2, 0)
 	p.emitting = true
