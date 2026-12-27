@@ -382,6 +382,7 @@ func _ready() -> void:
 	_spawn_boss()
 	_setup_cinematics()
 	_graphics_pass()
+	_warm_up_slash_arc()
 	create_tween().tween_property(boss_bar_box, "modulate:a", 1.0, 0.8).set_delay(0.6)
 	_set_prompt("LEFT CLICK TO SLASH // DEFEAT " + CheatState.display_name("THE CONDUCTOR"))
 	entry_flash.color = Color(0.06, 0.02, 0.01, 1.0)
@@ -1118,6 +1119,25 @@ func _spawn_slash_arc(dir_sign: float) -> void:
 	var tw := create_tween()
 	tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("progress", v), 0.0, 1.0, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN) # keeps pace with the blade
 	tw.tween_callback(pivot.queue_free)
+
+## First-use stutter: draws the slash-arc shader once, tiny and out of sight, so it is compiled before the first swing.
+func _warm_up_slash_arc() -> void:
+	if arc_shader == null or player == null:
+		return
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = arc_shader
+	mat.set_shader_parameter("dir", 1.0)
+	mat.set_shader_parameter("tint", Color(1, 1, 1, 1))
+	mat.set_shader_parameter("progress", 0.5)
+	qm.material = mat
+	mi.mesh = qm
+	mi.scale = Vector3.ONE * 0.001
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = player.global_position + Vector3(0.0, 1.0, 0.0)
+	get_tree().create_timer(0.3).timeout.connect(mi.queue_free)
 
 # ---------------------------------------------------------------- graphics pass (visual only)
 
