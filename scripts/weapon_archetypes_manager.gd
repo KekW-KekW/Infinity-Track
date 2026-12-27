@@ -506,7 +506,7 @@ func damage_of(id: String) -> float:
 ## How fast the flying weapon turns toward its target (radians / second).
 @export var homing_turn_rate: float = 7.0
 ## Targets farther than this (m) are ignored.
-@export var homing_range: float = 28.0
+@export var homing_range: float = 45.0
 ## A homing bolt flies at least this fast (m/s), so a short quick-tap throw still reaches the target.
 @export var homing_min_speed: float = 24.0
 

@@ -568,6 +568,8 @@ func _step_charge() -> void:
 		if _attack(id, {"slug": held >= float(specials.get("shotgun_slug_hold_time"))}):
 			_use_round(eq)
 		return
+	if bool(mgr.call("auto_tracks", id)): # no crosshair / hold-to-aim: a tap is a full-range throw (homing steers it to the closest enemy)
+		held = maxf(held, maxf(float(specials.get("throw7_full_draw_time")), 1.0))
 	if _is_throwable(id):
 		if _attack(id, {"throw": held}):
 			_use_throwable(eq) # every grenade / caltrops thrown uses one piece of the stack; the last one leaves the inventory
